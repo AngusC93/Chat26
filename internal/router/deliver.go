@@ -1,0 +1,158 @@
+package router
+
+import (
+	"xmppd/internal/jid"
+	"xmppd/internal/obs"
+	"xmppd/internal/stanza"
+)
+
+// Local handles stanzas the server answers itself.
+type Local interface {
+	// Server handles stanzas addressed to a served domain (or domain/resource).
+	Server(s *stanza.Stanza)
+	// Account handles iq and presence addressed to a local user's bare JID,
+	// which the server processes on the user's behalf (roster, vCard, probes).
+	Account(s *stanza.Stanza)
+}
+
+// Remote sends stanzas to other domains (s2s). Phase 4 provides it; until
+// then a nil Remote makes every remote destination unreachable.
+type Remote interface {
+	Send(s *stanza.Stanza) bool
+}
+
+// Router applies the delivery rules over a Table.
+type Router struct {
+	Table  *Table
+	Local  Local
+	Remote Remote
+	// IsLocal reports whether a domain is served by this server.
+	IsLocal func(domain string) bool
+	// Dropped counts delivery failures caused by full queues.
+	Dropped obs.Counter
+}
+
+// Route delivers s. s.To must be set; stanzas without 'to' are handled by the
+// sender's session first (RFC 6120 §10.3).
+func (r *Router) Route(s *stanza.Stanza) {
+	to := s.To
+	if !r.IsLocal(to.Domain()) {
+		if r.Remote == nil || !r.Remote.Send(s) {
+			r.bounce(s, stanza.RemoteServerNotFound)
+		}
+		return
+	}
+	switch {
+	case to.Local() == "":
+		r.Local.Server(s)
+	case to.IsBare():
+		r.toBare(s)
+	default:
+		r.toFull(s)
+	}
+}
+
+// RFC 6121 §8.5.2: localpart@domain.
+func (r *Router) toBare(s *stanza.Stanza) {
+	switch s.Name {
+	case "message":
+		switch s.Type {
+		case "groupchat":
+			r.bounce(s, stanza.ServiceUnavailable)
+			return
+		case "error":
+			r.deliverAvailable(s) // silently dropped if nobody is online
+			return
+		}
+		if !r.deliverAvailable(s) && s.Type != "headline" {
+			// Phase 5 stores chat/normal messages offline instead.
+			r.bounce(s, stanza.ServiceUnavailable)
+		}
+	case "presence":
+		switch s.Type {
+		case "", "unavailable":
+			r.deliverAvailable(s) // directed presence to a bare JID
+		default:
+			r.Local.Account(s) // subscriptions and probes
+		}
+	case "iq":
+		r.Local.Account(s)
+	}
+}
+
+// RFC 6121 §8.5.3: localpart@domain/resource.
+func (r *Router) toFull(s *stanza.Stanza) {
+	if sess := r.Table.Lookup(s.To); sess != nil {
+		if s.Name == "presence" && s.Type != "" && s.Type != "unavailable" {
+			r.Local.Account(s) // subscription states are bare-JID business
+			return
+		}
+		r.deliver(sess, s)
+		return
+	}
+	switch s.Name {
+	case "message":
+		switch s.Type {
+		case "", "normal", "chat":
+			r.toBare(s)
+		case "groupchat":
+			r.bounce(s, stanza.ServiceUnavailable)
+		}
+		// headline and error to an offline resource are dropped.
+	case "presence":
+		if s.Type != "" && s.Type != "unavailable" {
+			r.Local.Account(s)
+		}
+	case "iq":
+		r.bounce(s, stanza.ServiceUnavailable)
+	}
+}
+
+// deliverAvailable delivers s to every available resource with non-negative
+// priority. It reports whether anyone received it.
+func (r *Router) deliverAvailable(s *stanza.Stanza) bool {
+	ok := false
+	for _, sess := range r.Table.Resources(s.To) {
+		if sess.Available() && sess.Priority() >= 0 {
+			ok = r.deliver(sess, s) || ok
+		}
+	}
+	return ok
+}
+
+func (r *Router) deliver(sess Session, s *stanza.Stanza) bool {
+	if sess.Deliver(s) {
+		return true
+	}
+	r.Dropped.Inc()
+	return false
+}
+
+// bounce returns an error to the sender, unless that would loop.
+func (r *Router) bounce(s *stanza.Stanza, condition string) {
+	e := s.ErrorReply(s.To, stanza.ErrorType(condition), condition, "")
+	if e == nil || s.From.IsZero() {
+		return
+	}
+	r.DeliverTo(s.From, e)
+}
+
+// DeliverTo sends a server-generated stanza straight to a local full JID (or
+// all resources of a bare JID), bypassing the bounce logic.
+func (r *Router) DeliverTo(to jid.JID, s *stanza.Stanza) {
+	if !r.IsLocal(to.Domain()) {
+		if r.Remote != nil {
+			r.Remote.Send(s)
+		}
+		return
+	}
+	if to.IsBare() {
+		for _, sess := range r.Table.Resources(to) {
+			r.deliver(sess, s)
+		}
+		return
+	}
+	if sess := r.Table.Lookup(to); sess != nil {
+		r.deliver(sess, s)
+	}
+}

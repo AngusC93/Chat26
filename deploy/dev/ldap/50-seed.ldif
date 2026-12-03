@@ -1,0 +1,56 @@
+# Development directory: dc=example,dc=com
+# Users: alice, bob, carol (password = <name>-dev-pw); dave is locked.
+# Groups: staff (alice, bob), engineering (bob, carol).
+
+dn: ou=people,dc=example,dc=com
+objectClass: organizationalUnit
+ou: people
+
+dn: ou=groups,dc=example,dc=com
+objectClass: organizationalUnit
+ou: groups
+
+dn: uid=alice,ou=people,dc=example,dc=com
+objectClass: inetOrgPerson
+uid: alice
+cn: Alice Liddell
+sn: Liddell
+mail: alice@example.com
+telephoneNumber: +61 8 5550 0101
+userPassword: alice-dev-pw
+
+dn: uid=bob,ou=people,dc=example,dc=com
+objectClass: inetOrgPerson
+uid: bob
+cn: Bob Builder
+sn: Builder
+mail: bob@example.com
+userPassword: bob-dev-pw
+
+dn: uid=carol,ou=people,dc=example,dc=com
+objectClass: inetOrgPerson
+uid: carol
+cn: Carol Danvers
+sn: Danvers
+mail: carol@example.com
+userPassword: carol-dev-pw
+
+dn: uid=dave,ou=people,dc=example,dc=com
+objectClass: inetOrgPerson
+uid: dave
+cn: Dave Locked
+sn: Locked
+employeeType: disabled
+userPassword: dave-dev-pw
+
+dn: cn=staff,ou=groups,dc=example,dc=com
+objectClass: groupOfNames
+cn: staff
+member: uid=alice,ou=people,dc=example,dc=com
+member: uid=bob,ou=people,dc=example,dc=com
+
+dn: cn=engineering,ou=groups,dc=example,dc=com
+objectClass: groupOfNames
+cn: engineering
+member: uid=bob,ou=people,dc=example,dc=com
+member: uid=carol,ou=people,dc=example,dc=com

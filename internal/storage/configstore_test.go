@@ -1,0 +1,131 @@
+package storage
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"net/netip"
+	"os"
+	"testing"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"xmppd/internal/config"
+)
+
+// testPool connects to XMPPD_TEST_DSN in a fresh schema, or skips the test.
+func testPool(t *testing.T) *pgxpool.Pool {
+	t.Helper()
+	dsn := os.Getenv("XMPPD_TEST_DSN")
+	if dsn == "" {
+		t.Skip("XMPPD_TEST_DSN not set (run `make test-db`)")
+	}
+	ctx := context.Background()
+	admin, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	schema := "t_" + randHex(t)
+	if _, err := admin.Exec(ctx, `CREATE SCHEMA `+schema); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _ := pgxpool.ParseConfig(dsn)
+	cfg.ConnConfig.RuntimeParams["search_path"] = schema
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		pool.Close()
+		admin.Exec(context.Background(), `DROP SCHEMA `+schema+` CASCADE`)
+		admin.Close()
+	})
+	if _, err := Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	return pool
+}
+
+func randHex(t *testing.T) string {
+	b := make([]byte, 6)
+	if _, err := rand.Read(b); err != nil {
+		t.Fatal(err)
+	}
+	return hex.EncodeToString(b)
+}
+
+func TestMigrateIdempotent(t *testing.T) {
+	pool := testPool(t)
+	applied, err := Migrate(context.Background(), pool)
+	if err != nil || len(applied) != 0 {
+		t.Fatalf("second migrate applied %v, %v", applied, err)
+	}
+}
+
+func TestConfigStore(t *testing.T) {
+	ctx := context.Background()
+	s := NewConfigStore(testPool(t))
+	alice := Actor{Subject: "alice", IP: netip.MustParseAddr("192.0.2.7")}
+
+	if _, _, err := s.Active(ctx); !errors.Is(err, ErrNoConfig) {
+		t.Fatalf("empty store: %v", err)
+	}
+
+	r1 := config.Defaults("example.com")
+	v1, err := s.Put(ctx, r1, 0, alice, "initial")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	r2 := config.Defaults("example.com")
+	r2.FileTransfer.Enabled = false
+	if _, err := s.Put(ctx, r2, 0, alice, "stale"); !errors.Is(err, ErrConflict) {
+		t.Fatalf("stale If-Match accepted: %v", err)
+	}
+	v2, err := s.Put(ctx, r2, v1, alice, "disable file transfer")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	bad := config.Defaults("example.com")
+	bad.Server.Domains = nil
+	if _, err := s.Put(ctx, bad, v2, alice, "bad"); err == nil {
+		t.Fatal("invalid config stored")
+	}
+
+	id, got, err := s.Active(ctx)
+	if err != nil || id != v2 || got.FileTransfer.Enabled {
+		t.Fatalf("Active = %d %+v %v", id, got.FileTransfer, err)
+	}
+
+	v3, err := s.Rollback(ctx, v1, v2, Actor{Subject: "bob"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, got, _ = s.Active(ctx)
+	if id != v3 || !got.FileTransfer.Enabled {
+		t.Fatalf("rollback not active: %d %+v", id, got.FileTransfer)
+	}
+
+	list, err := s.List(ctx, 10, 0)
+	if err != nil || len(list) != 3 || list[0].ID != v3 || !list[0].Active || list[1].Active {
+		t.Fatalf("List = %+v, %v", list, err)
+	}
+	if list[0].BasedOn == nil || *list[0].BasedOn != v1 || list[0].Author != "bob" {
+		t.Fatalf("rollback metadata wrong: %+v", list[0])
+	}
+
+	var n int
+	var actions []string
+	rows, _ := s.pool.Query(ctx, `SELECT action FROM audit_log ORDER BY id`)
+	for rows.Next() {
+		var a string
+		rows.Scan(&a)
+		actions = append(actions, a)
+		n++
+	}
+	if n != 3 || actions[2] != "config.rollback" {
+		t.Fatalf("audit = %v", actions)
+	}
+}

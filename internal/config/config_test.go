@@ -1,0 +1,260 @@
+package config
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+func TestDefaultsValid(t *testing.T) {
+	if err := Defaults("example.com").Validate(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestValidateCatchesErrors(t *testing.T) {
+	r := Defaults("example.com")
+	r.Server.Domains = []string{"Example.COM"}
+	r.LDAP.URLs = []string{"ldap://dir.example.com"}
+	r.LDAP.UserBaseDN = "ou=people,dc=example,dc=com"
+	r.Web.AllowedOrigins = []string{"http://app.example.com", "https://ok.example.com"}
+	r.MAM.DefaultPolicy = "sometimes"
+	r.Limits.MaxStanzaBytesC2S = 100
+	err := r.Validate()
+	if err == nil {
+		t.Fatal("expected errors")
+	}
+	for _, want := range []string{"not a normalised domain", "plaintext", "http://app.example.com", "mam.default_policy", "at least 10000"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("missing %q in: %v", want, err)
+		}
+	}
+	if strings.Contains(err.Error(), "ok.example.com") {
+		t.Errorf("valid origin rejected: %v", err)
+	}
+}
+
+func TestJSONRoundTrip(t *testing.T) {
+	r := Defaults("example.com")
+	b, err := json.Marshal(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"flush_interval":"10ms"`) {
+		t.Errorf("duration not encoded as string: %s", b)
+	}
+	var back Runtime
+	if err := json.Unmarshal(b, &back); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(r, &back) {
+		t.Fatal("round trip changed config")
+	}
+}
+
+func TestRestartRequired(t *testing.T) {
+	a := Defaults("example.com")
+	b := Defaults("example.com")
+	b.FileTransfer.Enabled = false // hot
+	b.MOTD = "hello"               // hot
+	if p := RestartRequired(a, b); len(p) != 0 {
+		t.Fatalf("hot changes flagged: %v", p)
+	}
+	b.Server.Listeners.C2S = ":15222"
+	b.FileTransfer.StoragePath = "/srv/upload"
+	got := RestartRequired(a, b)
+	want := []string{"server.listeners.c2s", "file_transfer.storage_path"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("RestartRequired = %v, want %v", got, want)
+	}
+}
+
+func TestHolder(t *testing.T) {
+	h, err := NewHolder(1, Defaults("example.com"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var calls int
+	h.OnChange(func(old, cur *Snapshot) {
+		calls++
+		if old.Version != 1 || cur.Version != 2 {
+			t.Errorf("listener got %d -> %d", old.Version, cur.Version)
+		}
+	})
+	bad := Defaults("example.com")
+	bad.Server.Domains = nil
+	if _, err := h.Apply(2, bad); err == nil {
+		t.Fatal("invalid config applied")
+	}
+	if h.Load().Version != 1 {
+		t.Fatal("invalid config replaced snapshot")
+	}
+	next := Defaults("example.com")
+	next.FileTransfer.Enabled = false
+	next.Server.Listeners.S2S = ""
+	s, err := h.Apply(2, next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h.Load() != s || h.Load().FileTransfer.Enabled || calls != 1 {
+		t.Fatal("snapshot not published")
+	}
+	if !reflect.DeepEqual(s.PendingRestart, []string{"server.listeners.s2s"}) {
+		t.Fatalf("PendingRestart = %v", s.PendingRestart)
+	}
+	if h.Started().Server.Listeners.S2S != ":5269" {
+		t.Fatal("started config mutated")
+	}
+}
+
+func TestHolderConcurrentLoad(t *testing.T) {
+	h, _ := NewHolder(1, Defaults("example.com"))
+	var wg sync.WaitGroup
+	stop := make(chan struct{})
+	for i := 0; i < 4; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+					_ = h.Load().FileTransfer.Enabled
+				}
+			}
+		}()
+	}
+	for v := int64(2); v < 200; v++ {
+		r := Defaults("example.com")
+		r.FileTransfer.Enabled = v%2 == 0
+		if _, err := h.Apply(v, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	close(stop)
+	wg.Wait()
+}
+
+func TestSealer(t *testing.T) {
+	s, err := NewSealer([]byte("0123456789abcdef0123456789abcdef"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sec, err := s.Seal("hunter2", "ldap.bind_password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(sec.Enc, "hunter2") {
+		t.Fatal("plaintext visible")
+	}
+	if pt, err := s.Open(sec, "ldap.bind_password"); err != nil || pt != "hunter2" {
+		t.Fatalf("Open = %q, %v", pt, err)
+	}
+	if _, err := s.Open(sec, "other.field"); err == nil {
+		t.Fatal("ciphertext accepted for a different field")
+	}
+	if _, err := s.Open(Secret{}, "x"); err != ErrSecretUnset {
+		t.Fatalf("empty secret: %v", err)
+	}
+}
+
+func TestLoadBootstrap(t *testing.T) {
+	dir := t.TempDir()
+	key := filepath.Join(dir, "key")
+	os.WriteFile(key, []byte("MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="), 0o600)
+	good := filepath.Join(dir, "good.toml")
+	os.WriteFile(good, []byte(`
+[database]
+dsn = "postgres://xmppd@localhost/xmppd"
+[admin.oidc]
+issuer = "https://id.example.com"
+client_id = "xmppd-admin"
+redirect_url = "https://admin.example.com/auth/callback"
+[admin.roles]
+admin = ["xmpp-admins"]
+[secrets]
+key_file = "`+key+`"
+`), 0o600)
+	b, err := LoadBootstrap(good)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.Admin.Listen != "127.0.0.1:8443" || b.Admin.OIDC.RoleClaim != "groups" {
+		t.Errorf("defaults not applied: %+v", b.Admin)
+	}
+	if _, err := LoadSealer(b.Secrets.KeyFile); err != nil {
+		t.Fatal(err)
+	}
+
+	bad := filepath.Join(dir, "bad.toml")
+	os.WriteFile(bad, []byte(`
+[database]
+dsn = "x"
+dsn_file = "y"
+[admin]
+listen = "nonsense"
+lisen = "typo"
+`), 0o600)
+	if _, err := LoadBootstrap(bad); err == nil || !strings.Contains(err.Error(), "lisen") {
+		t.Fatalf("unknown key not reported: %v", err)
+	}
+
+	loose := filepath.Join(dir, "loose")
+	os.WriteFile(loose, []byte("secret"), 0o644)
+	if _, err := readSecretFile(loose); err == nil {
+		t.Fatal("world-readable secret accepted")
+	}
+}
+
+func TestDurationJSON(t *testing.T) {
+	var d Duration
+	if err := json.Unmarshal([]byte(`"1m30s"`), &d); err != nil || d.D() != 90*time.Second {
+		t.Fatalf("got %v, %v", d, err)
+	}
+	if err := json.Unmarshal([]byte(`90`), &d); err == nil {
+		t.Fatal("number accepted as duration")
+	}
+}
+
+func BenchmarkLoad(b *testing.B) {
+	h, _ := NewHolder(1, Defaults("example.com"))
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		if !h.Load().FileTransfer.Enabled {
+			b.Fatal()
+		}
+	}
+}
+
+func TestSealSecrets(t *testing.T) {
+	s, _ := NewSealer([]byte("0123456789abcdef0123456789abcdef"))
+	r := Defaults("example.com")
+	if err := json.Unmarshal([]byte(`{"bind_password":{"plain":"pw"}}`), &r.LDAP); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Validate(); err == nil || !strings.Contains(err.Error(), "ldap.bind_password") {
+		t.Fatalf("unsealed secret accepted: %v", err)
+	}
+	if err := r.SealSecrets(s); err != nil {
+		t.Fatal(err)
+	}
+	if r.LDAP.BindPassword.Plain != "" || !r.LDAP.BindPassword.IsSet() {
+		t.Fatalf("not sealed: %+v", r.LDAP.BindPassword)
+	}
+	if pt, err := s.Open(r.LDAP.BindPassword, "ldap.bind_password"); err != nil || pt != "pw" {
+		t.Fatalf("open = %q %v", pt, err)
+	}
+	if err := r.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	r.RedactSecrets()
+	if b, _ := json.Marshal(r.LDAP.BindPassword); string(b) != `{"enc":"redacted"}` {
+		t.Fatalf("redacted = %s", b)
+	}
+}

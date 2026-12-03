@@ -1,0 +1,41 @@
+# xmppd bootstrap configuration.
+#
+# Only what is needed to start and to let admins sign in lives here.
+# Everything else is runtime configuration, managed through the admin API/UI
+# and stored with full version history in Postgres.
+
+[database]
+# Prefer dsn_file (mode 0600) so credentials stay out of this file.
+dsn = "postgres://xmppd:xmppd-dev-only@127.0.0.1:55432/xmppd?sslmode=disable"
+# dsn_file = "/etc/xmppd/db.dsn"
+max_conns = 16
+
+[admin]
+listen = "127.0.0.1:8443"
+# tls_cert_file = "/etc/xmppd/admin.crt"
+# tls_key_file  = "/etc/xmppd/admin.key"
+
+[admin.oidc]
+# issuer             = "https://id.example.com/realms/main"
+# client_id          = "xmppd-admin"
+# client_secret_file = "/etc/xmppd/oidc-client-secret"
+# redirect_url       = "https://admin.chat.example.com/auth/callback"
+# role_claim         = "groups"
+
+[admin.roles]
+# Values of the role claim that grant each role.
+# admin    = ["xmpp-admins"]
+# operator = ["xmpp-operators"]
+# viewer   = ["xmpp-viewers"]
+
+[secrets]
+# 32 random bytes, raw or base64, mode 0600:
+#   head -c32 /dev/urandom | base64 > /etc/xmppd/secrets.key && chmod 600 /etc/xmppd/secrets.key
+key_file = "/etc/xmppd/secrets.key"
+
+[break_glass]
+socket = "/run/xmppd/admin.sock"
+
+[log]
+level  = "info"   # debug | info | warn | error
+format = "json"   # json | text

@@ -1,0 +1,200 @@
+// Package c2s implements client-to-server streams (RFC 6120, RFC 6121) over
+// TCP (STARTTLS and Direct TLS, XEP-0368) and WebSocket (RFC 7395).
+package c2s
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"log/slog"
+	"net"
+	"net/http"
+	"slices"
+	"sync"
+	"time"
+
+	"xmppd/internal/auth"
+	"xmppd/internal/certs"
+	"xmppd/internal/config"
+	"xmppd/internal/limits"
+	"xmppd/internal/obs"
+	"xmppd/internal/roster"
+	"xmppd/internal/router"
+)
+
+// Metrics are the c2s hot-path measurements.
+type Metrics struct {
+	// Ingress: from a stanza being decoded to it being queued for every recipient.
+	Ingress obs.Histogram
+	// Egress: from a stanza being queued to it being written to the socket.
+	Egress   obs.Histogram
+	Sessions obs.Gauge
+	Logins   obs.Counter
+	Failures obs.Counter
+}
+
+// Server accepts client connections.
+type Server struct {
+	Config *config.Holder
+	Certs  *certs.Store
+	Auth   auth.Authenticator
+	Roster roster.Store
+	Router *router.Router
+	Log    *slog.Logger
+
+	Metrics Metrics
+
+	// NegotiationTimeout bounds the time from connect to resource binding.
+	NegotiationTimeout time.Duration
+
+	loginLimiter limits.PerIP
+	mu           sync.Mutex
+	all          map[*session]struct{} // every live session, for shutdown
+	wg           sync.WaitGroup
+	closing      bool
+}
+
+// New wires a Server into r: it becomes r's handler for server- and
+// account-addressed stanzas.
+func New(cfg *config.Holder, cs *certs.Store, a auth.Authenticator, rs roster.Store, log *slog.Logger) *Server {
+	s := &Server{Config: cfg, Certs: cs, Auth: a, Roster: rs, Log: log, NegotiationTimeout: 60 * time.Second,
+		all: map[*session]struct{}{}}
+	s.Router = &router.Router{Table: router.NewTable(), Local: s, IsLocal: s.isLocal}
+	return s
+}
+
+func (s *Server) isLocal(domain string) bool {
+	return slices.Contains(s.Config.Load().Server.Domains, domain)
+}
+
+// ServeTCP accepts connections on l until it is closed. directTLS selects
+// XEP-0368 (TLS from the first byte) instead of STARTTLS.
+func (s *Server) ServeTCP(l net.Listener, directTLS bool) error {
+	for {
+		c, err := l.Accept()
+		if err != nil {
+			if errors.Is(err, net.ErrClosed) {
+				return nil
+			}
+			var ne net.Error
+			if errors.As(err, &ne) && ne.Timeout() {
+				time.Sleep(10 * time.Millisecond)
+				continue
+			}
+			return err
+		}
+		go s.handleTCP(c, directTLS)
+	}
+}
+
+// HTTPHandler serves WebSocket (/xmpp-websocket) and XEP-0156 host-meta.
+func (s *Server) HTTPHandler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /xmpp-websocket", s.serveWebSocket)
+	mux.HandleFunc("GET /.well-known/host-meta", s.serveHostMeta)
+	mux.HandleFunc("GET /.well-known/host-meta.json", s.serveHostMeta)
+	return mux
+}
+
+// ListenAndServe starts the listeners from the configuration the process
+// started with and runs until ctx is cancelled.
+func (s *Server) ListenAndServe(ctx context.Context) error {
+	ls := s.Config.Started().Server.Listeners
+	var closers []func()
+	errc := make(chan error, 4)
+	listen := func(addr string, directTLS bool) error {
+		if addr == "" {
+			return nil
+		}
+		l, err := net.Listen("tcp", addr)
+		if err != nil {
+			return err
+		}
+		closers = append(closers, func() { l.Close() })
+		s.Log.Info("listening", "addr", l.Addr().String(), "direct_tls", directTLS)
+		go func() { errc <- s.ServeTCP(l, directTLS) }()
+		return nil
+	}
+	defer func() {
+		for _, c := range closers {
+			c()
+		}
+	}()
+	if err := listen(ls.C2S, false); err != nil {
+		return err
+	}
+	if err := listen(ls.C2SDirectTLS, true); err != nil {
+		return err
+	}
+	if ls.HTTPS != "" {
+		hs := &http.Server{
+			Addr:              ls.HTTPS,
+			Handler:           s.HTTPHandler(),
+			TLSConfig:         s.Certs.ServerConfig("http/1.1"), // WebSocket needs HTTP/1.1
+			ReadHeaderTimeout: 10 * time.Second,
+			ErrorLog:          slog.NewLogLogger(s.Log.Handler(), slog.LevelWarn),
+		}
+		l, err := net.Listen("tcp", ls.HTTPS)
+		if err != nil {
+			return err
+		}
+		s.Log.Info("listening", "addr", l.Addr().String(), "service", "https (websocket, host-meta)")
+		closers = append(closers, func() {
+			sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			hs.Shutdown(sctx)
+		})
+		go func() {
+			if err := hs.Serve(tls.NewListener(l, hs.TLSConfig)); !errors.Is(err, http.ErrServerClosed) {
+				errc <- err
+			}
+		}()
+	}
+	select {
+	case <-ctx.Done():
+		s.Log.Info("shutting down", "sessions", s.Router.Table.Count())
+		s.Shutdown(5 * time.Second)
+		return nil
+	case err := <-errc:
+		return err
+	}
+}
+
+// Shutdown ends every session with <system-shutdown/> and waits up to timeout.
+func (s *Server) Shutdown(timeout time.Duration) {
+	s.mu.Lock()
+	s.closing = true
+	sessions := make([]*session, 0, len(s.all))
+	for ss := range s.all {
+		sessions = append(sessions, ss)
+	}
+	s.mu.Unlock()
+	for _, ss := range sessions {
+		ss.Kick("system-shutdown")
+	}
+	done := make(chan struct{})
+	go func() { s.wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(timeout):
+		s.Log.Warn("shutdown timed out with sessions still open")
+	}
+}
+
+func (s *Server) track(ss *session) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closing {
+		return false
+	}
+	s.all[ss] = struct{}{}
+	s.wg.Add(1)
+	return true
+}
+
+func (s *Server) untrack(ss *session) {
+	s.mu.Lock()
+	delete(s.all, ss)
+	s.mu.Unlock()
+	s.wg.Done()
+}

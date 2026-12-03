@@ -1,0 +1,270 @@
+package c2s
+
+import (
+	"context"
+	"time"
+
+	"xmppd/internal/jid"
+	"xmppd/internal/roster"
+	"xmppd/internal/stanza"
+	"xmppd/internal/xmlstream"
+)
+
+const (
+	nsDiscoInfo  = "http://jabber.org/protocol/disco#info"
+	nsDiscoItems = "http://jabber.org/protocol/disco#items"
+	nsPing       = "urn:xmpp:ping"
+	nsRoster     = "jabber:iq:roster"
+)
+
+// serverFeatures are advertised in disco#info on each served domain.
+var serverFeatures = []string{nsDiscoInfo, nsDiscoItems, nsPing}
+
+// --- presence ---
+
+// onBroadcastPresence handles presence without 'to' (RFC 6121 §4.2, §4.5).
+// Phase 5 adds the subscription-based fan-out to contacts. For now, presence
+// is shared between the user's own resources.
+func (ss *session) onBroadcastPresence(st *stanza.Stanza) {
+	switch st.Type {
+	case "":
+		ss.priority.Store(parsePriority(st))
+		ss.lastPresence.Store(st)
+		first := !ss.available.Swap(true)
+		ss.broadcastOwn(st)
+		if first {
+			// Tell the new resource about the user's other available resources.
+			for _, r := range ss.srv.Router.Table.Resources(ss.jid) {
+				if o, ok := r.(*session); ok && o != ss && o.available.Load() {
+					if p := o.lastPresence.Load(); p != nil {
+						ss.Deliver(withTo(p, ss.jid))
+					}
+				}
+			}
+		}
+	case "unavailable":
+		if ss.available.Swap(false) {
+			ss.lastPresence.Store(nil)
+			ss.broadcastOwn(st)
+		}
+	default:
+		// Subscription requests and probes without 'to' are meaningless; ignore.
+	}
+}
+
+// broadcastOwn sends presence from ss to the user's other available resources.
+func (ss *session) broadcastOwn(st *stanza.Stanza) {
+	for _, r := range ss.srv.Router.Table.Resources(ss.jid) {
+		if r != ss && r.Available() {
+			r.Deliver(withTo(st, r.JID()))
+		}
+	}
+}
+
+// withTo returns a copy of st addressed to 'to'. st must not have a 'to'.
+func withTo(st *stanza.Stanza, to jid.JID) *stanza.Stanza {
+	n := 1 + len(st.Name)
+	raw := make([]byte, 0, len(st.Raw)+len(to.String())+8)
+	raw = append(raw, st.Raw[:n]...)
+	raw = append(raw, " to='"...)
+	raw = xmlstream.EscapeAttr(raw, to.String())
+	raw = append(raw, '\'')
+	raw = append(raw, st.Raw[n:]...)
+	c := *st
+	c.To, c.Raw = to, raw
+	return &c
+}
+
+// --- router.Local ---
+
+// Server handles stanzas to a served domain.
+func (srv *Server) Server(st *stanza.Stanza) {
+	if st.Name != "iq" || st.Type == "result" || st.Type == "error" {
+		return // messages and presence to the server are dropped
+	}
+	if st.To.Resource() != "" {
+		srv.replyError(st, stanza.ServiceUnavailable)
+		return
+	}
+	e, child := srv.parseIQ(st)
+	if child == nil {
+		return
+	}
+	switch {
+	case child.Space == nsDiscoInfo && st.Type == "get":
+		if child.Attr("node") != "" {
+			srv.replyError(st, stanza.ItemNotFound)
+			return
+		}
+		q := xmlstream.NewElement(nsDiscoInfo, "query").
+			Add(xmlstream.NewElement(nsDiscoInfo, "identity", "category", "server", "type", "im", "name", "xmppd"))
+		for _, f := range serverFeatures {
+			q.Add(xmlstream.NewElement(nsDiscoInfo, "feature", "var", f))
+		}
+		srv.Router.DeliverTo(st.From, stanza.IQResult(st, st.To, q))
+	case child.Space == nsDiscoItems && st.Type == "get":
+		srv.Router.DeliverTo(st.From, stanza.IQResult(st, st.To, xmlstream.NewElement(nsDiscoItems, "query")))
+	case child.Space == nsPing && st.Type == "get":
+		srv.Router.DeliverTo(st.From, stanza.IQResult(st, st.To, nil))
+	case child.Space == nsSession && st.Type == "set":
+		srv.Router.DeliverTo(st.From, stanza.IQResult(st, st.To, nil))
+	default:
+		_ = e
+		srv.replyError(st, stanza.ServiceUnavailable)
+	}
+}
+
+// Account handles iq and presence addressed to a local user's bare JID.
+func (srv *Server) Account(st *stanza.Stanza) {
+	if st.Name == "presence" {
+		// Subscription handling and probes arrive in phase 5.
+		srv.Log.Debug("ignoring presence to account", "type", st.Type, "from", st.From.String(), "to", st.To.String())
+		return
+	}
+	if st.Name != "iq" || st.Type == "result" || st.Type == "error" {
+		return
+	}
+	owner := st.From.Bare().Equal(st.To.Bare())
+	_, child := srv.parseIQ(st)
+	if child == nil {
+		return
+	}
+	switch {
+	case child.Space == nsRoster && owner:
+		srv.rosterIQ(st, child)
+	case child.Space == nsSession && owner && st.Type == "set":
+		srv.Router.DeliverTo(st.From, stanza.IQResult(st, jid.JID{}, nil))
+	case child.Space == nsPing && owner && st.Type == "get":
+		srv.Router.DeliverTo(st.From, stanza.IQResult(st, st.To, nil))
+	case child.Space == nsDiscoInfo && st.Type == "get" && child.Attr("node") == "":
+		q := xmlstream.NewElement(nsDiscoInfo, "query").
+			Add(xmlstream.NewElement(nsDiscoInfo, "identity", "category", "account", "type", "registered"))
+		srv.Router.DeliverTo(st.From, stanza.IQResult(st, st.To, q))
+	case child.Space == nsDiscoItems && st.Type == "get":
+		srv.Router.DeliverTo(st.From, stanza.IQResult(st, st.To, xmlstream.NewElement(nsDiscoItems, "query")))
+	default:
+		srv.replyError(st, stanza.ServiceUnavailable)
+	}
+}
+
+// parseIQ returns the iq element and its single payload child, replying
+// bad-request when a get/set has no child.
+func (srv *Server) parseIQ(st *stanza.Stanza) (*xmlstream.Element, *xmlstream.Element) {
+	e, err := xmlstream.ParseElement(st.Raw, xmlstream.NSClient, nil)
+	if err != nil {
+		srv.replyError(st, stanza.BadRequest)
+		return nil, nil
+	}
+	kids := e.Elements()
+	if len(kids) != 1 {
+		srv.replyError(st, stanza.BadRequest)
+		return nil, nil
+	}
+	return e, kids[0]
+}
+
+func (srv *Server) replyError(st *stanza.Stanza, cond string) {
+	if e := st.ErrorReply(st.To, stanza.ErrorType(cond), cond, ""); e != nil {
+		srv.Router.DeliverTo(st.From, e)
+	}
+}
+
+// --- roster (RFC 6121 §2) ---
+
+func (srv *Server) rosterIQ(st *stanza.Stanza, q *xmlstream.Element) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	owner := st.To.Bare().String()
+	switch st.Type {
+	case "get":
+		items, err := srv.Roster.Get(ctx, owner)
+		if err != nil {
+			srv.Log.Error("roster get", "err", err)
+			srv.replyError(st, stanza.InternalServerError)
+			return
+		}
+		res := xmlstream.NewElement(nsRoster, "query")
+		for _, it := range items {
+			res.Add(itemElement(it))
+		}
+		if sess, ok := srv.Router.Table.Lookup(st.From).(*session); ok {
+			sess.rosterRequested.Store(true)
+		}
+		srv.Router.DeliverTo(st.From, stanza.IQResult(st, jid.JID{}, res))
+
+	case "set":
+		items := q.Elements()
+		if len(items) != 1 || items[0].Local != "item" || items[0].Space != nsRoster {
+			srv.replyError(st, stanza.BadRequest)
+			return
+		}
+		it := items[0]
+		contact, err := jid.Parse(it.Attr("jid"))
+		if err != nil {
+			srv.replyError(st, stanza.BadRequest)
+			return
+		}
+		contactStr := contact.Bare().String()
+		var pushed roster.Item
+		switch sub := it.Attr("subscription"); sub {
+		case "remove":
+			if ok, err := srv.Roster.Remove(ctx, owner, contactStr); err != nil {
+				srv.Log.Error("roster remove", "err", err)
+				srv.replyError(st, stanza.InternalServerError)
+				return
+			} else if !ok {
+				srv.replyError(st, stanza.ItemNotFound)
+				return
+			}
+			pushed = roster.Item{JID: contactStr, Subscription: "remove"}
+		case "", "none", "to", "from", "both":
+			// Clients cannot set subscription state; the attribute is ignored (RFC 6121 §2.1.2.5).
+			var groups []string
+			seen := map[string]bool{}
+			for _, g := range it.Elements() {
+				if g.Local != "group" || g.Space != nsRoster {
+					continue
+				}
+				name := g.Text()
+				if name == "" || seen[name] {
+					srv.replyError(st, stanza.BadRequest)
+					return
+				}
+				seen[name] = true
+				groups = append(groups, name)
+			}
+			pushed, err = srv.Roster.SetNameGroups(ctx, owner, contactStr, it.Attr("name"), groups)
+			if err != nil {
+				srv.Log.Error("roster set", "err", err)
+				srv.replyError(st, stanza.InternalServerError)
+				return
+			}
+		default:
+			srv.replyError(st, stanza.BadRequest)
+			return
+		}
+		srv.Router.DeliverTo(st.From, stanza.IQResult(st, jid.JID{}, nil))
+		srv.rosterPush(st.To.Bare(), pushed)
+	}
+}
+
+// rosterPush sends the changed item to every resource that requested the roster.
+func (srv *Server) rosterPush(owner jid.JID, it roster.Item) {
+	for _, r := range srv.Router.Table.Resources(owner) {
+		sess, ok := r.(*session)
+		if !ok || !sess.rosterRequested.Load() {
+			continue
+		}
+		e := xmlstream.NewElement(xmlstream.NSClient, "iq", "type", "set", "id", "push-"+newID()[:10], "to", sess.jid.String()).
+			Add(xmlstream.NewElement(nsRoster, "query").Add(itemElement(it)))
+		sess.Deliver(stanza.FromElement(e))
+	}
+}
+
+func itemElement(it roster.Item) *xmlstream.Element {
+	e := xmlstream.NewElement(nsRoster, "item", "jid", it.JID, "name", it.Name, "subscription", it.Subscription, "ask", it.Ask)
+	for _, g := range it.Groups {
+		e.Add(xmlstream.NewElement(nsRoster, "group").AddText(g))
+	}
+	return e
+}
