@@ -1,0 +1,13 @@
+/xmppd
+/bin/
+*.test
+*.out
+*.prof
+/web/node_modules/
+/web/dist/
+/web/.angular/
+*.key
+*.dsn
+/deploy/dev/certs/
+/deploy/dev/xmppd.toml
+/deploy/dev/secrets.key

@@ -1,0 +1,364 @@
+// Package xmpptest is a minimal XMPP client for integration tests and the
+// load generator. It is deliberately strict: it fails on anything unexpected.
+package xmpptest
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/coder/websocket"
+
+	"xmppd/internal/xmlstream"
+)
+
+const (
+	nsTLS  = "urn:ietf:params:xml:ns:xmpp-tls"
+	nsSASL = "urn:ietf:params:xml:ns:xmpp-sasl"
+	nsBind = "urn:ietf:params:xml:ns:xmpp-bind"
+)
+
+// Options configure a connection.
+type Options struct {
+	Addr      string // host:port for TCP
+	WSURL     string // wss://... for WebSocket (instead of Addr)
+	DirectTLS bool   // XEP-0368 instead of STARTTLS
+	Domain    string
+	RootCAs   *x509.CertPool
+	User      string
+	Password  string
+	Resource  string
+	// TLSMaxVersion, when set, caps the client's TLS version (for negative tests).
+	TLSMaxVersion uint16
+	Timeout       time.Duration
+}
+
+// Client is a connected, authenticated and bound XMPP client.
+type Client struct {
+	JID string
+
+	o      Options
+	conn   net.Conn
+	ws     *websocket.Conn
+	wsr    io.Reader
+	dec    *xmlstream.Decoder
+	framed bool
+}
+
+// StreamError is returned when the server ends the stream with an error.
+type StreamError struct{ Condition string }
+
+func (e *StreamError) Error() string { return "stream error: " + e.Condition }
+
+// SASLError is returned when authentication fails.
+type SASLError struct{ Condition string }
+
+func (e *SASLError) Error() string { return "sasl failure: " + e.Condition }
+
+// Connect dials, negotiates TLS, authenticates and binds a resource.
+func Connect(o Options) (*Client, error) {
+	c, err := Open(o)
+	if err != nil {
+		return nil, err
+	}
+	if err := c.Login(); err != nil {
+		c.Close()
+		return nil, err
+	}
+	return c, nil
+}
+
+// Open dials and negotiates TLS, stopping before authentication.
+func Open(o Options) (*Client, error) {
+	if o.Timeout == 0 {
+		o.Timeout = 5 * time.Second
+	}
+	c := &Client{o: o}
+	if o.WSURL != "" {
+		return c, c.openWS()
+	}
+	conn, err := net.DialTimeout("tcp", o.Addr, o.Timeout)
+	if err != nil {
+		return nil, err
+	}
+	c.conn = conn
+	if o.DirectTLS {
+		tc := tls.Client(conn, c.tlsConfig("xmpp-client"))
+		if err := tc.Handshake(); err != nil {
+			conn.Close()
+			return nil, err
+		}
+		c.conn = tc
+	}
+	c.dec = xmlstream.NewDecoder(c.conn, xmlstream.ModeStream, xmlstream.DefaultLimits)
+	features, err := c.restart()
+	if err != nil {
+		c.Close()
+		return nil, err
+	}
+	if !o.DirectTLS {
+		if features.Child(nsTLS, "starttls") == nil {
+			return nil, errors.New("server did not offer STARTTLS")
+		}
+		if err := c.Send(`<starttls xmlns='urn:ietf:params:xml:ns:xmpp-tls'/>`); err != nil {
+			return nil, err
+		}
+		if e, err := c.Next(); err != nil || e.Local != "proceed" {
+			return nil, fmt.Errorf("starttls: %v %v", e, err)
+		}
+		tc := tls.Client(c.conn, c.tlsConfig())
+		if err := tc.Handshake(); err != nil {
+			c.Close()
+			return nil, err
+		}
+		c.conn = tc
+		if err := c.dec.Reset(tc); err != nil {
+			return nil, err
+		}
+		if _, err := c.restart(); err != nil {
+			return nil, err
+		}
+	}
+	return c, nil
+}
+
+func (c *Client) tlsConfig(alpn ...string) *tls.Config {
+	cfg := &tls.Config{ServerName: c.o.Domain, RootCAs: c.o.RootCAs, MinVersion: tls.VersionTLS12, NextProtos: alpn}
+	if c.o.TLSMaxVersion != 0 {
+		cfg.MaxVersion = c.o.TLSMaxVersion
+	}
+	return cfg
+}
+
+func (c *Client) openWS() error {
+	ctx, cancel := context.WithTimeout(context.Background(), c.o.Timeout)
+	defer cancel()
+	hc := &http.Client{Transport: &http.Transport{TLSClientConfig: c.tlsConfig()}}
+	ws, _, err := websocket.Dial(ctx, c.o.WSURL, &websocket.DialOptions{Subprotocols: []string{"xmpp"}, HTTPClient: hc})
+	if err != nil {
+		return err
+	}
+	c.ws, c.framed = ws, true
+	c.dec = xmlstream.NewDecoder(c, xmlstream.ModeFramed, xmlstream.DefaultLimits)
+	_, err = c.restart()
+	return err
+}
+
+// Read implements io.Reader over WebSocket frames.
+func (c *Client) Read(p []byte) (int, error) {
+	for {
+		if c.wsr == nil {
+			ctx, cancel := context.WithTimeout(context.Background(), c.o.Timeout)
+			_, r, err := c.ws.Reader(ctx)
+			if err != nil {
+				cancel()
+				return 0, err
+			}
+			c.wsr = &cancelReader{r: r, cancel: cancel}
+		}
+		n, err := c.wsr.Read(p)
+		if err == io.EOF {
+			c.wsr = nil
+			if n > 0 {
+				return n, nil
+			}
+			continue
+		}
+		return n, err
+	}
+}
+
+type cancelReader struct {
+	r      io.Reader
+	cancel func()
+}
+
+func (c *cancelReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	if err != nil {
+		c.cancel()
+	}
+	return n, err
+}
+
+// restart sends a stream header and returns the features.
+func (c *Client) restart() (*xmlstream.Element, error) {
+	if c.framed {
+		if err := c.Send(`<open xmlns='urn:ietf:params:xml:ns:xmpp-framing' to='` + c.o.Domain + `' version='1.0'/>`); err != nil {
+			return nil, err
+		}
+		if e, err := c.Next(); err != nil || e.Local != "open" {
+			return nil, fmt.Errorf("expected <open/>: %v %v", e, err)
+		}
+	} else {
+		if err := c.Send(`<?xml version='1.0'?><stream:stream xmlns='jabber:client' xmlns:stream='http://etherx.jabber.org/streams' to='` +
+			c.o.Domain + `' version='1.0'>`); err != nil {
+			return nil, err
+		}
+		c.setDeadline()
+		tok, err := c.dec.Next()
+		if err != nil {
+			return nil, err
+		}
+		if tok.Kind != xmlstream.KindStreamOpen {
+			return nil, fmt.Errorf("expected stream header, got %s", tok.Raw)
+		}
+	}
+	f, err := c.Next()
+	if err != nil {
+		return nil, err
+	}
+	if f.Local != "features" {
+		return nil, fmt.Errorf("expected features, got %s", f)
+	}
+	return f, nil
+}
+
+// Login authenticates with SASL PLAIN and binds.
+func (c *Client) Login() error {
+	creds := base64.StdEncoding.EncodeToString([]byte("\x00" + c.o.User + "\x00" + c.o.Password))
+	if err := c.Send(`<auth xmlns='urn:ietf:params:xml:ns:xmpp-sasl' mechanism='PLAIN'>` + creds + `</auth>`); err != nil {
+		return err
+	}
+	e, err := c.Next()
+	if err != nil {
+		return err
+	}
+	if e.Local == "failure" {
+		cond := ""
+		if k := e.Elements(); len(k) > 0 {
+			cond = k[0].Local
+		}
+		return &SASLError{Condition: cond}
+	}
+	if e.Local != "success" {
+		return fmt.Errorf("expected success, got %s", e)
+	}
+	if !c.framed {
+		c.dec.Restart()
+	}
+	f, err := c.restart()
+	if err != nil {
+		return err
+	}
+	if f.Child(nsBind, "bind") == nil {
+		return errors.New("bind not offered")
+	}
+	res := ""
+	if c.o.Resource != "" {
+		res = "<resource>" + c.o.Resource + "</resource>"
+	}
+	if err := c.Send(`<iq type='set' id='bind1'><bind xmlns='urn:ietf:params:xml:ns:xmpp-bind'>` + res + `</bind></iq>`); err != nil {
+		return err
+	}
+	r, err := c.Next()
+	if err != nil {
+		return err
+	}
+	j := r.Child(nsBind, "bind")
+	if r.Attr("type") != "result" || j == nil {
+		return fmt.Errorf("bind failed: %s", r)
+	}
+	c.JID = j.Child(nsBind, "jid").Text()
+	return nil
+}
+
+// Send writes raw XML. Over WebSocket, stanzas must carry xmlns='jabber:client'.
+func (c *Client) Send(s string) error {
+	if c.framed {
+		if strings.HasPrefix(s, "<message") || strings.HasPrefix(s, "<presence") || strings.HasPrefix(s, "<iq") {
+			i := strings.IndexAny(s, " />")
+			s = s[:i] + " xmlns='jabber:client'" + s[i:]
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), c.o.Timeout)
+		defer cancel()
+		return c.ws.Write(ctx, websocket.MessageText, []byte(s))
+	}
+	c.conn.SetWriteDeadline(time.Now().Add(c.o.Timeout))
+	_, err := c.conn.Write([]byte(s))
+	return err
+}
+
+func (c *Client) setDeadline() {
+	if c.conn != nil {
+		c.conn.SetReadDeadline(time.Now().Add(c.o.Timeout))
+	}
+}
+
+// Next returns the next top-level element. A stream error becomes *StreamError.
+func (c *Client) Next() (*xmlstream.Element, error) {
+	c.setDeadline()
+	tok, err := c.dec.Next()
+	if err != nil {
+		return nil, err
+	}
+	if tok.Kind == xmlstream.KindStreamClose {
+		return nil, io.EOF
+	}
+	ns := xmlstream.NSClient
+	outer := []xmlstream.Binding{{Prefix: "stream", URI: xmlstream.NSStream}}
+	if c.framed {
+		ns, outer = "", nil
+	}
+	e, err := xmlstream.ParseElement(tok.Raw, ns, outer)
+	if err != nil {
+		return nil, err
+	}
+	if e.Local == "error" && e.Space == xmlstream.NSStream {
+		cond := ""
+		if k := e.Elements(); len(k) > 0 {
+			cond = k[0].Local
+		}
+		return e, &StreamError{Condition: cond}
+	}
+	return e, nil
+}
+
+// Expect reads until an element matches pred, skipping others.
+func (c *Client) Expect(pred func(*xmlstream.Element) bool) (*xmlstream.Element, error) {
+	for {
+		e, err := c.Next()
+		if err != nil {
+			return e, err
+		}
+		if pred(e) {
+			return e, nil
+		}
+	}
+}
+
+// IQ sends an iq and waits for its response.
+func (c *Client) IQ(typ, to, id, payload string) (*xmlstream.Element, error) {
+	toAttr := ""
+	if to != "" {
+		toAttr = " to='" + to + "'"
+	}
+	if err := c.Send("<iq type='" + typ + "' id='" + id + "'" + toAttr + ">" + payload + "</iq>"); err != nil {
+		return nil, err
+	}
+	return c.Expect(func(e *xmlstream.Element) bool { return e.Local == "iq" && e.Attr("id") == id })
+}
+
+// Close ends the stream politely and closes the connection.
+func (c *Client) Close() {
+	if c.ws != nil {
+		c.Send(`<close xmlns='urn:ietf:params:xml:ns:xmpp-framing'/>`)
+		c.ws.Close(websocket.StatusNormalClosure, "")
+		return
+	}
+	if c.conn != nil {
+		c.Send(`</stream:stream>`)
+		c.conn.Close()
+	}
+}
+
+// Conn exposes the underlying connection for protocol-violation tests.
+func (c *Client) Conn() net.Conn { return c.conn }

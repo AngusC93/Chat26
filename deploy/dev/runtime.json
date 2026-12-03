@@ -1,0 +1,66 @@
+{
+  "server": {
+    "domains": ["localhost"],
+    "listeners": {
+      "c2s": "127.0.0.1:5222",
+      "c2s_direct_tls": "127.0.0.1:5223",
+      "s2s": "",
+      "s2s_direct_tls": "",
+      "https": "127.0.0.1:5443"
+    }
+  },
+  "tls": {
+    "certificates": [
+      {"cert_file": "deploy/dev/certs/xmpp.crt", "key_file": "deploy/dev/certs/xmpp.key"}
+    ],
+    "extra_roots_file": ""
+  },
+  "limits": {
+    "max_stanza_bytes_c2s": 262144,
+    "max_stanza_bytes_s2s": 524288,
+    "c2s_stanza_rate": 50,
+    "c2s_stanza_burst": 200,
+    "max_conns_per_ip": 64,
+    "outbound_queue_len": 1024,
+    "login_rate_per_ip": 5
+  },
+  "federation": {
+    "enabled": false,
+    "allow_domains": null,
+    "deny_domains": null,
+    "require_valid_certs": null,
+    "dialback_fallback": true,
+    "idle_timeout": "10m0s"
+  },
+  "file_transfer": {
+    "enabled": true,
+    "max_file_bytes": 104857600,
+    "quota_bytes": 0,
+    "slot_ttl": "5m0s",
+    "storage_path": "/tmp/xmppd-dev-upload"
+  },
+  "ldap": {
+    "urls": ["ldaps://localhost:1636"],
+    "start_tls": false,
+    "ca_file": "deploy/dev/certs/ca.crt",
+    "bind_dn": "cn=readonly,dc=example,dc=com",
+    "bind_password": {"plain": "readonly-dev-only"},
+    "user_base_dn": "ou=people,dc=example,dc=com",
+    "user_filter": "(&(objectClass=inetOrgPerson)(!(employeeType=disabled)))",
+    "username_attr": "uid",
+    "group_base_dn": "ou=groups,dc=example,dc=com",
+    "group_filter": "(objectClass=groupOfNames)",
+    "member_attr": "member",
+    "group_name_attr": "cn",
+    "sync_interval": "5m0s",
+    "shared_group_max_size": 500,
+    "vcard_map": {"EMAIL": "mail", "FN": "cn", "PHOTO": "jpegPhoto", "TEL": "telephoneNumber"},
+    "archive_on_removal": "keep",
+    "scram_cache": false,
+    "scram_cache_max_age": "168h0m0s"
+  },
+  "mam": {"default_policy": "roster", "retention": "0s", "flush_interval": "10ms", "flush_batch": 500},
+  "stream": {"sm_resume_timeout": "5m0s", "sm_max_queue": 5000, "fast_token_ttl": "336h0m0s", "csi": true},
+  "web": {"allowed_origins": null, "frame_ancestors": null},
+  "motd": ""
+}
