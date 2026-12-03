@@ -1,7 +1,22 @@
 GO ?= go
 TEST_DSN ?= postgres://xmppd:xmppd-dev-only@127.0.0.1:55432/xmppd?sslmode=disable
 
-.PHONY: test test-db test-ldap test-integration race fuzz bench dev-up dev-down dev-certs dev-init dev-run vet
+.PHONY: ui ui-test build dev-ui test test-db test-ldap test-integration race fuzz bench dev-up dev-down dev-certs dev-init dev-run vet
+
+NODE_BIN ?= $(HOME)/.local/node/bin
+NPM = PATH=$(NODE_BIN):$$PATH npm
+
+# Build the admin UI into the Go binary's embedded files (internal/admin/ui/dist/app).
+ui:
+	cd web && $(NPM) ci --no-audit --no-fund && $(NPM) exec ng build admin
+	rm -rf internal/admin/ui/dist/app
+	cp -r web/dist/admin/browser internal/admin/ui/dist/app
+
+ui-test:
+	cd web && $(NPM) exec ng test design-system -- --watch=false && $(NPM) exec ng test admin -- --watch=false
+
+build: ui
+	$(GO) build -o bin/xmppd ./cmd/xmppd
 
 vet:
 	$(GO) vet ./...
@@ -14,7 +29,7 @@ race:
 
 # Integration tests against the dev stack (starts it if needed).
 test-db: dev-up
-	XMPPD_TEST_DSN='$(TEST_DSN)' $(GO) test -race ./internal/storage/...
+	XMPPD_TEST_DSN='$(TEST_DSN)' $(GO) test -race ./internal/storage/... ./internal/admin/...
 
 test-ldap: dev-up
 	XMPPD_TEST_LDAP_URL=ldaps://localhost:1636 XMPPD_TEST_LDAP_CA=$(CURDIR)/deploy/dev/certs/ca.crt $(GO) test -race ./internal/auth/...
@@ -28,9 +43,11 @@ fuzz:
 bench:
 	$(GO) test ./... -run XXX -bench . -benchmem
 
-dev-certs: deploy/dev/certs/ca.crt
+dev-certs: deploy/dev/certs/dex.crt
 
-deploy/dev/certs/ca.crt:
+# Regenerates the whole set (the dev CA key is not kept).
+deploy/dev/certs/dex.crt:
+	rm -rf deploy/dev/certs
 	$(GO) run ./cmd/devcert -out deploy/dev/certs
 
 dev-up: dev-certs
@@ -38,9 +55,16 @@ dev-up: dev-certs
 
 DEV_BOOT = deploy/dev/xmppd.toml
 
-$(DEV_BOOT):
-	head -c32 /dev/urandom | base64 > deploy/dev/secrets.key && chmod 600 deploy/dev/secrets.key
-	sed -e 's#/etc/xmppd/secrets.key#$(CURDIR)/deploy/dev/secrets.key#' -e 's#^format = "json".*#format = "text"#' deploy/xmppd.example.toml > $@
+$(DEV_BOOT): deploy/dev/xmppd.toml.in deploy/dev/secrets.key deploy/dev/oidc-client-secret
+	sed -e 's#@DIR@#$(CURDIR)#g' deploy/dev/xmppd.toml.in > $@
+
+# Created once: a new key would make the dev database's stored secrets unreadable.
+deploy/dev/secrets.key:
+	head -c32 /dev/urandom | base64 > $@ && chmod 600 $@
+
+# Matches staticClients in deploy/dev/dex/config.yaml.
+deploy/dev/oidc-client-secret:
+	printf 'xmppd-admin-dev-only' > $@ && chmod 600 $@
 
 # Load deploy/dev/runtime.json (domain "localhost", LDAP, dev certs) into the dev database.
 dev-init: dev-up $(DEV_BOOT)
@@ -48,6 +72,11 @@ dev-init: dev-up $(DEV_BOOT)
 
 dev-run: $(DEV_BOOT)
 	$(GO) run ./cmd/xmppd -config $(DEV_BOOT) serve
+
+# Admin UI with live reload on http://localhost:4200, proxying the API to dev-run.
+# Sign in once at https://localhost:8443 first (cookies are shared across localhost ports).
+dev-ui:
+	cd web && $(NPM) exec ng serve admin
 
 dev-down:
 	docker compose -f deploy/compose.yaml down

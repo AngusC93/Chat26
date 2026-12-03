@@ -29,7 +29,7 @@ Status key: `todo` · `wip` · `done` (meaning a test or compliance-tester resul
 
 | Feature | Spec | Server | Adv. Server | Status | Notes |
 |---|---|---|---|---|---|
-| Core features | RFC 6121 | ✓ | ✓ | wip | Done: §8 delivery rules, roster get/set/push, and presence between the user's own resources. To do: subscriptions, contact presence, probes, offline storage (phase 5) |
+| Core features | RFC 6121 | ✓ | ✓ | wip | Done: §8 delivery rules, roster get/set/push, and presence between the user's own resources, including the echo to the sending resource (§4.2.2, §4.5.2). To do: subscriptions, contact presence, probes, offline storage (phase 5) |
 | User avatar compatibility | XEP-0398, XEP-0153 | – | ✓ | todo | Interacts with the LDAP `jpegPhoto` mapping |
 | vcard-temp | XEP-0054 | ✓ | ✓ | todo | LDAP-backed; mapped fields are read-only |
 | Outbound message sync | XEP-0280 | ✓ | ✓ | todo | |

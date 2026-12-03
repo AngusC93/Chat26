@@ -383,7 +383,9 @@ func (ss *session) plain(data string) error {
 	authzid, authcid, password := string(parts[0]), string(parts[1]), string(parts[2])
 
 	cfg := ss.srv.Config.Load()
-	if !ss.srv.loginLimiter.Allow(ss.ip, cfg.Limits.LoginRatePerIP, 5) {
+	// Burst: one second's worth of attempts, and at least 5.
+	if !ss.srv.loginLimiter.Allow(ss.ip, cfg.Limits.LoginRatePerIP, max(5, int(cfg.Limits.LoginRatePerIP))) {
+		ss.log.Debug("login rate limited", "ip", ss.ip)
 		return ss.saslFailure("temporary-auth-failure", "Too many login attempts; try again later.")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -647,7 +649,7 @@ func (ss *session) cleanup() {
 	if ss.available.Swap(false) {
 		// RFC 6121 §4.5.4: the server generates unavailable presence.
 		e := xmlstream.NewElement(xmlstream.NSClient, "presence", "type", "unavailable", "from", ss.jid.String())
-		ss.broadcastOwn(stanza.FromElement(e))
+		ss.broadcastOwn(stanza.FromElement(e), false) // the session is gone
 	}
 	ss.log.Info("session closed")
 }

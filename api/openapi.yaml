@@ -1,0 +1,586 @@
+openapi: 3.1.0
+info:
+  title: xmppd admin API
+  version: 1.0.0
+  description: |
+    Administration API for xmppd. It is served on the admin listener only
+    (`[admin] listen` in the bootstrap file, loopback by default) together with
+    the admin UI.
+
+    **Authentication.** Either:
+    - a session cookie from signing in at `/auth/login` (the admin UI), or
+    - `Authorization: Bearer <token>`: an OIDC access token or ID token from the
+      configured issuer whose audience is `admin.oidc.api_audience`.
+
+    The caller's role comes from the configured role claim: `viewer` reads,
+    `operator` also moderates and reads the audit log, `admin` also changes
+    configuration. Each operation states the least role it needs.
+
+    **CSRF.** Requests made with the session cookie that change state must send
+    `X-Requested-With: xmppd-admin`. Cross-site browser requests are refused.
+
+    **Errors** use RFC 9457 problem details (`application/problem+json`).
+
+    **Secrets** in the configuration are never returned. A secret appears as
+    `{"set": true}` or `{}`. When sending a configuration, a secret may be
+    `{"set": true}` or omitted (keep the stored value), `{"plain": "..."}`
+    (replace it) or `{"clear": true}` (remove it).
+servers:
+  - url: /
+security:
+  - session: []
+  - bearer: []
+
+tags:
+  - name: Session
+  - name: Configuration
+  - name: Monitoring
+  - name: Audit
+
+paths:
+  /api/v1/me:
+    get:
+      tags: [Session]
+      summary: The signed-in user
+      description: "Role: viewer."
+      operationId: getMe
+      responses:
+        "200":
+          description: The caller.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+        "401": { $ref: "#/components/responses/Problem" }
+
+  /api/v1/config:
+    get:
+      tags: [Configuration]
+      summary: The active runtime configuration
+      description: "Role: viewer. The ETag is the version; send it back in If-Match to change the configuration."
+      operationId: getConfig
+      responses:
+        "200":
+          description: The active configuration, secrets redacted.
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ConfigResponse" }
+        "401": { $ref: "#/components/responses/Problem" }
+    put:
+      tags: [Configuration]
+      summary: Save and activate a new configuration version
+      description: |
+        Role: admin. The new version takes effect at once; settings marked
+        `x-reload: restart` in the schema take effect after a restart and are
+        listed in `pending_restart`.
+      operationId: putConfig
+      parameters:
+        - $ref: "#/components/parameters/IfMatch"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ConfigRequest" }
+      responses:
+        "200":
+          description: The new active configuration.
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ConfigResponse" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "412":
+          $ref: "#/components/responses/Problem"
+        "422":
+          description: Invalid or unchanged configuration; `errors` lists each problem.
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "428": { $ref: "#/components/responses/Problem" }
+
+  /api/v1/config/preview:
+    post:
+      tags: [Configuration]
+      summary: Validate and diff a configuration without saving it
+      description: "Role: admin."
+      operationId: previewConfig
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ConfigRequest" }
+      responses:
+        "200":
+          description: What saving would change, and any validation errors.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Preview" }
+        "400": { $ref: "#/components/responses/Problem" }
+
+  /api/v1/config/schema:
+    get:
+      tags: [Configuration]
+      summary: JSON Schema of the runtime configuration
+      description: |
+        Role: viewer. A JSON Schema (2020-12) with UI annotations: `title` and
+        `description` for labels and help, `x-order` (property order),
+        `x-reload: restart`, `x-secret`, `x-unit`, and `format: duration` for
+        Go durations such as `90s` or `1h30m`.
+      operationId: getConfigSchema
+      responses:
+        "200":
+          description: The schema.
+          content:
+            application/json:
+              schema: { type: object }
+
+  /api/v1/config/versions:
+    get:
+      tags: [Configuration]
+      summary: Configuration history, newest first
+      description: "Role: viewer."
+      operationId: listConfigVersions
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Before"
+      responses:
+        "200":
+          description: A page of versions.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [versions]
+                properties:
+                  versions:
+                    type: array
+                    items: { $ref: "#/components/schemas/VersionInfo" }
+
+  /api/v1/config/versions/{id}:
+    get:
+      tags: [Configuration]
+      summary: One version, with its changes from the version it was based on
+      description: "Role: viewer."
+      operationId: getConfigVersion
+      parameters:
+        - $ref: "#/components/parameters/VersionId"
+      responses:
+        "200":
+          description: The version.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VersionDetail" }
+        "404": { $ref: "#/components/responses/Problem" }
+
+  /api/v1/config/versions/{id}/activate:
+    post:
+      tags: [Configuration]
+      summary: Roll back to an earlier version
+      description: "Role: admin. Activates a copy of version `id` as a new version, so history is never rewritten."
+      operationId: activateConfigVersion
+      parameters:
+        - $ref: "#/components/parameters/VersionId"
+        - $ref: "#/components/parameters/IfMatch"
+      responses:
+        "200":
+          description: The new active configuration.
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ConfigResponse" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "412": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+        "428": { $ref: "#/components/responses/Problem" }
+
+  /api/v1/audit:
+    get:
+      tags: [Audit]
+      summary: The audit log, newest first
+      description: "Role: operator."
+      operationId: listAudit
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Before"
+        - name: actor
+          in: query
+          description: Only entries by this subject.
+          schema: { type: string }
+        - name: action
+          in: query
+          description: An action such as `config.update`, or a prefix ending in `.` such as `config.`.
+          schema: { type: string }
+      responses:
+        "200":
+          description: A page of entries.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [entries]
+                properties:
+                  entries:
+                    type: array
+                    items: { $ref: "#/components/schemas/AuditEntry" }
+        "403": { $ref: "#/components/responses/Problem" }
+
+  /api/v1/stats:
+    get:
+      tags: [Monitoring]
+      summary: Recent per-second samples and lifetime totals
+      description: "Role: viewer."
+      operationId: getStats
+      responses:
+        "200":
+          description: Statistics.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Stats" }
+
+  /api/v1/stats/stream:
+    get:
+      tags: [Monitoring]
+      summary: Live statistics (Server-Sent Events)
+      description: |
+        Role: viewer. Events:
+        - `history`: array of `Sample`, the last five minutes, sent first
+        - `sample`: one `Sample`, every second
+        - `health`: `Health`, at connect and every 15 seconds
+        - `expired`: the session ended; sign in again
+      operationId: streamStats
+      responses:
+        "200":
+          description: An event stream.
+          content:
+            text/event-stream:
+              schema: { type: string }
+
+  /api/v1/health:
+    get:
+      tags: [Monitoring]
+      summary: Health of the server's dependencies
+      description: "Role: viewer. Checked every 15 seconds."
+      operationId: getHealth
+      responses:
+        "200":
+          description: Health.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Health" }
+
+  /api/v1/certificates:
+    get:
+      tags: [Monitoring]
+      summary: Loaded TLS certificates
+      description: "Role: viewer."
+      operationId: listCertificates
+      responses:
+        "200":
+          description: Certificates.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Certificates" }
+
+  /api/v1/certificates/reload:
+    post:
+      tags: [Monitoring]
+      summary: Re-read certificate files from disk
+      description: "Role: admin. If any file is invalid, nothing changes and the current certificates stay in use."
+      operationId: reloadCertificates
+      responses:
+        "200":
+          description: The reloaded certificates.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Certificates" }
+        "422": { $ref: "#/components/responses/Problem" }
+
+  /api/v1/ldap/test:
+    post:
+      tags: [Configuration]
+      summary: Test directory settings
+      description: |
+        Role: admin. Connects and performs the service bind. With a body, tests
+        the given `ldap` section (secrets follow the usual rules, so
+        `{"set": true}` uses the stored password); without one, tests the
+        active settings.
+      operationId: testLdap
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ldap: { type: object, description: "The `ldap` section of the configuration." }
+      responses:
+        "200":
+          description: The result (a failed connection is still a 200).
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, duration_ms]
+                properties:
+                  ok: { type: boolean }
+                  duration_ms: { type: integer }
+                  error: { type: string }
+
+components:
+  securitySchemes:
+    session:
+      type: apiKey
+      in: cookie
+      name: __Host-xmppd_admin
+    bearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    IfMatch:
+      name: If-Match
+      in: header
+      required: true
+      description: The ETag of the version being replaced, e.g. `"12"`.
+      schema: { type: string }
+    VersionId:
+      name: id
+      in: path
+      required: true
+      schema: { type: integer, format: int64 }
+    Limit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+    Before:
+      name: before
+      in: query
+      description: Return items with a smaller id than this (the last id of the previous page).
+      schema: { type: integer, format: int64 }
+
+  headers:
+    ETag:
+      description: The configuration version, quoted.
+      schema: { type: string }
+
+  responses:
+    Problem:
+      description: An error.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+
+  schemas:
+    Problem:
+      type: object
+      required: [status, title]
+      properties:
+        status: { type: integer }
+        title: { type: string }
+        detail: { type: string }
+        errors:
+          type: array
+          items: { $ref: "#/components/schemas/FieldError" }
+
+    FieldError:
+      type: object
+      required: [message]
+      properties:
+        path: { type: string, description: "Configuration path, e.g. `limits.c2s_stanza_rate`." }
+        message: { type: string }
+
+    Role:
+      type: string
+      enum: [viewer, operator, admin]
+
+    Me:
+      type: object
+      required: [subject, name, role]
+      properties:
+        subject: { type: string }
+        name: { type: string }
+        email: { type: string }
+        role: { $ref: "#/components/schemas/Role" }
+
+    RuntimeConfig:
+      type: object
+      description: The runtime configuration. Its full schema is served by GET /api/v1/config/schema.
+      additionalProperties: true
+
+    ConfigResponse:
+      type: object
+      required: [version, config, pending_restart]
+      properties:
+        version: { type: integer, format: int64 }
+        config: { $ref: "#/components/schemas/RuntimeConfig" }
+        pending_restart:
+          type: array
+          description: Restart-only settings whose active value differs from what the running process started with.
+          items: { type: string }
+
+    ConfigRequest:
+      type: object
+      required: [config]
+      properties:
+        config: { $ref: "#/components/schemas/RuntimeConfig" }
+        comment: { type: string, maxLength: 500 }
+
+    Change:
+      type: object
+      required: [path, old, new, restart]
+      properties:
+        path: { type: string }
+        old: { description: "Previous value; null if absent. Secrets show as (set), (not set) or (changed)." }
+        new: { description: "New value; null if absent." }
+        restart: { type: boolean, description: Applies only after a restart. }
+
+    Preview:
+      type: object
+      required: [changes, errors, pending_restart]
+      properties:
+        changes:
+          type: array
+          items: { $ref: "#/components/schemas/Change" }
+        errors:
+          type: array
+          items: { $ref: "#/components/schemas/FieldError" }
+        pending_restart:
+          type: array
+          items: { type: string }
+
+    VersionInfo:
+      type: object
+      required: [id, author, author_name, comment, based_on, created_at, active]
+      properties:
+        id: { type: integer, format: int64 }
+        author: { type: string, description: "OIDC subject, or cli / bootstrap." }
+        author_name: { type: string }
+        comment: { type: string }
+        based_on: { type: [integer, "null"], format: int64 }
+        created_at: { type: string, format: date-time }
+        active: { type: boolean }
+
+    VersionDetail:
+      allOf:
+        - $ref: "#/components/schemas/VersionInfo"
+        - type: object
+          required: [config, changes]
+          properties:
+            config: { $ref: "#/components/schemas/RuntimeConfig" }
+            changes:
+              type: array
+              items: { $ref: "#/components/schemas/Change" }
+
+    AuditEntry:
+      type: object
+      required: [id, at, actor, actor_name, action, target]
+      properties:
+        id: { type: integer, format: int64 }
+        at: { type: string, format: date-time }
+        actor: { type: string }
+        actor_name: { type: string }
+        ip: { type: string }
+        action: { type: string, description: "e.g. config.update, config.rollback, admin.login, admin.login_denied, certificates.reload" }
+        target: { type: string }
+        changes:
+          type: array
+          description: For configuration actions.
+          items: { $ref: "#/components/schemas/Change" }
+        details: { type: object, description: "For other actions." }
+
+    Latency:
+      type: object
+      description: A latency distribution in microseconds.
+      required: [count, mean_us, p50_us, p99_us, p999_us, max_us]
+      properties:
+        count: { type: integer }
+        mean_us: { type: number }
+        p50_us: { type: number }
+        p99_us: { type: number }
+        p999_us: { type: number }
+        max_us: { type: number }
+
+    Sample:
+      type: object
+      description: One second of activity.
+      required: [t, sessions, stanzas_per_sec, logins_per_sec, auth_failures_per_sec, dropped_per_sec, ingress, egress,
+        goroutines, heap_bytes, gc_per_sec, gc_pause_max_us, db_conns, db_conns_in_use, config_version]
+      properties:
+        t: { type: integer, description: Unix milliseconds at the end of the second. }
+        sessions: { type: integer }
+        stanzas_per_sec: { type: number }
+        logins_per_sec: { type: number }
+        auth_failures_per_sec: { type: number }
+        dropped_per_sec: { type: number }
+        ingress:
+          $ref: "#/components/schemas/Latency"
+          description: From reading a stanza to queuing it for its recipients.
+        egress:
+          $ref: "#/components/schemas/Latency"
+          description: From queuing a stanza to writing it to the socket.
+        goroutines: { type: integer }
+        heap_bytes: { type: integer }
+        gc_per_sec: { type: number }
+        gc_pause_max_us: { type: number }
+        db_conns: { type: integer }
+        db_conns_in_use: { type: integer }
+        config_version: { type: integer, format: int64 }
+
+    Stats:
+      type: object
+      required: [started_at, history, lifetime]
+      properties:
+        started_at: { type: string, format: date-time }
+        history:
+          type: array
+          items: { $ref: "#/components/schemas/Sample" }
+        lifetime:
+          type: object
+          required: [ingress, egress, logins, auth_failures, dropped]
+          properties:
+            ingress: { $ref: "#/components/schemas/Latency" }
+            egress: { $ref: "#/components/schemas/Latency" }
+            logins: { type: integer }
+            auth_failures: { type: integer }
+            dropped: { type: integer }
+
+    Check:
+      type: object
+      required: [name, status, detail]
+      properties:
+        name: { type: string }
+        status: { type: string, enum: [ok, warn, fail] }
+        detail: { type: string }
+
+    Health:
+      type: object
+      required: [status, checked_at, checks]
+      properties:
+        status: { type: string, enum: [ok, warn, fail] }
+        checked_at: { type: string, format: date-time }
+        checks:
+          type: array
+          items: { $ref: "#/components/schemas/Check" }
+
+    Certificate:
+      type: object
+      required: [names, issuer, not_after, file, days_left]
+      properties:
+        names: { type: array, items: { type: string } }
+        issuer: { type: string }
+        not_after: { type: string, format: date-time }
+        file: { type: string }
+        days_left: { type: integer }
+
+    Certificates:
+      type: object
+      required: [certificates]
+      properties:
+        certificates:
+          type: array
+          items: { $ref: "#/components/schemas/Certificate" }

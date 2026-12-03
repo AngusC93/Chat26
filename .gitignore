@@ -11,3 +11,5 @@
 /deploy/dev/certs/
 /deploy/dev/xmppd.toml
 /deploy/dev/secrets.key
+/deploy/dev/oidc-client-secret
+/internal/admin/ui/dist/app/

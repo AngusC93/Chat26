@@ -2,8 +2,9 @@
 //
 //	go run ./cmd/devcert -out deploy/dev/certs
 //
-// It writes ca.crt, xmpp.crt/.key (localhost, 127.0.0.1) and
-// ldap.crt/.key (localhost, ldap). Never use these outside development.
+// It writes ca.crt, xmpp.crt/.key (localhost, 127.0.0.1; also used by the
+// admin listener), ldap.crt/.key (localhost, ldap) and dex.crt/.key
+// (localhost, dex). Never use these outside development.
 package main
 
 import (
@@ -34,9 +35,14 @@ func main() {
 	if _, err := ca.WriteFiles(*out, "ldap", "localhost", "ldap"); err != nil {
 		log.Fatal(err)
 	}
-	// The LDAP container reads its key as a different user.
-	if err := os.Chmod(filepath.Join(*out, "ldap.key"), 0o644); err != nil {
+	if _, err := ca.WriteFiles(*out, "dex", "localhost", "dex"); err != nil {
 		log.Fatal(err)
+	}
+	// The LDAP and Dex containers read their keys as different users.
+	for _, k := range []string{"ldap.key", "dex.key"} {
+		if err := os.Chmod(filepath.Join(*out, k), 0o644); err != nil {
+			log.Fatal(err)
+		}
 	}
 	log.Printf("wrote dev CA and certificates to %s", *out)
 }

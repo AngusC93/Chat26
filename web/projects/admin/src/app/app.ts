@@ -1,0 +1,159 @@
+import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
+import { NavigationCancel, NavigationEnd, NavigationError, NavigationStart, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
+import { MatButtonModule } from '@angular/material/button';
+import { MatMenuModule } from '@angular/material/menu';
+import { MatTooltipModule } from '@angular/material/tooltip';
+import { MatProgressBarModule } from '@angular/material/progress-bar';
+import { Session } from './session';
+import { Stats } from './stats';
+import { StatusBadge } from '@xmppd/design-system';
+
+type Theme = 'system' | 'light' | 'dark';
+
+@Component({
+  selector: 'adm-root',
+  imports: [RouterOutlet, RouterLink, RouterLinkActive, MatButtonModule, MatMenuModule, MatTooltipModule, MatProgressBarModule, StatusBadge],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `
+    @if (session.me(); as me) {
+      <div class="layout">
+        <nav class="rail" aria-label="Main">
+          <a class="brand" routerLink="/" aria-label="xmppd admin, dashboard">
+            <img src="favicon.svg" alt="" width="32" height="32" />
+          </a>
+          @for (item of nav; track item.path) {
+            @if (!item.role || session.can(item.role)) {
+              <a class="item" [routerLink]="item.path" routerLinkActive="active" [routerLinkActiveOptions]="{ exact: item.exact }"
+                 [attr.aria-label]="item.label">
+                <span class="pill"><span class="material-symbols-outlined" aria-hidden="true">{{ item.icon }}</span></span>
+                <span class="label">{{ item.label }}</span>
+              </a>
+            }
+          }
+        </nav>
+        <div class="main">
+          <header class="top">
+            <div class="title">
+              <span class="product">xmppd</span>
+              @if (stats.health(); as h) {
+                <a routerLink="/" class="health" [matTooltip]="healthSummary()"><ds-status [status]="h.status" /></a>
+              }
+            </div>
+            <button mat-icon-button [matMenuTriggerFor]="themeMenu" aria-label="Theme" matTooltip="Theme">
+              <span class="material-symbols-outlined">{{ theme() === 'dark' ? 'dark_mode' : theme() === 'light' ? 'light_mode' : 'contrast' }}</span>
+            </button>
+            <mat-menu #themeMenu="matMenu">
+              <button mat-menu-item (click)="setTheme('system')">System</button>
+              <button mat-menu-item (click)="setTheme('light')">Light</button>
+              <button mat-menu-item (click)="setTheme('dark')">Dark</button>
+            </mat-menu>
+            <button mat-button class="user" [matMenuTriggerFor]="userMenu">
+              <span class="avatar" aria-hidden="true">{{ initials(me.name) }}</span>
+              <span class="who"><span class="name">{{ me.name }}</span><span class="role">{{ me.role }}</span></span>
+            </button>
+            <mat-menu #userMenu="matMenu" xPosition="before">
+              <div class="menu-head">{{ me.email || me.subject }}</div>
+              <button mat-menu-item (click)="session.logout()">
+                <span class="material-symbols-outlined">logout</span>&nbsp;Sign out
+              </button>
+            </mat-menu>
+          </header>
+          @if (navigating()) {<mat-progress-bar mode="indeterminate" class="nav-progress" />}
+          <main id="content"><router-outlet /></main>
+        </div>
+      </div>
+    } @else if (session.error()) {
+      <div class="ds-card boot-error" role="alert"><h2>Unavailable</h2><p>{{ session.error() }}</p>
+        <button mat-flat-button (click)="reload()">Try again</button></div>
+    } @else {
+      <mat-progress-bar mode="indeterminate" aria-label="Loading" />
+    }
+  `,
+  styles: `
+    .layout { display: grid; grid-template-columns: 88px 1fr; min-height: 100vh; }
+    .rail { position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; align-items: center; gap: 4px;
+      padding: 12px 0; background: var(--ds-page); }
+    .brand { margin: 4px 0 20px; display: grid; place-items: center; }
+    .item { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 80px; padding: 4px 0 8px; text-decoration: none;
+      color: var(--mat-sys-on-surface-variant); font: var(--mat-sys-label-medium); border-radius: 12px; }
+    .pill { width: 56px; height: 32px; border-radius: 16px; display: grid; place-items: center; transition: background .15s; }
+    .item:hover .pill { background: color-mix(in srgb, var(--mat-sys-on-surface) 8%, transparent); }
+    .item.active { color: var(--mat-sys-on-surface); font-weight: 600; }
+    .item.active .pill { background: var(--mat-sys-secondary-container); color: var(--mat-sys-on-secondary-container); }
+    .item.active .material-symbols-outlined { font-variation-settings: 'FILL' 1; }
+    .main { min-width: 0; display: flex; flex-direction: column; }
+    .top { display: flex; align-items: center; gap: 4px; padding: 12px 24px 4px; position: sticky; top: 0; z-index: 5; background: var(--ds-page); }
+    .title { flex: 1; display: flex; align-items: center; gap: 16px; }
+    .product { font: var(--mat-sys-title-large); font-weight: 600; letter-spacing: -0.01em; }
+    .health { text-decoration: none; color: inherit; }
+    .user { height: 44px; border-radius: 22px; padding: 0 12px 0 6px; }
+    .avatar { width: 32px; height: 32px; border-radius: 50%; display: inline-grid; place-items: center; margin-right: 8px;
+      background: var(--mat-sys-primary-container); color: var(--mat-sys-on-primary-container); font: var(--mat-sys-label-large); }
+    .who { display: inline-flex; flex-direction: column; align-items: flex-start; line-height: 1.15; text-align: left; }
+    .who .name { font: var(--mat-sys-label-large); color: var(--ds-text); }
+    .who .role { font: var(--mat-sys-label-small); color: var(--ds-text-2); text-transform: capitalize; }
+    .menu-head { padding: 8px 16px 12px; font: var(--mat-sys-body-small); color: var(--ds-text-2); }
+    main { padding: 12px 24px 48px; max-width: 1360px; width: 100%; box-sizing: border-box; }
+    .nav-progress { position: fixed; top: 0; left: 0; right: 0; z-index: 10; }
+    .boot-error { max-width: 420px; margin: 15vh auto; }
+    @media (max-width: 720px) {
+      .layout { grid-template-columns: 1fr; }
+      .rail { position: fixed; bottom: 0; top: auto; height: auto; width: 100%; flex-direction: row; justify-content: space-around;
+        z-index: 6; border-top: 1px solid var(--ds-border); padding: 6px 0; }
+      .brand { display: none; }
+      main { padding-bottom: 96px; }
+      .who { display: none; }
+    }
+  `,
+})
+export class App {
+  protected readonly session = inject(Session);
+  protected readonly stats = inject(Stats);
+  protected readonly navigating = signal(false);
+  protected readonly theme = signal<Theme>((localStorage.getItem('xmppd-theme') as Theme) || 'system');
+
+  protected readonly nav = [
+    { path: '/', label: 'Dashboard', icon: 'monitoring', exact: true, role: null },
+    { path: '/config', label: 'Settings', icon: 'tune', exact: true, role: null },
+    { path: '/config/versions', label: 'History', icon: 'history', exact: false, role: null },
+    { path: '/audit', label: 'Audit', icon: 'policy', exact: false, role: 'operator' as const },
+  ];
+
+  constructor() {
+    this.applyTheme(this.theme());
+    void this.session.load().then(() => {
+      if (this.session.me()) this.stats.acquire(); // the header shows overall health on every page
+    });
+    const router = inject(Router);
+    router.events.subscribe((e) => {
+      if (e instanceof NavigationStart) this.navigating.set(true);
+      else if (e instanceof NavigationEnd || e instanceof NavigationCancel || e instanceof NavigationError) this.navigating.set(false);
+    });
+  }
+
+  protected healthSummary(): string {
+    const h = this.stats.health();
+    if (!h) return '';
+    const bad = h.checks.filter((c) => c.status !== 'ok');
+    return bad.length ? bad.map((c) => `${c.name}: ${c.detail}`).join('\n') : 'All checks pass';
+  }
+
+  protected initials(name: string): string {
+    return name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join('') || '?';
+  }
+
+  protected setTheme(t: Theme): void {
+    this.theme.set(t);
+    localStorage.setItem('xmppd-theme', t);
+    this.applyTheme(t);
+  }
+
+  private applyTheme(t: Theme): void {
+    if (t === 'system') document.documentElement.removeAttribute('data-theme');
+    else document.documentElement.setAttribute('data-theme', t);
+  }
+
+  protected reload(): void {
+    location.reload();
+  }
+}

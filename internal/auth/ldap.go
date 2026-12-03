@@ -114,9 +114,16 @@ func (l *LDAP) Authenticate(ctx context.Context, username, password string) (str
 	return local, nil
 }
 
-// Test checks connectivity and the service bind, for the admin UI.
-func (l *LDAP) Test(ctx context.Context) error {
-	cfg := l.Config.Load().LDAP
+// Test checks connectivity and the service bind with the active configuration.
+func (l *LDAP) Test(ctx context.Context) error { return l.TestConfig(ctx, l.Config.Load().LDAP) }
+
+// TestConfig checks connectivity and the service bind with cfg, which need
+// not be active yet: the admin UI tests settings before saving them. The bind
+// password must already be sealed.
+func (l *LDAP) TestConfig(ctx context.Context, cfg config.LDAPConfig) error {
+	if len(cfg.URLs) == 0 {
+		return errors.New("no LDAP server URLs are configured")
+	}
 	conn, err := l.dial(ctx, cfg)
 	if err != nil {
 		return err

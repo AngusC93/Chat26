@@ -20,6 +20,8 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"xmppd/internal/admin"
+	"xmppd/internal/admin/ui"
 	"xmppd/internal/auth"
 	"xmppd/internal/c2s"
 	"xmppd/internal/certs"
@@ -122,7 +124,54 @@ func serve(ctx context.Context, boot *config.Bootstrap, pool *pgxpool.Pool, stor
 
 	authn := &auth.LDAP{Config: holder, Secrets: sealer}
 	srv := c2s.New(holder, cs, authn, storage.NewRosterStore(pool), slog.Default())
-	return srv.ListenAndServe(ctx)
+
+	holder.OnChange(func(old, cur *config.Snapshot) {
+		var paths []string
+		for _, c := range config.Diff(old.Runtime, cur.Runtime) {
+			paths = append(paths, c.Path)
+		}
+		slog.Info("configuration applied", "version", cur.Version, "changed", paths, "pending_restart", cur.PendingRestart)
+	})
+	// Apply versions activated anywhere: the admin API, the CLI, or another process.
+	go store.Watch(ctx, func(id int64) {
+		if id <= holder.Load().Version {
+			return
+		}
+		rt, err := store.Get(ctx, id)
+		if err == nil {
+			_, err = holder.Apply(id, rt)
+		}
+		if err != nil && !errors.Is(err, config.ErrStale) {
+			slog.Error("could not apply configuration version", "version", id, "err", err)
+		}
+	}, func(err error) { slog.Warn("configuration watch interrupted; reconnecting", "err", err) })
+
+	stats := admin.NewCollector(admin.Sources{
+		Ingress: &srv.Metrics.Ingress, Egress: &srv.Metrics.Egress, Sessions: &srv.Metrics.Sessions,
+		Logins: &srv.Metrics.Logins, AuthFailures: &srv.Metrics.Failures, Dropped: &srv.Router.Dropped,
+	}, holder, pool, admin.DefaultChecks(pool, authn, cs, holder))
+	go stats.Run(ctx)
+
+	adm, err := admin.New(ctx, admin.Options{
+		Boot: boot, Config: holder, Store: store, Audit: storage.NewAuditStore(pool),
+		Sessions: storage.NewAdminSessionStore(pool), Sealer: sealer, Pool: pool, Certs: cs, LDAP: authn,
+		Stats: stats, Log: slog.Default(), UI: ui.FS(),
+	})
+	if err != nil {
+		return err
+	}
+
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	errc := make(chan error, 2)
+	go func() { errc <- adm.ListenAndServe(ctx) }()
+	go func() { errc <- srv.ListenAndServe(ctx) }()
+	err = <-errc
+	cancel() // one stopped: stop the other
+	if err2 := <-errc; err == nil {
+		err = err2
+	}
+	return err
 }
 
 // reloadCertsOnHUP re-reads certificate files on SIGHUP.
@@ -174,7 +223,7 @@ func configCmd(ctx context.Context, boot *config.Bootstrap, store *storage.Confi
 	switch args[0] {
 	case "export":
 		fs := flag.NewFlagSet("export", flag.ContinueOnError)
-		redact := fs.Bool("redact", false, "replace secrets with \"redacted\"")
+		redact := fs.Bool("redact", false, "replace secrets with {\"set\": true}; importing the result keeps them")
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
@@ -212,21 +261,18 @@ func configCmd(ctx context.Context, boot *config.Bootstrap, store *storage.Confi
 		if err != nil {
 			return err
 		}
-		if err := rt.SealSecrets(sealer); err != nil {
-			return err
-		}
 		cur, prev, err := store.Active(ctx)
 		if err != nil && !errors.Is(err, storage.ErrNoConfig) {
 			return err
 		}
-		if prev != nil {
-			rt.CarryOverSecrets(prev)
+		if err := rt.ResolveSecrets(prev, sealer); err != nil {
+			return err
 		}
 		v, err := store.Put(ctx, &rt, cur, storage.Actor{Subject: "cli"}, *comment)
 		if err != nil {
 			return err
 		}
-		slog.Info("imported configuration; restart a running server to apply it until the admin API lands", "version", v)
+		slog.Info("imported configuration; a running server applies it now (restart-only settings need a restart)", "version", v)
 		return nil
 	}
 	return fmt.Errorf("config: unknown subcommand %q", args[0])

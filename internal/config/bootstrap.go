@@ -51,7 +51,11 @@ type OIDCBootstrap struct {
 	ClientSecretFile string   `toml:"client_secret_file"`
 	RedirectURL      string   `toml:"redirect_url"`
 	Scopes           []string `toml:"scopes"`
-	RoleClaim        string   `toml:"role_claim"` // e.g. "groups"
+	// RoleClaim names the ID-token claim holding group or role names, e.g.
+	// "groups", or a dotted path such as "realm_access.roles" (Keycloak).
+	RoleClaim string `toml:"role_claim"`
+	// CAFile adds CAs to trust for the issuer, e.g. an internal IdP.
+	CAFile string `toml:"ca_file"`
 	// Audience accepted on bearer tokens for automation (client-credentials).
 	APIAudience string `toml:"api_audience"`
 }
@@ -168,11 +172,11 @@ func (b *Bootstrap) DatabaseDSN() (string, error) {
 	if b.Database.DSN != "" {
 		return b.Database.DSN, nil
 	}
-	return readSecretFile(b.Database.DSNFile)
+	return ReadSecretFile(b.Database.DSNFile)
 }
 
-// readSecretFile reads a secret, refusing files readable by group or others.
-func readSecretFile(path string) (string, error) {
+// ReadSecretFile reads a secret, refusing files readable by group or others.
+func ReadSecretFile(path string) (string, error) {
 	fi, err := os.Stat(path)
 	if err != nil {
 		return "", err

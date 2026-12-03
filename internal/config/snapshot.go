@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"sync"
 	"sync/atomic"
 )
@@ -42,6 +43,11 @@ func (h *Holder) Load() *Snapshot { return h.cur.Load() }
 // other restart-only subsystems must read their settings from here.
 func (h *Holder) Started() *Runtime { return h.started }
 
+// ErrStale is returned by Apply for a version that is not newer than the
+// current one. A change can arrive twice (from the API handler that made it
+// and from the database notification), and versions only move forward.
+var ErrStale = errors.New("config: version is not newer than the current one")
+
 // Apply validates r and publishes it as version. Change listeners run after
 // the swap, outside the hot path. r must not be modified afterwards.
 func (h *Holder) Apply(version int64, r *Runtime) (*Snapshot, error) {
@@ -51,6 +57,9 @@ func (h *Holder) Apply(version int64, r *Runtime) (*Snapshot, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	old := h.cur.Load()
+	if version <= old.Version {
+		return old, ErrStale
+	}
 	s := &Snapshot{Version: version, Runtime: r, PendingRestart: RestartRequired(h.started, r)}
 	h.cur.Store(s)
 	for _, fn := range h.listeners {

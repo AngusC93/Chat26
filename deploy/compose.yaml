@@ -1,5 +1,4 @@
 # Development stack. Services are added as the phases that need them land:
-#   phase 3: dex (OIDC for the admin UI)
 #   phase 4: prosody (federation peer)
 name: xmppd-dev
 
@@ -29,11 +28,33 @@ services:
       - "127.0.0.1:1636:636"
     volumes:
       - ./dev/certs:/certs:ro
+    networks:
+      default:
+        aliases: [ldap] # the name in ldap.crt
     healthcheck:
       test: ["CMD-SHELL", "ldapsearch -x -H ldap://localhost -b dc=example,dc=com -D cn=readonly,dc=example,dc=com -w readonly-dev-only uid=alice uid | grep -q 'uid: alice'"]
       interval: 2s
       timeout: 3s
       retries: 60
+
+  # OpenID provider for the admin console, backed by the directory above.
+  # https://localhost:5556/dex (TLS 1.3 only, dev CA).
+  dex:
+    image: ghcr.io/dexidp/dex:v2.46.1
+    command: ["dex", "serve", "/etc/dex/config.yaml"]
+    ports:
+      - "127.0.0.1:5556:5556"
+    volumes:
+      - ./dev/dex/config.yaml:/etc/dex/config.yaml:ro
+      - ./dev/certs:/certs:ro
+    depends_on:
+      openldap:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --no-check-certificate -O /dev/null https://localhost:5556/dex/.well-known/openid-configuration"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
 
 volumes:
   pgdata:
