@@ -335,6 +335,16 @@ func (c *Client) Expect(pred func(*xmlstream.Element) bool) (*xmlstream.Element,
 	}
 }
 
+// Online sends initial presence and waits for the server's echo of it
+// (RFC 6121 §4.2.2); after that, messages to the bare JID reach this client.
+func (c *Client) Online() error {
+	if err := c.Send(`<presence/>`); err != nil {
+		return err
+	}
+	_, err := c.Expect(func(e *xmlstream.Element) bool { return e.Local == "presence" && e.Attr("from") == c.JID })
+	return err
+}
+
 // IQ sends an iq and waits for its response.
 func (c *Client) IQ(typ, to, id, payload string) (*xmlstream.Element, error) {
 	toAttr := ""

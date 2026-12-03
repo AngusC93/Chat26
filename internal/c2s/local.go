@@ -31,7 +31,7 @@ func (ss *session) onBroadcastPresence(st *stanza.Stanza) {
 		ss.priority.Store(parsePriority(st))
 		ss.lastPresence.Store(st)
 		first := !ss.available.Swap(true)
-		ss.broadcastOwn(st)
+		ss.broadcastOwn(st, true)
 		if first {
 			// Tell the new resource about the user's other available resources.
 			for _, r := range ss.srv.Router.Table.Resources(ss.jid) {
@@ -45,17 +45,19 @@ func (ss *session) onBroadcastPresence(st *stanza.Stanza) {
 	case "unavailable":
 		if ss.available.Swap(false) {
 			ss.lastPresence.Store(nil)
-			ss.broadcastOwn(st)
+			ss.broadcastOwn(st, true)
 		}
 	default:
 		// Subscription requests and probes without 'to' are meaningless; ignore.
 	}
 }
 
-// broadcastOwn sends presence from ss to the user's other available resources.
-func (ss *session) broadcastOwn(st *stanza.Stanza) {
+// broadcastOwn sends presence from ss to the user's other available
+// resources and, if self, back to ss: RFC 6121 §4.2.2 and §4.5.2 require
+// the echo, which tells the client its presence took effect.
+func (ss *session) broadcastOwn(st *stanza.Stanza, self bool) {
 	for _, r := range ss.srv.Router.Table.Resources(ss.jid) {
-		if r != ss && r.Available() {
+		if (r == ss && self) || (r != ss && r.Available()) {
 			r.Deliver(withTo(st, r.JID()))
 		}
 	}

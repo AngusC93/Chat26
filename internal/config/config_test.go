@@ -207,7 +207,7 @@ lisen = "typo"
 
 	loose := filepath.Join(dir, "loose")
 	os.WriteFile(loose, []byte("secret"), 0o644)
-	if _, err := readSecretFile(loose); err == nil {
+	if _, err := ReadSecretFile(loose); err == nil {
 		t.Fatal("world-readable secret accepted")
 	}
 }
@@ -241,7 +241,7 @@ func TestSealSecrets(t *testing.T) {
 	if err := r.Validate(); err == nil || !strings.Contains(err.Error(), "ldap.bind_password") {
 		t.Fatalf("unsealed secret accepted: %v", err)
 	}
-	if err := r.SealSecrets(s); err != nil {
+	if err := r.ResolveSecrets(nil, s); err != nil {
 		t.Fatal(err)
 	}
 	if r.LDAP.BindPassword.Plain != "" || !r.LDAP.BindPassword.IsSet() {
@@ -253,8 +253,123 @@ func TestSealSecrets(t *testing.T) {
 	if err := r.Validate(); err != nil {
 		t.Fatal(err)
 	}
+	stored := *r
 	r.RedactSecrets()
-	if b, _ := json.Marshal(r.LDAP.BindPassword); string(b) != `{"enc":"redacted"}` {
+	if b, _ := json.Marshal(r.LDAP.BindPassword); string(b) != `{"set":true}` {
 		t.Fatalf("redacted = %s", b)
+	}
+
+	// A redacted document sent back unchanged keeps the stored secret.
+	if err := r.ResolveSecrets(&stored, s); err != nil {
+		t.Fatal(err)
+	}
+	if r.LDAP.BindPassword != stored.LDAP.BindPassword {
+		t.Fatalf("round trip changed secret: %+v", r.LDAP.BindPassword)
+	}
+	// So does omitting it.
+	r.LDAP.BindPassword = Secret{}
+	_ = r.ResolveSecrets(&stored, s)
+	if r.LDAP.BindPassword != stored.LDAP.BindPassword {
+		t.Fatal("omitted secret was not carried over")
+	}
+	// clear removes it; plain replaces it.
+	r.LDAP.BindPassword = Secret{Clear: true}
+	_ = r.ResolveSecrets(&stored, s)
+	if r.LDAP.BindPassword.IsSet() {
+		t.Fatal("clear did not remove the secret")
+	}
+	r.LDAP.BindPassword = Secret{Plain: "new", Set: true}
+	_ = r.ResolveSecrets(&stored, s)
+	if pt, _ := s.Open(r.LDAP.BindPassword, "ldap.bind_password"); pt != "new" || r.LDAP.BindPassword.Set {
+		t.Fatalf("replace: %q %+v", pt, r.LDAP.BindPassword)
+	}
+	// Input-only forms never validate.
+	for _, bad := range []Secret{{Set: true}, {Clear: true}, {Plain: "x"}} {
+		r.LDAP.BindPassword = bad
+		if r.Validate() == nil {
+			t.Fatalf("%+v validated", bad)
+		}
+	}
+}
+
+func TestApplyIgnoresStaleVersions(t *testing.T) {
+	h, err := NewHolder(5, Defaults("example.com"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.Apply(5, Defaults("example.com")); err != ErrStale {
+		t.Fatalf("same version: %v", err)
+	}
+	if _, err := h.Apply(4, Defaults("example.com")); err != ErrStale {
+		t.Fatalf("older version: %v", err)
+	}
+	if s, err := h.Apply(6, Defaults("example.com")); err != nil || s.Version != 6 {
+		t.Fatalf("newer version: %v %v", s, err)
+	}
+}
+
+func TestDiff(t *testing.T) {
+	s, _ := NewSealer([]byte("0123456789abcdef0123456789abcdef"))
+	a := Defaults("example.com")
+	a.LDAP.BindPassword, _ = s.Seal("one", "ldap.bind_password")
+	b := Defaults("example.com")
+	b.LDAP.BindPassword, _ = s.Seal("two", "ldap.bind_password")
+	b.Limits.C2SStanzaRate = 75
+	b.Server.Domains = []string{"example.com", "example.org"}
+	b.Federation.DenyDomains = []string{} // empty and nil are equal
+	b.FileTransfer.Enabled = false
+
+	got := Diff(a, b)
+	want := []Change{
+		{Path: "file_transfer.enabled", Old: true, New: false},
+		{Path: "ldap.bind_password", Old: SecretSet, New: SecretChanged},
+		{Path: "limits.c2s_stanza_rate", Old: 50.0, New: 75.0},
+		{Path: "server.domains", Old: []any{"example.com"}, New: []any{"example.com", "example.org"}, Restart: true},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("diff:\n got %+v\nwant %+v", got, want)
+	}
+	if d := Diff(a, a); len(d) != 0 {
+		t.Fatalf("self diff = %+v", d)
+	}
+	if b, _ := json.Marshal(got); strings.Contains(string(b), a.LDAP.BindPassword.Enc) {
+		t.Fatal("diff leaked ciphertext")
+	}
+}
+
+func TestSchema(t *testing.T) {
+	b, err := json.Marshal(Schema())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var s struct {
+		Properties map[string]struct {
+			Properties map[string]map[string]any `json:"properties"`
+			Order      []string                  `json:"x-order"`
+		} `json:"properties"`
+		Order []string `json:"x-order"`
+	}
+	if err := json.Unmarshal(b, &s); err != nil {
+		t.Fatal(err)
+	}
+	if s.Order[0] != "server" || len(s.Order) != 10 {
+		t.Fatalf("order = %v", s.Order)
+	}
+	ldap := s.Properties["ldap"].Properties
+	if ldap["bind_password"]["x-secret"] != true || ldap["sync_interval"]["format"] != "duration" {
+		t.Fatalf("ldap schema = %v", ldap)
+	}
+	if ldap["archive_on_removal"]["enum"] == nil {
+		t.Fatal("enum missing")
+	}
+	if s.Properties["server"].Properties["domains"]["x-reload"] != "restart" {
+		t.Fatal("restart flag missing")
+	}
+	for name, sec := range s.Properties {
+		for field, f := range sec.Properties {
+			if f["title"] == nil {
+				t.Errorf("%s.%s has no label", name, field)
+			}
+		}
 	}
 }

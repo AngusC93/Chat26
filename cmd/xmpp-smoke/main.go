@@ -62,7 +62,7 @@ func main() {
 	fmt.Printf("B logged in over %s as %s\n", via, cb.JID)
 
 	for _, c := range []*xmpptest.Client{ca, cb} {
-		must(0, c.Send(`<presence/>`))
+		must(0, c.Online())
 	}
 	isMsg := func(e *xmlstream.Element) bool { return e.Local == "message" }
 

@@ -59,37 +59,68 @@ func (h *Histogram) Since(start time.Time) { h.Record(time.Since(start)) }
 // Summary is a point-in-time view of a histogram.
 type Summary struct {
 	Count               uint64
+	Sum                 time.Duration
 	Mean                time.Duration
 	P50, P99, P999, Max time.Duration
 }
 
+// Counts is a copy of a histogram's buckets. Subtracting two Counts gives the
+// distribution of the observations recorded between them, which is how the
+// admin dashboard shows per-second percentiles from cumulative histograms.
+type Counts struct {
+	buckets [octaves * subBuckets]uint64
+	sum     uint64
+}
+
+// Counts copies the histogram into c. Concurrent Records may be partially included.
+func (h *Histogram) Counts(c *Counts) {
+	for i := range c.buckets {
+		c.buckets[i] = h.counts[i].Load()
+	}
+	c.sum = h.sum.Load()
+}
+
+// Sub sets c to cur - prev: the observations recorded between the two copies.
+func (c *Counts) Sub(cur, prev *Counts) {
+	for i := range c.buckets {
+		c.buckets[i] = cur.buckets[i] - prev.buckets[i]
+	}
+	c.sum = cur.sum - prev.sum
+}
+
 // Snapshot reads the histogram. Concurrent Records may be partially included.
 func (h *Histogram) Snapshot() Summary {
-	var c [octaves * subBuckets]uint64
+	var c Counts
+	h.Counts(&c)
+	return c.Summary()
+}
+
+// Summary computes count, mean, percentiles and maximum.
+func (c *Counts) Summary() Summary {
 	var n uint64
-	for i := range c {
-		c[i] = h.counts[i].Load()
-		n += c[i]
+	for _, v := range c.buckets {
+		n += v
 	}
 	s := Summary{Count: n}
 	if n == 0 {
 		return s
 	}
-	s.Mean = time.Duration(h.sum.Load() / n)
+	s.Sum = time.Duration(c.sum)
+	s.Mean = time.Duration(c.sum / n)
 	q := func(p float64) time.Duration {
 		rank := uint64(p*float64(n-1)) + 1 // 1-based rank of the percentile
 		var acc uint64
-		for i, v := range c {
+		for i, v := range c.buckets {
 			acc += v
 			if acc >= rank {
 				return time.Duration(bucketUpper(i))
 			}
 		}
-		return time.Duration(bucketUpper(len(c) - 1))
+		return time.Duration(bucketUpper(len(c.buckets) - 1))
 	}
 	s.P50, s.P99, s.P999 = q(0.50), q(0.99), q(0.999)
-	for i := len(c) - 1; i >= 0; i-- {
-		if c[i] > 0 {
+	for i := len(c.buckets) - 1; i >= 0; i-- {
+		if c.buckets[i] > 0 {
 			s.Max = time.Duration(bucketUpper(i))
 			break
 		}

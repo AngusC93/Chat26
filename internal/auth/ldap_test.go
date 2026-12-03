@@ -29,7 +29,7 @@ func ldapEnv(t *testing.T, mutate func(*config.LDAPConfig)) *LDAP {
 	if mutate != nil {
 		mutate(&rt.LDAP)
 	}
-	if err := rt.SealSecrets(sealer); err != nil {
+	if err := rt.ResolveSecrets(nil, sealer); err != nil {
 		t.Fatal(err)
 	}
 	h, err := config.NewHolder(1, rt)

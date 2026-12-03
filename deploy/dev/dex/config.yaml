@@ -1,0 +1,53 @@
+# Dex: the development OpenID provider for the admin console. Users sign in
+# with their directory accounts (the openldap service), and LDAP groups become
+# the "groups" claim that xmppd maps to admin roles.
+issuer: https://localhost:5556/dex
+
+storage:
+  type: memory
+
+web:
+  https: 0.0.0.0:5556
+  tlsCert: /certs/dex.crt
+  tlsKey: /certs/dex.key
+  tlsMinVersion: "1.3"
+
+oauth2:
+  skipApprovalScreen: true
+  responseTypes: [code]
+
+expiry:
+  idTokens: 1h
+
+staticClients:
+  - id: xmppd-admin
+    name: xmppd admin console
+    secret: xmppd-admin-dev-only # also in deploy/dev/oidc-client-secret (Makefile)
+    redirectURIs:
+      - https://localhost:8443/auth/callback
+
+connectors:
+  - type: ldap
+    id: ldap
+    name: Directory
+    config:
+      host: ldap:636
+      rootCA: /certs/ca.crt
+      bindDN: cn=readonly,dc=example,dc=com
+      bindPW: readonly-dev-only
+      usernamePrompt: Username
+      userSearch:
+        baseDN: ou=people,dc=example,dc=com
+        filter: "(&(objectClass=inetOrgPerson)(!(employeeType=disabled)))"
+        username: uid
+        idAttr: uid
+        emailAttr: mail
+        nameAttr: cn
+        preferredUsernameAttr: uid
+      groupSearch:
+        baseDN: ou=groups,dc=example,dc=com
+        filter: "(objectClass=groupOfNames)"
+        userMatchers:
+          - userAttr: DN
+            groupAttr: member
+        nameAttr: cn

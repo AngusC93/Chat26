@@ -16,121 +16,124 @@ import (
 //
 // Fields tagged `reload:"restart"` take effect only after a process restart.
 // Every other field applies immediately when a new version is activated.
+//
+// The label, help, unit and enum tags feed the JSON Schema (Schema) that the
+// admin UI builds its forms from.
 type Runtime struct {
-	Server       ServerConfig       `json:"server"`
-	TLS          TLSConfig          `json:"tls"`
-	Limits       LimitsConfig       `json:"limits"`
-	Federation   FederationConfig   `json:"federation"`
-	FileTransfer FileTransferConfig `json:"file_transfer"`
-	LDAP         LDAPConfig         `json:"ldap"`
-	MAM          MAMConfig          `json:"mam"`
-	Stream       StreamConfig       `json:"stream"`
-	Web          WebConfig          `json:"web"`
-	MOTD         string             `json:"motd"`
+	Server       ServerConfig       `json:"server" label:"Server" help:"Domains served and the addresses to listen on."`
+	TLS          TLSConfig          `json:"tls" label:"TLS" help:"Certificates. TLS 1.3 is always required; older versions are refused on every port."`
+	Limits       LimitsConfig       `json:"limits" label:"Limits" help:"Size and rate limits that protect the server from abusive or buggy clients."`
+	Federation   FederationConfig   `json:"federation" label:"Federation" help:"Connections to other XMPP servers."`
+	FileTransfer FileTransferConfig `json:"file_transfer" label:"File transfer" help:"HTTP upload and peer-to-peer file transfer."`
+	LDAP         LDAPConfig         `json:"ldap" label:"LDAP" help:"The directory that holds every account. Users sign in with their directory password."`
+	MAM          MAMConfig          `json:"mam" label:"Message archive" help:"Server-side message history (XEP-0313)."`
+	Stream       StreamConfig       `json:"stream" label:"Sessions" help:"Stream management, fast reconnects and client state indication."`
+	Web          WebConfig          `json:"web" label:"Web clients" help:"Browser clients and embedding."`
+	MOTD         string             `json:"motd" label:"Message of the day" help:"Shown to users when they sign in. Leave empty for none." format:"multiline"`
 }
 
 type ServerConfig struct {
-	Domains   []string        `json:"domains" reload:"restart"`
-	Listeners ListenersConfig `json:"listeners" reload:"restart"`
+	Domains   []string        `json:"domains" reload:"restart" label:"Domains" help:"XMPP domains this server hosts, e.g. chat.example.com. The first is the default."`
+	Listeners ListenersConfig `json:"listeners" reload:"restart" label:"Listeners" help:"host:port addresses. Leave empty to disable a listener."`
 }
 
 // ListenersConfig holds listen addresses; an empty string disables a listener.
 type ListenersConfig struct {
-	C2S          string `json:"c2s"`            // STARTTLS, default :5222
-	C2SDirectTLS string `json:"c2s_direct_tls"` // XEP-0368, default :5223
-	S2S          string `json:"s2s"`            // STARTTLS, default :5269
-	S2SDirectTLS string `json:"s2s_direct_tls"` // XEP-0368, default :5270
-	HTTPS        string `json:"https"`          // WebSocket, upload, host-meta; default :5443
+	C2S          string `json:"c2s" label:"Clients (STARTTLS)" help:"Usually :5222."`
+	C2SDirectTLS string `json:"c2s_direct_tls" label:"Clients (Direct TLS)" help:"XEP-0368, usually :5223. Saves a round trip at connect."`
+	S2S          string `json:"s2s" label:"Servers (STARTTLS)" help:"Usually :5269."`
+	S2SDirectTLS string `json:"s2s_direct_tls" label:"Servers (Direct TLS)" help:"Usually :5270."`
+	HTTPS        string `json:"https" label:"HTTPS" help:"WebSocket, file upload and host-meta, usually :5443 or :443."`
 }
 
 type TLSConfig struct {
-	Certificates []CertSource `json:"certificates" reload:"restart"`
+	Certificates []CertSource `json:"certificates" reload:"restart" label:"Certificates" help:"PEM certificate chains and keys on disk. The files are re-read on SIGHUP; changing which files are used needs a restart."`
 	// ExtraRootsFile adds CAs for verifying federated peers.
-	ExtraRootsFile string `json:"extra_roots_file"`
+	ExtraRootsFile string `json:"extra_roots_file" label:"Extra trusted CAs" help:"PEM file of additional CAs to trust when verifying other servers."`
 }
 
 // CertSource is a PEM certificate chain and key on disk. The files themselves
 // hot-reload; changing which files are used needs a restart.
 type CertSource struct {
-	CertFile string `json:"cert_file"`
-	KeyFile  string `json:"key_file"`
+	CertFile string `json:"cert_file" label:"Certificate file"`
+	KeyFile  string `json:"key_file" label:"Key file"`
 }
 
 type LimitsConfig struct {
-	MaxStanzaBytesC2S int     `json:"max_stanza_bytes_c2s"`
-	MaxStanzaBytesS2S int     `json:"max_stanza_bytes_s2s"`
-	C2SStanzaRate     float64 `json:"c2s_stanza_rate"` // stanzas/s per connection (token bucket)
-	C2SStanzaBurst    int     `json:"c2s_stanza_burst"`
-	MaxConnsPerIP     int     `json:"max_conns_per_ip"`
-	OutboundQueueLen  int     `json:"outbound_queue_len"` // per session, in stanzas
-	LoginRatePerIP    float64 `json:"login_rate_per_ip"`  // auth attempts/s per IP
+	MaxStanzaBytesC2S int     `json:"max_stanza_bytes_c2s" label:"Max stanza size (clients)" unit:"bytes" help:"Applies to new connections. At least 10000."`
+	MaxStanzaBytesS2S int     `json:"max_stanza_bytes_s2s" label:"Max stanza size (servers)" unit:"bytes" help:"Applies to new connections. At least 10000."`
+	C2SStanzaRate     float64 `json:"c2s_stanza_rate" label:"Stanza rate per connection" unit:"per second" help:"Sustained rate. Clients that exceed it are slowed down, not disconnected."`
+	C2SStanzaBurst    int     `json:"c2s_stanza_burst" label:"Stanza burst per connection" help:"Stanzas a client may send at once before the rate limit applies."`
+	MaxConnsPerIP     int     `json:"max_conns_per_ip" label:"Max connections per IP"`
+	OutboundQueueLen  int     `json:"outbound_queue_len" label:"Outbound queue length" unit:"stanzas" help:"Per session. A client that falls this far behind is disconnected. Applies to new sessions."`
+	LoginRatePerIP    float64 `json:"login_rate_per_ip" label:"Login rate per IP" unit:"per second" help:"Password attempts allowed per address (IPv6 per /64), with bursts of up to one second's worth."`
 }
 
 type FederationConfig struct {
-	Enabled bool `json:"enabled"`
+	Enabled bool `json:"enabled" label:"Enabled" help:"Allow users to talk to people on other XMPP servers."`
 	// AllowDomains, when non-empty, restricts federation to these domains.
-	AllowDomains []string `json:"allow_domains"`
-	DenyDomains  []string `json:"deny_domains"`
+	AllowDomains []string `json:"allow_domains" label:"Allowed domains" help:"If set, only these domains may federate."`
+	DenyDomains  []string `json:"deny_domains" label:"Blocked domains"`
 	// RequireValidCerts lists domains for which dialback fallback is refused.
-	RequireValidCerts []string `json:"require_valid_certs"`
-	DialbackFallback  bool     `json:"dialback_fallback"`
-	IdleTimeout       Duration `json:"idle_timeout"`
+	RequireValidCerts []string `json:"require_valid_certs" label:"Require valid certificates" help:"Domains that must present a valid certificate; dialback is never accepted for them."`
+	DialbackFallback  bool     `json:"dialback_fallback" label:"Dialback fallback" help:"Verify servers with invalid certificates by DNS dialback (XEP-0220)."`
+	IdleTimeout       Duration `json:"idle_timeout" label:"Idle timeout" help:"Close idle server connections after this long."`
 }
 
 type FileTransferConfig struct {
 	// Enabled is the global switch. When false, HTTP upload is withdrawn,
 	// downloads return 403 and peer-to-peer transfer signalling is bounced.
-	Enabled      bool     `json:"enabled"`
-	MaxFileBytes int64    `json:"max_file_bytes"`
-	QuotaBytes   int64    `json:"quota_bytes"` // per user; 0 = unlimited
-	SlotTTL      Duration `json:"slot_ttl"`
-	StoragePath  string   `json:"storage_path" reload:"restart"`
+	Enabled      bool     `json:"enabled" label:"File transfer enabled" help:"When off, uploads and downloads of existing files are refused and peer-to-peer transfers are blocked. Files are kept, so turning it back on restores them. While off, the server is not IM-compliant (XEP-0479)."`
+	MaxFileBytes int64    `json:"max_file_bytes" label:"Max file size" unit:"bytes"`
+	QuotaBytes   int64    `json:"quota_bytes" label:"Quota per user" unit:"bytes" help:"0 for unlimited."`
+	SlotTTL      Duration `json:"slot_ttl" label:"Upload slot lifetime"`
+	StoragePath  string   `json:"storage_path" reload:"restart" label:"Storage directory"`
 }
 
 type LDAPConfig struct {
-	URLs         []string `json:"urls"` // ldaps://... or ldap://... with start_tls
-	StartTLS     bool     `json:"start_tls"`
-	CAFile       string   `json:"ca_file"`
-	BindDN       string   `json:"bind_dn"`
-	BindPassword Secret   `json:"bind_password"`
+	URLs         []string `json:"urls" label:"Server URLs" help:"ldaps://host:636, or ldap://host:389 with StartTLS. Tried in order."`
+	StartTLS     bool     `json:"start_tls" label:"StartTLS" help:"Required for ldap:// URLs."`
+	CAFile       string   `json:"ca_file" label:"CA file" help:"PEM file of CAs to trust for the directory. Empty for the system roots."`
+	BindDN       string   `json:"bind_dn" label:"Service bind DN" help:"Read-only account used to look users up."`
+	BindPassword Secret   `json:"bind_password" label:"Service bind password"`
 
-	UserBaseDN    string `json:"user_base_dn"`
-	UserFilter    string `json:"user_filter"`   // e.g. (&(objectClass=person)(!(nsAccountLock=TRUE)))
-	UsernameAttr  string `json:"username_attr"` // maps to the JID localpart
-	GroupBaseDN   string `json:"group_base_dn"`
-	GroupFilter   string `json:"group_filter"`
-	MemberAttr    string `json:"member_attr"`     // e.g. member, uniqueMember
-	GroupNameAttr string `json:"group_name_attr"` // roster group display name
+	UserBaseDN    string `json:"user_base_dn" label:"User base DN"`
+	UserFilter    string `json:"user_filter" label:"User filter" help:"Only matching entries may sign in, e.g. (&(objectClass=person)(!(nsAccountLock=TRUE)))."`
+	UsernameAttr  string `json:"username_attr" label:"Username attribute" help:"Becomes the JID localpart, e.g. uid or sAMAccountName."`
+	GroupBaseDN   string `json:"group_base_dn" label:"Group base DN"`
+	GroupFilter   string `json:"group_filter" label:"Group filter"`
+	MemberAttr    string `json:"member_attr" label:"Member attribute" help:"e.g. member or uniqueMember."`
+	GroupNameAttr string `json:"group_name_attr" label:"Group name attribute" help:"Shown as the roster group name."`
 
-	SyncInterval       Duration          `json:"sync_interval"`
-	SharedGroupMaxSize int               `json:"shared_group_max_size"`
-	VCardMap           map[string]string `json:"vcard_map"`          // vCard field -> LDAP attribute
-	ArchiveOnRemoval   string            `json:"archive_on_removal"` // keep | purge
+	SyncInterval       Duration          `json:"sync_interval" label:"Sync interval" help:"How often to pick up directory changes. At least 30s."`
+	SharedGroupMaxSize int               `json:"shared_group_max_size" label:"Max shared group size" help:"Larger groups are not turned into shared rosters, to bound presence traffic."`
+	VCardMap           map[string]string `json:"vcard_map" label:"vCard mapping" help:"vCard field to LDAP attribute. Mapped fields are read-only for users."`
+	ArchiveOnRemoval   string            `json:"archive_on_removal" label:"Archive of removed users" enum:"keep,purge"`
 	// SCRAMCache derives SCRAM keys at PLAIN login. Off by default: it can
 	// briefly accept a password that was just changed in the directory.
-	SCRAMCache       bool     `json:"scram_cache"`
-	SCRAMCacheMaxAge Duration `json:"scram_cache_max_age"`
+	SCRAMCache       bool     `json:"scram_cache" label:"SCRAM credential cache" help:"Lets clients that insist on SCRAM sign in. A password changed in the directory may be accepted until the next sync."`
+	SCRAMCacheMaxAge Duration `json:"scram_cache_max_age" label:"SCRAM cache max age"`
 }
 
 type MAMConfig struct {
-	DefaultPolicy string   `json:"default_policy"` // roster | always | never
-	Retention     Duration `json:"retention"`      // 0 = forever
-	FlushInterval Duration `json:"flush_interval"`
-	FlushBatch    int      `json:"flush_batch"`
+	DefaultPolicy string   `json:"default_policy" label:"Default policy" enum:"roster,always,never" help:"Which messages are archived for users who have not chosen."`
+	Retention     Duration `json:"retention" label:"Retention" help:"0s keeps history forever."`
+	FlushInterval Duration `json:"flush_interval" label:"Write interval" help:"Archive writes are batched; at most 1s."`
+	FlushBatch    int      `json:"flush_batch" label:"Write batch size" unit:"messages"`
 }
 
 type StreamConfig struct {
-	SMResumeTimeout Duration `json:"sm_resume_timeout"`
-	SMMaxQueue      int      `json:"sm_max_queue"`
-	FASTTokenTTL    Duration `json:"fast_token_ttl"`
-	CSI             bool     `json:"csi"`
+	SMResumeTimeout Duration `json:"sm_resume_timeout" label:"Resumption window" help:"How long a dropped mobile session can be resumed without losing messages (XEP-0198)."`
+	SMMaxQueue      int      `json:"sm_max_queue" label:"Resumption queue" unit:"stanzas"`
+	FASTTokenTTL    Duration `json:"fast_token_ttl" label:"Fast reconnect token lifetime" help:"XEP-0484. Users re-enter their password after this long."`
+	CSI             bool     `json:"csi" label:"Client state indication" help:"Hold back presence updates for inactive mobile clients to save battery (XEP-0352)."`
 }
 
 type WebConfig struct {
 	// AllowedOrigins for WebSocket upgrades (browser clients).
-	AllowedOrigins []string `json:"allowed_origins"`
+	AllowedOrigins []string `json:"allowed_origins" label:"Allowed WebSocket origins" help:"Sites whose pages may connect, e.g. https://app.example.com. Same-origin is always allowed."`
 	// FrameAncestors for embedding the chat client in an iframe (CSP).
-	FrameAncestors []string `json:"frame_ancestors"`
+	FrameAncestors []string `json:"frame_ancestors" label:"Allowed embedders" help:"Sites that may embed the web client in an iframe."`
 }
 
 // Defaults returns a working configuration for domain.
@@ -169,7 +172,7 @@ func (r *Runtime) Validate() error {
 	add := func(format string, a ...any) { errs = append(errs, fmt.Errorf(format, a...)) }
 
 	for _, p := range unsealedSecrets(r) {
-		add("%s: plaintext secret must be sealed before storing", p)
+		add("%s: secret must be resolved (sealed) before storing", p)
 	}
 
 	if len(r.Server.Domains) == 0 {
