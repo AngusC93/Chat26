@@ -57,6 +57,54 @@ type outItem struct {
 	at    time.Time
 	close bool   // write cond (if any) and the stream close, then disconnect
 	cond  string // stream error condition for close
+	text  string
+}
+
+// link is one transport connection. Stream resumption (XEP-0198) moves a
+// session to a new link; everything else about the session stays.
+type link struct {
+	// TCP links use conn; WebSocket links use ws.
+	conn   net.Conn
+	ws     *wsTransport
+	framed bool
+	dec    *xmlstream.Decoder // reader goroutine only
+
+	out           chan outItem // made when the writer starts
+	writerRunning atomic.Bool
+	writerDone    chan struct{} // closed when the writer goroutine exits
+	done          chan struct{} // closed when the connection is closed
+	closeOnce     sync.Once
+	// readerDone is closed once the reader has finished with this link and
+	// the session is parked or ended.
+	readerDone chan struct{}
+	// final is set when the stream is closed on purpose (a stream error or
+	// close from either side), as opposed to the connection dropping.
+	final atomic.Bool
+}
+
+func newLink() *link {
+	return &link{writerDone: make(chan struct{}), done: make(chan struct{}), readerDone: make(chan struct{})}
+}
+
+// close closes the connection. Safe from any goroutine, more than once.
+func (l *link) close() {
+	l.closeOnce.Do(func() {
+		close(l.done)
+		if l.ws != nil {
+			l.ws.close()
+		} else {
+			l.conn.Close()
+		}
+	})
+}
+
+func (l *link) write(b []byte) error {
+	if l.ws != nil {
+		return l.ws.write(b)
+	}
+	l.conn.SetWriteDeadline(time.Now().Add(writeTimeout))
+	_, err := l.conn.Write(b)
+	return err
 }
 
 type session struct {
@@ -65,12 +113,9 @@ type session struct {
 	log *slog.Logger
 	ip  netip.Addr
 
-	// Transport. TCP sessions use conn; WebSocket sessions use ws.
-	conn   net.Conn
-	ws     *wsTransport
-	framed bool
+	// ln is the current connection; it changes only on resumption.
+	ln     atomic.Pointer[link]
 	secure bool
-	dec    *xmlstream.Decoder
 
 	// Negotiation state, owned by the reader goroutine.
 	headerSent   bool
@@ -100,11 +145,7 @@ type session struct {
 	directedMu sync.Mutex
 	directed   map[string]jid.JID // directed presence targets (RFC 6121 §4.6)
 
-	out           chan outItem
-	writerRunning atomic.Bool
-	writerDone    chan struct{} // closed when the writer goroutine exits
-	done          chan struct{}
-	closeOnce     sync.Once
+	sm smState // XEP-0198
 }
 
 func newID() string {
@@ -114,7 +155,8 @@ func newID() string {
 }
 
 func (srv *Server) newSession(remote net.Addr) *session {
-	ss := &session{srv: srv, id: newID(), done: make(chan struct{}), writerDone: make(chan struct{}), lang: "en"}
+	ss := &session{srv: srv, id: newID(), lang: "en"}
+	ss.ln.Store(newLink())
 	if ap, err := netip.ParseAddrPort(remote.String()); err == nil {
 		ss.ip = ap.Addr().Unmap()
 	}
@@ -128,21 +170,23 @@ func (srv *Server) handleTCP(c net.Conn, directTLS bool) {
 		c.Close()
 		return
 	}
-	defer srv.untrack(ss)
+	defer srv.wg.Done()
 	if tc, ok := c.(*net.TCPConn); ok {
 		tc.SetNoDelay(true) // the default, but latency depends on it
 	}
-	ss.conn = c
+	l := ss.ln.Load()
+	l.conn = c
 	if directTLS {
 		tc := tls.Server(c, srv.Certs.ServerConfig("xmpp-client"))
 		if err := ss.handshake(tc); err != nil {
 			ss.log.Debug("direct TLS handshake failed", "err", err)
+			srv.forget(ss)
 			c.Close()
 			return
 		}
-		ss.conn, ss.secure = tc, true
+		l.conn, ss.secure = tc, true
 	}
-	ss.dec = xmlstream.NewDecoder(ss.conn, xmlstream.ModeStream, srv.decoderLimits())
+	l.dec = xmlstream.NewDecoder(l.conn, xmlstream.ModeStream, srv.decoderLimits())
 	ss.run()
 }
 
@@ -158,18 +202,32 @@ func (srv *Server) decoderLimits() xmlstream.Limits {
 	return l
 }
 
-// run is the reader loop. It owns negotiation state and ends the session.
+// run reads the connection until it ends. When the stream resumes a parked
+// session (XEP-0198), that session carries on reading it.
 func (ss *session) run() {
-	defer ss.cleanup()
-	timer := time.AfterFunc(ss.srv.NegotiationTimeout, func() {
-		if !ss.bound.Load() {
-			ss.Kick("connection-timeout")
+	for cur := ss; cur != nil; {
+		next := cur.serve()
+		if next != nil {
+			cur.srv.retrack(cur, next)
 		}
-	})
-	defer timer.Stop()
+		cur = next
+	}
+}
 
+// serve is the reader loop. It owns negotiation state, and parks or ends the
+// session when the stream ends. It returns the session the stream resumed.
+func (ss *session) serve() *session {
+	if !ss.bound.Load() {
+		timer := time.AfterFunc(ss.srv.NegotiationTimeout, func() {
+			if !ss.bound.Load() {
+				ss.Kick("connection-timeout")
+			}
+		})
+		defer timer.Stop()
+	}
+	l := ss.ln.Load()
 	for {
-		tok, err := ss.dec.Next()
+		tok, err := l.dec.Next()
 		if err != nil {
 			var se *xmlstream.SyntaxError
 			if errors.As(err, &se) {
@@ -177,7 +235,7 @@ func (ss *session) run() {
 			} else if !errors.Is(err, io.EOF) && !errors.Is(err, net.ErrClosed) {
 				ss.log.Debug("read error", "err", err)
 			}
-			return
+			break
 		}
 		start := time.Now()
 		switch tok.Kind {
@@ -186,7 +244,7 @@ func (ss *session) run() {
 		case xmlstream.KindStreamClose:
 			err = errClose
 		case xmlstream.KindElement:
-			if ss.framed && tok.NS == xmlstream.NSFraming {
+			if l.framed && tok.NS == xmlstream.NSFraming {
 				err = ss.onFraming(tok)
 			} else if !ss.headerSent {
 				err = serr("not-well-formed", "expected stream header")
@@ -195,10 +253,15 @@ func (ss *session) run() {
 			}
 		}
 		if err != nil {
+			if r, ok := err.(*errResumed); ok {
+				return r.ss
+			}
 			ss.fail(err)
-			return
+			break
 		}
 	}
+	ss.cleanup(l)
+	return nil
 }
 
 // fail ends the stream, sending a stream error where there is one.
@@ -206,13 +269,14 @@ func (ss *session) fail(err error) {
 	var se *streamError
 	if errors.As(err, &se) {
 		ss.log.Debug("stream error", "condition", se.cond, "text", se.text)
-		if !ss.headerSent && !ss.framed {
+		if !ss.headerSent && !ss.ln.Load().framed {
 			ss.sendHeader() // RFC 6120 §4.9.1.2: a header must precede the error
 		}
 		ss.terminate(se.cond, se.text)
 		return
 	}
 	if errors.Is(err, errAbort) {
+		ss.ln.Load().final.Store(true)
 		ss.closeConn()
 		return
 	}
@@ -269,8 +333,9 @@ func (ss *session) headerDomain() string {
 
 func (ss *session) sendHeader() error {
 	ss.headerSent = true
+	framed := ss.ln.Load().framed
 	var b []byte
-	if ss.framed {
+	if framed {
 		b = append(b, "<open xmlns='urn:ietf:params:xml:ns:xmpp-framing' from='"...)
 	} else {
 		b = append(b, "<?xml version='1.0'?><stream:stream xmlns='jabber:client' xmlns:stream='http://etherx.jabber.org/streams' from='"...)
@@ -279,7 +344,7 @@ func (ss *session) sendHeader() error {
 	b = append(b, "' id='"...)
 	b = append(b, newID()...)
 	b = append(b, "' version='1.0' xml:lang='en'"...)
-	if ss.framed {
+	if framed {
 		b = append(b, "/>"...)
 	} else {
 		b = append(b, '>')
@@ -289,7 +354,7 @@ func (ss *session) sendHeader() error {
 
 func (ss *session) sendFeatures() error {
 	var b []byte
-	if ss.framed {
+	if ss.ln.Load().framed {
 		b = append(b, "<stream:features xmlns:stream='http://etherx.jabber.org/streams'>"...)
 	} else {
 		b = append(b, "<stream:features>"...)
@@ -301,6 +366,7 @@ func (ss *session) sendFeatures() error {
 		b = append(b, "<mechanisms xmlns='urn:ietf:params:xml:ns:xmpp-sasl'><mechanism>PLAIN</mechanism></mechanisms>"...)
 	default:
 		b = append(b, "<bind xmlns='urn:ietf:params:xml:ns:xmpp-bind'/><session xmlns='urn:ietf:params:xml:ns:xmpp-session'><optional/></session>"...)
+		b = append(b, "<sm xmlns='urn:xmpp:sm:3'/>"...)
 	}
 	b = append(b, "</stream:features>"...)
 	return ss.writeNow(b)
@@ -324,7 +390,16 @@ func (ss *session) onElement(tok *xmlstream.Token, start time.Time) error {
 		if tok.NS == xmlstream.NSClient && tok.Local == "iq" && tok.HasChild(nsBind) {
 			return ss.onBind(tok)
 		}
+		if tok.NS == nsSM && tok.Local == "resume" {
+			return ss.onResume(tok)
+		}
+		if tok.NS == nsSM && tok.Local == "enable" {
+			return ss.writeNow(smFailed("unexpected-request")) // only after binding
+		}
 		return serr("not-authorized", "resource binding is required")
+	}
+	if tok.NS == nsSM {
+		return ss.onSM(tok)
 	}
 	return ss.onStanza(tok, start)
 }
@@ -335,17 +410,18 @@ func (ss *session) startTLS() error {
 	}
 	// Anything already buffered was sent in plaintext after <starttls/>:
 	// accepting it would allow injection into the encrypted stream.
-	if ss.dec.Buffered() > 0 {
+	l := ss.ln.Load()
+	if l.dec.Buffered() > 0 {
 		ss.log.Warn("data pipelined after <starttls/>; dropping connection")
 		return errAbort
 	}
-	tc := tls.Server(ss.conn, ss.srv.Certs.ServerConfig())
+	tc := tls.Server(l.conn, ss.srv.Certs.ServerConfig())
 	if err := ss.handshake(tc); err != nil {
 		ss.log.Debug("STARTTLS handshake failed", "err", err)
 		return errAbort
 	}
-	ss.conn, ss.secure, ss.headerSent = tc, true, false
-	return ss.dec.Reset(tc)
+	l.conn, ss.secure, ss.headerSent = tc, true, false
+	return l.dec.Reset(tc)
 }
 
 func (ss *session) onSASL(tok *xmlstream.Token) error {
@@ -425,8 +501,8 @@ func (ss *session) plain(data string) error {
 		return err
 	}
 	ss.headerSent = false
-	if !ss.framed {
-		ss.dec.Restart()
+	if l := ss.ln.Load(); !l.framed {
+		l.dec.Restart()
 	}
 	return nil
 }
@@ -472,7 +548,8 @@ func (ss *session) onBind(tok *xmlstream.Token) error {
 		return ss.writeNow(bindError(id, "modify", stanza.BadRequest))
 	}
 	ss.jid = full
-	ss.out = make(chan outItem, ss.srv.Config.Load().Limits.OutboundQueueLen)
+	l := ss.ln.Load()
+	l.out = make(chan outItem, ss.srv.Config.Load().Limits.OutboundQueueLen)
 
 	// Respond before the session becomes visible, so the result is the
 	// first thing the client sees.
@@ -482,8 +559,7 @@ func (ss *session) onBind(tok *xmlstream.Token) error {
 		return err
 	}
 	ss.bound.Store(true)
-	ss.writerRunning.Store(true)
-	go ss.writer()
+	ss.startWriter(l)
 	if old := ss.srv.Router.Table.Bind(ss); old != nil {
 		old.Kick("conflict") // RFC 6120 §7.7.2.2: the newer session wins
 	}
@@ -500,7 +576,7 @@ func bindError(id, typ, cond string) []byte {
 
 // frameElement serializes a server element for this transport.
 func (ss *session) frameElement(e *xmlstream.Element) []byte {
-	if ss.framed {
+	if ss.ln.Load().framed {
 		return e.Append(nil, "")
 	}
 	return e.Append(nil, xmlstream.NSClient)
@@ -514,6 +590,9 @@ func (ss *session) onStanza(tok *xmlstream.Token, start time.Time) error {
 	}
 	if !stanza.IsStanza(tok.Local) {
 		return serr("unsupported-stanza-type", "")
+	}
+	if ss.sm.enabled {
+		ss.sm.in.Add(1)
 	}
 	lim := ss.srv.Config.Load().Limits
 	if !ss.rate.Allow(start, lim.C2SStanzaRate, lim.C2SStanzaBurst) {
@@ -592,50 +671,107 @@ func (ss *session) Priority() int   { return int(ss.priority.Load()) }
 func (ss *session) Available() bool { return ss.available.Load() }
 
 // Deliver queues a stanza without blocking. A full queue means the client
-// is not reading fast enough: the session is ended rather than letting it
-// hold up senders (phase 6 parks it for stream-management resumption).
+// is not reading fast enough: its connection is closed rather than letting
+// it hold up senders. With stream management the stanzas stay queued for
+// resumption; without it they are lost.
 func (ss *session) Deliver(st *stanza.Stanza) bool {
-	select {
-	case <-ss.done:
+	sm := &ss.sm
+	sm.mu.Lock()
+	if sm.ended {
+		sm.mu.Unlock()
 		return false
+	}
+	l := ss.ln.Load()
+	kept := sm.enabled
+	if kept {
+		if len(sm.unacked) >= ss.srv.Config.Load().Stream.SMMaxQueue {
+			parked := sm.parked
+			sm.noResume = true
+			sm.mu.Unlock()
+			ss.log.Warn("stream management queue full; ending session")
+			if parked {
+				go ss.expire()
+			} else {
+				l.close()
+			}
+			return false
+		}
+		sm.unacked = append(sm.unacked, st)
+		if sm.parked {
+			sm.mu.Unlock()
+			return true
+		}
+	}
+	select {
+	case <-l.done:
+		sm.mu.Unlock()
+		return kept
 	default:
 	}
 	select {
-	case ss.out <- outItem{st: st, at: time.Now()}:
+	case l.out <- outItem{st: st, at: time.Now()}:
+		sm.mu.Unlock()
 		return true
 	default:
-		ss.log.Warn("outbound queue full; disconnecting slow client")
-		ss.closeConn()
-		return false
+	}
+	sm.mu.Unlock()
+	ss.log.Warn("outbound queue full; closing connection to slow client")
+	l.close()
+	return kept
+}
+
+// queueRaw queues a nonza behind what is already queued.
+func (ss *session) queueRaw(b []byte) {
+	l := ss.ln.Load()
+	select {
+	case l.out <- outItem{raw: b}:
+	default:
+		l.close()
 	}
 }
 
-// Kick ends the session with a stream error. Safe from any goroutine.
-func (ss *session) Kick(cond string) { ss.terminate(cond, "") }
+// Kick ends the session with a stream error. Safe from any goroutine. A
+// kicked session cannot be resumed; a parked one ends at once.
+func (ss *session) Kick(cond string) { ss.kick(cond, "") }
+
+func (ss *session) kick(cond, text string) {
+	sm := &ss.sm
+	sm.mu.Lock()
+	sm.noResume = true
+	parked := sm.parked
+	sm.mu.Unlock()
+	if parked {
+		ss.expire()
+		return
+	}
+	ss.terminate(cond, text)
+}
 
 // terminate sends an optional stream error and the stream close, then
 // disconnects. Once the writer runs, everything goes through its queue so the
 // error follows any stanzas already queued.
 func (ss *session) terminate(cond, text string) {
-	if ss.writerRunning.Load() {
+	l := ss.ln.Load()
+	l.final.Store(true)
+	if l.writerRunning.Load() {
 		select {
-		case ss.out <- outItem{close: true, cond: cond}:
+		case l.out <- outItem{close: true, cond: cond, text: text}:
 			// The writer closes the connection; make sure the reader is
 			// unblocked even if the client never reads.
-			time.AfterFunc(writeTimeout, ss.closeConn)
+			time.AfterFunc(writeTimeout, l.close)
 		default:
-			ss.closeConn()
+			l.close()
 		}
 		return
 	}
-	ss.writeNow(ss.closeBytes(cond, text))
-	ss.closeConn()
+	l.write(closeBytes(l.framed, cond, text))
+	l.close()
 }
 
-func (ss *session) closeBytes(cond, text string) []byte {
+func closeBytes(framed bool, cond, text string) []byte {
 	var b []byte
 	if cond != "" {
-		if ss.framed {
+		if framed {
 			b = append(b, "<stream:error xmlns:stream='http://etherx.jabber.org/streams'>"...)
 		} else {
 			b = append(b, "<stream:error>"...)
@@ -648,39 +784,78 @@ func (ss *session) closeBytes(cond, text string) []byte {
 		}
 		b = append(b, "</stream:error>"...)
 	}
-	if ss.framed {
+	if framed {
 		return append(b, "<close xmlns='urn:ietf:params:xml:ns:xmpp-framing'/>"...)
 	}
 	return append(b, "</stream:stream>"...)
 }
 
-func (ss *session) closeConn() {
-	ss.closeOnce.Do(func() {
-		close(ss.done)
-		if ss.ws != nil {
-			ss.ws.close()
-		} else {
-			ss.conn.Close()
-		}
-	})
-}
+func (ss *session) closeConn() { ss.ln.Load().close() }
 
-// cleanup runs once when the reader loop exits. The writer first flushes
-// what is queued, including a stream error the reader just sent.
-func (ss *session) cleanup() {
-	if ss.writerRunning.Load() {
+// cleanup runs once when the reader is done with l. A resumable session
+// whose connection dropped is parked; otherwise the writer first flushes
+// what is queued, including a stream error the reader just sent, and the
+// session ends.
+func (ss *session) cleanup(l *link) {
+	defer close(l.readerDone)
+	ss.srv.forget(ss)
+	if ss.bound.Load() && !l.final.Load() && ss.resumable() {
+		l.close()
+		if l.writerRunning.Load() {
+			select {
+			case <-l.writerDone:
+			case <-time.After(writeTimeout):
+			}
+		}
+		if ss.park(l) {
+			return
+		}
+	}
+	if l.writerRunning.Load() {
 		ss.terminate("", "") // no effect if a close is already queued
 		select {
-		case <-ss.writerDone:
+		case <-l.writerDone:
 		case <-time.After(writeTimeout):
 		}
 	}
-	ss.closeConn()
-	if !ss.bound.Load() {
+	l.close()
+	if ss.bound.Load() {
+		ss.end()
+	}
+}
+
+func (ss *session) resumable() bool {
+	ss.sm.mu.Lock()
+	defer ss.sm.mu.Unlock()
+	return ss.sm.id != ""
+}
+
+// end removes a bound session for good: other resources and contacts see it
+// go, and stanzas the client never acknowledged are dealt with.
+func (ss *session) end() {
+	srv := ss.srv
+	srv.Router.Table.Unbind(ss)
+	sm := &ss.sm
+	sm.mu.Lock()
+	if sm.ended {
+		sm.mu.Unlock()
 		return
 	}
-	ss.srv.Router.Table.Unbind(ss)
-	ss.srv.Metrics.Sessions.Dec()
+	sm.ended, sm.parked = true, false
+	q := sm.unacked
+	sm.unacked = nil
+	if sm.ackTimer != nil {
+		sm.ackTimer.Stop()
+	}
+	if sm.expiry != nil {
+		sm.expiry.Stop()
+	}
+	id := sm.id
+	sm.mu.Unlock()
+	if id != "" {
+		srv.resumable.CompareAndDelete(id, ss)
+	}
+	srv.Metrics.Sessions.Dec()
 	if ss.available.Swap(false) {
 		// RFC 6121 §4.5.4: the server generates unavailable presence.
 		e := xmlstream.NewElement(xmlstream.NSClient, "presence", "type", "unavailable", "from", ss.jid.String())
@@ -689,6 +864,7 @@ func (ss *session) cleanup() {
 		ss.presenceToContacts(un, false)
 	}
 	ss.unavailableToDirected()
+	ss.failUnacked(q)
 	ss.log.Info("session closed")
 }
 
@@ -696,65 +872,73 @@ func (ss *session) cleanup() {
 
 // writeNow writes synchronously. Only the reader goroutine calls it, and
 // only before the writer starts.
-func (ss *session) writeNow(b []byte) error {
-	if ss.ws != nil {
-		return ss.ws.write(b)
-	}
-	ss.conn.SetWriteDeadline(time.Now().Add(writeTimeout))
-	_, err := ss.conn.Write(b)
-	return err
+func (ss *session) writeNow(b []byte) error { return ss.ln.Load().write(b) }
+
+func (ss *session) startWriter(l *link) {
+	l.writerRunning.Store(true)
+	go ss.writer(l)
 }
 
-// writer drains the queue. On TCP it coalesces everything that is queued
+// writer drains l's queue. On TCP it coalesces everything that is queued
 // into one write (one TLS record and syscall); WebSocket needs one frame
 // per element (RFC 7395 §3.3.3).
-func (ss *session) writer() {
-	defer close(ss.writerDone)
+func (ss *session) writer(l *link) {
+	defer close(l.writerDone)
 	var buf []byte
 	var stamps []time.Time
 	for {
 		var it outItem
 		select {
-		case it = <-ss.out:
-		case <-ss.done:
+		case it = <-l.out:
+		case <-l.done:
 			return
 		}
 		buf, stamps = buf[:0], stamps[:0]
 		closing := false
 		for {
 			if it.close {
-				buf = append(buf, ss.closeBytes(it.cond, "")...)
+				buf = append(buf, closeBytes(l.framed, it.cond, it.text)...)
 				closing = true
+			} else if it.raw != nil {
+				buf = append(buf, it.raw...)
 			} else {
-				if it.raw != nil {
-					buf = append(buf, it.raw...)
-				} else if ss.framed {
+				if l.framed {
 					buf = it.st.AppendFramed(buf)
 				} else {
 					buf = append(buf, it.st.Raw...)
 				}
 				stamps = append(stamps, it.at)
 			}
-			if ss.framed || closing || len(buf) >= maxBatchBytes {
+			if l.framed || closing || len(buf) >= maxBatchBytes {
 				break
 			}
 			select {
-			case it = <-ss.out:
+			case it = <-l.out:
 				continue
 			default:
 			}
 			break
 		}
-		if err := ss.writeNow(buf); err != nil {
-			ss.closeConn()
+		request := len(stamps) > 0 && ss.wrote(l, len(stamps))
+		if request && !l.framed && !closing {
+			buf = append(buf, smRequest...)
+		}
+		if err := l.write(buf); err != nil {
+			l.close()
 			return
+		}
+		if request && l.framed && !closing {
+			if err := l.write(smRequest); err != nil {
+				l.close()
+				return
+			}
 		}
 		now := time.Now()
 		for _, t := range stamps {
 			ss.srv.Metrics.Egress.Record(now.Sub(t))
 		}
 		if closing {
-			ss.closeConn()
+			l.close()
 			return
 		}
 		if cap(buf) > 4*maxBatchBytes {

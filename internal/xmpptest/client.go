@@ -60,6 +60,15 @@ type Client struct {
 	Features []string
 	// DiscoQueries counts the disco#info queries answered.
 	DiscoQueries int
+
+	// Stream management (XEP-0198), once EnableSM or Resume succeeds:
+	// Handled counts stanzas received, and <r/> is answered from it unless
+	// NoAutoAck is set.
+	SM        bool
+	Handled   uint32
+	NoAutoAck bool
+	// Features from the last stream restart.
+	StreamFeatures *xmlstream.Element
 }
 
 // StreamError is returned when the server ends the stream with an error.
@@ -233,6 +242,15 @@ func (c *Client) restart() (*xmlstream.Element, error) {
 
 // Login authenticates with SASL PLAIN and binds.
 func (c *Client) Login() error {
+	if err := c.Authenticate(); err != nil {
+		return err
+	}
+	return c.Bind()
+}
+
+// Authenticate runs SASL PLAIN and restarts the stream, leaving the
+// features in StreamFeatures.
+func (c *Client) Authenticate() error {
 	creds := base64.StdEncoding.EncodeToString([]byte("\x00" + c.o.User + "\x00" + c.o.Password))
 	if err := c.Send(`<auth xmlns='urn:ietf:params:xml:ns:xmpp-sasl' mechanism='PLAIN'>` + creds + `</auth>`); err != nil {
 		return err
@@ -258,9 +276,15 @@ func (c *Client) Login() error {
 	if err != nil {
 		return err
 	}
+	c.StreamFeatures = f
 	if f.Child(nsBind, "bind") == nil {
 		return errors.New("bind not offered")
 	}
+	return nil
+}
+
+// Bind binds Options.Resource, or a server-chosen one.
+func (c *Client) Bind() error {
 	res := ""
 	if c.o.Resource != "" {
 		res = "<resource>" + c.o.Resource + "</resource>"
@@ -339,7 +363,75 @@ func (c *Client) Caps() string {
 	return "<c xmlns='http://jabber.org/protocol/caps' hash='sha-1' node='https://xmppd.test' ver='" + base64.StdEncoding.EncodeToString(h[:]) + "'/>"
 }
 
+const nsSM = "urn:xmpp:sm:3"
+
+// EnableSM enables stream management and returns the resumption id (empty
+// without resume).
+func (c *Client) EnableSM(resume bool) (string, error) {
+	r := ""
+	if resume {
+		r = " resume='true'"
+	}
+	if err := c.Send("<enable xmlns='urn:xmpp:sm:3'" + r + "/>"); err != nil {
+		return "", err
+	}
+	e, err := c.Expect(func(e *xmlstream.Element) bool { return e.Space == nsSM })
+	if err != nil {
+		return "", err
+	}
+	if e.Local != "enabled" {
+		return "", fmt.Errorf("enable: %s", e)
+	}
+	c.SM, c.Handled = true, 0
+	return e.Attr("id"), nil
+}
+
+// Resume sends <resume/> after Authenticate, with Handled as h, and returns
+// the server's <resumed/> or <failed/>.
+func (c *Client) Resume(previd string, h uint32) (*xmlstream.Element, error) {
+	if err := c.Send(fmt.Sprintf("<resume xmlns='urn:xmpp:sm:3' previd='%s' h='%d'/>", previd, h)); err != nil {
+		return nil, err
+	}
+	e, err := c.Next()
+	if err != nil {
+		return nil, err
+	}
+	if e.Local == "resumed" {
+		c.SM, c.Handled = true, h
+	}
+	return e, nil
+}
+
+// Drop closes the connection without ending the stream, as when a mobile
+// network goes away.
+func (c *Client) Drop() {
+	if c.ws != nil {
+		c.ws.CloseNow()
+		return
+	}
+	c.conn.Close()
+}
+
 func (c *Client) next() (*xmlstream.Element, error) {
+	for {
+		e, err := c.next1()
+		if err != nil || !c.SM {
+			return e, err
+		}
+		switch {
+		case e.Space == nsSM && e.Local == "r" && !c.NoAutoAck:
+			if err := c.Send(fmt.Sprintf("<a xmlns='urn:xmpp:sm:3' h='%d'/>", c.Handled)); err != nil {
+				return nil, err
+			}
+			continue
+		case e.Space == xmlstream.NSClient && (e.Local == "message" || e.Local == "presence" || e.Local == "iq"):
+			c.Handled++
+		}
+		return e, nil
+	}
+}
+
+func (c *Client) next1() (*xmlstream.Element, error) {
 	c.setDeadline()
 	tok, err := c.dec.Next()
 	if err != nil {

@@ -42,6 +42,8 @@ type Metrics struct {
 	Failures obs.Counter
 	// OfflineStored counts messages stored for offline users.
 	OfflineStored obs.Counter
+	// Resumed counts stream resumptions (XEP-0198).
+	Resumed obs.Counter
 }
 
 // Server accepts client connections.
@@ -71,6 +73,9 @@ type Server struct {
 
 	// NegotiationTimeout bounds the time from connect to resource binding.
 	NegotiationTimeout time.Duration
+	// SMAckTimeout is how long a client has to answer a stream management
+	// ack request before its connection is treated as dead.
+	SMAckTimeout time.Duration
 
 	loginLimiter limits.PerIP
 	locks        ownerLocks
@@ -80,7 +85,8 @@ type Server struct {
 	seen         seenPresence
 	avatars      sync.Map // localpart -> *avatar
 	mu           sync.Mutex
-	all          map[*session]struct{} // every live session, for shutdown
+	all          map[*session]struct{} // every session with a connection, for shutdown
+	resumable    sync.Map              // stream management id -> *session
 	wg           sync.WaitGroup
 	closing      bool
 }
@@ -89,7 +95,7 @@ type Server struct {
 // account-addressed stanzas.
 func New(cfg *config.Holder, cs *certs.Store, a auth.Authenticator, rs roster.Store, log *slog.Logger) *Server {
 	s := &Server{Config: cfg, Certs: cs, Auth: a, Roster: rs, Log: log, UserData: userdata.NewMemory(), OfflineStore: offline.NewMemory(), PEP: pep.NewMemory(), NegotiationTimeout: 60 * time.Second,
-		all: map[*session]struct{}{}}
+		SMAckTimeout: 60 * time.Second, all: map[*session]struct{}{}}
 	s.locks.seed = maphash.MakeSeed()
 	s.Router = &router.Router{Table: router.NewTable(), Local: s, IsLocal: s.isLocal, OnMessage: s.onMessageDelivered,
 		OnPresence: s.onPresenceSeen}
@@ -210,7 +216,9 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 	}
 }
 
-// Shutdown ends every session with <system-shutdown/> and waits up to timeout.
+// Shutdown ends every session with <system-shutdown/> and waits up to
+// timeout. Sessions waiting to be resumed end too, so the messages queued for
+// them are kept offline.
 func (s *Server) Shutdown(timeout time.Duration) {
 	s.mu.Lock()
 	s.closing = true
@@ -229,6 +237,13 @@ func (s *Server) Shutdown(timeout time.Duration) {
 	case <-time.After(timeout):
 		s.Log.Warn("shutdown timed out with sessions still open")
 	}
+	s.expireParked()
+}
+
+func (s *Server) isClosing() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.closing
 }
 
 func (s *Server) track(ss *session) bool {
@@ -242,9 +257,18 @@ func (s *Server) track(ss *session) bool {
 	return true
 }
 
-func (s *Server) untrack(ss *session) {
+// forget drops a session whose reader has finished. The connection's
+// goroutine still calls wg.Done.
+func (s *Server) forget(ss *session) {
 	s.mu.Lock()
 	delete(s.all, ss)
 	s.mu.Unlock()
-	s.wg.Done()
+}
+
+// retrack records that a connection now serves a resumed session.
+func (s *Server) retrack(from, to *session) {
+	s.mu.Lock()
+	delete(s.all, from)
+	s.all[to] = struct{}{}
+	s.mu.Unlock()
 }
