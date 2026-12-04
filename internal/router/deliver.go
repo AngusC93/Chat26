@@ -15,10 +15,15 @@ type Local interface {
 	Account(s *stanza.Stanza)
 }
 
-// Remote sends stanzas to other domains (s2s). Phase 4 provides it; until
-// then a nil Remote makes every remote destination unreachable.
+// Remote sends stanzas to other domains (s2s). A nil Remote makes every
+// remote destination unreachable.
 type Remote interface {
-	Send(s *stanza.Stanza) bool
+	// Send queues s for its destination domain without blocking. It returns
+	// "" on success, or the stanza error condition to bounce s with (e.g.
+	// remote-server-not-found, or policy-violation for a blocked domain).
+	// Failures discovered later (a connection that cannot be made) are
+	// bounced by the Remote itself.
+	Send(s *stanza.Stanza) (errCondition string)
 }
 
 // Router applies the delivery rules over a Table.
@@ -37,8 +42,12 @@ type Router struct {
 func (r *Router) Route(s *stanza.Stanza) {
 	to := s.To
 	if !r.IsLocal(to.Domain()) {
-		if r.Remote == nil || !r.Remote.Send(s) {
-			r.bounce(s, stanza.RemoteServerNotFound)
+		cond := stanza.RemoteServerNotFound
+		if r.Remote != nil {
+			cond = r.Remote.Send(s)
+		}
+		if cond != "" {
+			r.Bounce(s, cond)
 		}
 		return
 	}
@@ -58,7 +67,7 @@ func (r *Router) toBare(s *stanza.Stanza) {
 	case "message":
 		switch s.Type {
 		case "groupchat":
-			r.bounce(s, stanza.ServiceUnavailable)
+			r.Bounce(s, stanza.ServiceUnavailable)
 			return
 		case "error":
 			r.deliverAvailable(s) // silently dropped if nobody is online
@@ -66,7 +75,7 @@ func (r *Router) toBare(s *stanza.Stanza) {
 		}
 		if !r.deliverAvailable(s) && s.Type != "headline" {
 			// Phase 5 stores chat/normal messages offline instead.
-			r.bounce(s, stanza.ServiceUnavailable)
+			r.Bounce(s, stanza.ServiceUnavailable)
 		}
 	case "presence":
 		switch s.Type {
@@ -96,7 +105,7 @@ func (r *Router) toFull(s *stanza.Stanza) {
 		case "", "normal", "chat":
 			r.toBare(s)
 		case "groupchat":
-			r.bounce(s, stanza.ServiceUnavailable)
+			r.Bounce(s, stanza.ServiceUnavailable)
 		}
 		// headline and error to an offline resource are dropped.
 	case "presence":
@@ -104,7 +113,7 @@ func (r *Router) toFull(s *stanza.Stanza) {
 			r.Local.Account(s)
 		}
 	case "iq":
-		r.bounce(s, stanza.ServiceUnavailable)
+		r.Bounce(s, stanza.ServiceUnavailable)
 	}
 }
 
@@ -128,8 +137,8 @@ func (r *Router) deliver(sess Session, s *stanza.Stanza) bool {
 	return false
 }
 
-// bounce returns an error to the sender, unless that would loop.
-func (r *Router) bounce(s *stanza.Stanza, condition string) {
+// Bounce returns an error to the sender, unless that would loop.
+func (r *Router) Bounce(s *stanza.Stanza, condition string) {
 	e := s.ErrorReply(s.To, stanza.ErrorType(condition), condition, "")
 	if e == nil || s.From.IsZero() {
 		return

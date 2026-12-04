@@ -26,12 +26,30 @@ export interface Latency { count: number; mean_us: number; p50_us: number; p99_u
 export interface Sample {
   t: number; sessions: number; stanzas_per_sec: number; logins_per_sec: number; auth_failures_per_sec: number;
   dropped_per_sec: number; ingress: Latency; egress: Latency; goroutines: number; heap_bytes: number; gc_per_sec: number;
-  gc_pause_max_us: number; db_conns: number; db_conns_in_use: number; config_version: number;
+  gc_pause_max_us: number; s2s_links: number; db_conns: number; db_conns_in_use: number; config_version: number;
 }
 export interface Check { name: string; status: 'ok' | 'warn' | 'fail'; detail: string; }
 export interface Health { status: 'ok' | 'warn' | 'fail'; checked_at: string; checks: Check[]; }
 export interface Certificate { names: string[]; issuer: string; not_after: string; file: string; days_left: number; }
 export interface LdapTestResult { ok: boolean; duration_ms: number; error?: string; }
+export interface LinkDomain { local: string; remote: string; method: 'certificate' | 'dialback'; }
+export interface Link {
+  id: string; direction: 'in' | 'out'; local: string; remote: string; domains: LinkDomain[]; established: boolean; bidi: boolean;
+  direct_tls: boolean; tls_version: string; cipher: string; cert_valid: boolean; addr: string; since: string; last_active: string;
+  stanzas_in: number; stanzas_out: number;
+}
+export interface Federation {
+  policy: {
+    enabled: boolean; allow_domains: string[]; deny_domains: string[]; require_valid_certs: string[];
+    dialback_fallback: boolean; static_routes: { [domain: string]: string };
+  };
+  listeners: { s2s: string; s2s_direct_tls: string };
+  summary: {
+    links_in: number; links_out: number; connect_failures: number; dialback_verified: number; dialback_failures: number;
+    tls_failures: { [reason: string]: number };
+  };
+  links: Link[];
+}
 
 /** JSON Schema node, with the server's x- annotations (GET /api/v1/config/schema). */
 export interface SchemaNode {
@@ -118,6 +136,10 @@ export class Api {
   }
   testLdap(ldap?: Json): Observable<LdapTestResult> {
     return this.http.post<LdapTestResult>(`${this.base}/ldap/test`, ldap === undefined ? null : { ldap });
+  }
+  federation(): Observable<Federation> { return this.http.get<Federation>(`${this.base}/federation`); }
+  disconnectLink(id: string): Observable<void> {
+    return this.http.post<void>(`${this.base}/federation/links/${encodeURIComponent(id)}/disconnect`, null);
   }
   logout(): Observable<{ logout_url: string }> { return this.http.post<{ logout_url: string }>('/auth/logout', null); }
 }

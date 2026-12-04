@@ -40,6 +40,7 @@ const (
 	NotAuthorized         = "not-authorized"
 	PolicyViolation       = "policy-violation"
 	RemoteServerNotFound  = "remote-server-not-found"
+	RemoteServerTimeout   = "remote-server-timeout"
 	ResourceConstraint    = "resource-constraint"
 	ServiceUnavailable    = "service-unavailable"
 	UndefinedCondition    = "undefined-condition"

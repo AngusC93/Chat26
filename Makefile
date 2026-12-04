@@ -1,7 +1,7 @@
 GO ?= go
 TEST_DSN ?= postgres://xmppd:xmppd-dev-only@127.0.0.1:55432/xmppd?sslmode=disable
 
-.PHONY: ui ui-test build dev-ui test test-db test-ldap test-integration race fuzz bench dev-up dev-down dev-certs dev-init dev-run vet
+.PHONY: ui ui-test build dev-ui test test-db test-ldap test-integration race fuzz bench dev-up dev-down dev-certs dev-init dev-run vet dev-federation dev-federation-smoke
 
 NODE_BIN ?= $(HOME)/.local/node/bin
 NPM = PATH=$(NODE_BIN):$$PATH npm
@@ -43,15 +43,28 @@ fuzz:
 bench:
 	$(GO) test ./... -run XXX -bench . -benchmem
 
-dev-certs: deploy/dev/certs/dex.crt
+dev-certs: deploy/dev/certs/dex.crt deploy/dev/peer/ca.crt
 
 # Regenerates the whole set (the dev CA key is not kept).
 deploy/dev/certs/dex.crt:
 	rm -rf deploy/dev/certs
 	$(GO) run ./cmd/devcert -out deploy/dev/certs
 
+# The federation peer has its own CA, so the main dev CA (trusted by browsers) is left alone.
+deploy/dev/peer/ca.crt:
+	$(GO) run ./cmd/devcert -peer prosody.test -out deploy/dev/peer
+
 dev-up: dev-certs
 	docker compose -f deploy/compose.yaml up -d --wait --build
+
+# Also start Prosody (prosody.test) as a federation peer.
+dev-federation: dev-up
+	docker compose -f deploy/compose.yaml --profile federation up -d
+
+# alice@localhost and pat@prosody.test exchange messages across federation.
+dev-federation-smoke:
+	$(GO) run ./cmd/xmpp-smoke -ca deploy/dev/certs/ca.crt -b pat:pat-dev-pw \
+		-b-domain prosody.test -b-addr 127.0.0.1:5322 -b-ca deploy/dev/peer/ca.crt -n 20
 
 DEV_BOOT = deploy/dev/xmppd.toml
 
@@ -79,4 +92,4 @@ dev-ui:
 	cd web && $(NPM) exec ng serve admin
 
 dev-down:
-	docker compose -f deploy/compose.yaml down
+	docker compose -f deploy/compose.yaml --profile federation down

@@ -35,6 +35,7 @@ tags:
   - name: Session
   - name: Configuration
   - name: Monitoring
+  - name: Federation
   - name: Audit
 
 paths:
@@ -299,6 +300,40 @@ paths:
               schema: { $ref: "#/components/schemas/Certificates" }
         "422": { $ref: "#/components/responses/Problem" }
 
+  /api/v1/federation:
+    get:
+      tags: [Federation]
+      summary: Server-to-server connections and policy
+      description: |
+        Role: viewer. Every connection to or from another server, the policy
+        in force, and failure counters. A `version` TLS failure means a server
+        that does not support TLS 1.3 tried to connect, or was dialled.
+      operationId: getFederation
+      responses:
+        "200":
+          description: Federation status.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Federation" }
+
+  /api/v1/federation/links/{id}/disconnect:
+    post:
+      tags: [Federation]
+      summary: Close a server-to-server connection
+      description: |
+        Role: operator. The stream ends with `<policy-violation/>`. The remote
+        server may connect again; block its domain in the configuration to
+        keep it out. Recorded in the audit log as `federation.disconnect`.
+      operationId: disconnectLink
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "204": { description: Disconnected. }
+        "404": { $ref: "#/components/responses/Problem" }
+
   /api/v1/ldap/test:
     post:
       tags: [Configuration]
@@ -509,7 +544,7 @@ components:
       type: object
       description: One second of activity.
       required: [t, sessions, stanzas_per_sec, logins_per_sec, auth_failures_per_sec, dropped_per_sec, ingress, egress,
-        goroutines, heap_bytes, gc_per_sec, gc_pause_max_us, db_conns, db_conns_in_use, config_version]
+        goroutines, heap_bytes, gc_per_sec, gc_pause_max_us, s2s_links, db_conns, db_conns_in_use, config_version]
       properties:
         t: { type: integer, description: Unix milliseconds at the end of the second. }
         sessions: { type: integer }
@@ -527,6 +562,7 @@ components:
         heap_bytes: { type: integer }
         gc_per_sec: { type: number }
         gc_pause_max_us: { type: number }
+        s2s_links: { type: integer, description: Established server-to-server connections. }
         db_conns: { type: integer }
         db_conns_in_use: { type: integer }
         config_version: { type: integer, format: int64 }
@@ -584,3 +620,72 @@ components:
         certificates:
           type: array
           items: { $ref: "#/components/schemas/Certificate" }
+
+    Federation:
+      type: object
+      required: [policy, listeners, summary, links]
+      properties:
+        policy:
+          type: object
+          required: [enabled, allow_domains, deny_domains, require_valid_certs, dialback_fallback, static_routes]
+          properties:
+            enabled: { type: boolean }
+            allow_domains: { type: array, items: { type: string } }
+            deny_domains: { type: array, items: { type: string } }
+            require_valid_certs: { type: array, items: { type: string } }
+            dialback_fallback: { type: boolean }
+            static_routes: { type: object, additionalProperties: { type: string } }
+        listeners:
+          type: object
+          description: The addresses the running process listens on (empty when disabled).
+          required: [s2s, s2s_direct_tls]
+          properties:
+            s2s: { type: string }
+            s2s_direct_tls: { type: string }
+        summary:
+          type: object
+          required: [links_in, links_out, connect_failures, dialback_verified, dialback_failures, tls_failures]
+          properties:
+            links_in: { type: integer }
+            links_out: { type: integer }
+            connect_failures: { type: integer }
+            dialback_verified: { type: integer }
+            dialback_failures: { type: integer }
+            tls_failures:
+              type: object
+              description: Counts by reason (version, certificate, other).
+              additionalProperties: { type: integer }
+        links:
+          type: array
+          items: { $ref: "#/components/schemas/Link" }
+
+    Link:
+      type: object
+      required: [id, direction, local, remote, domains, established, bidi, direct_tls, tls_version, cipher, cert_valid,
+        addr, since, last_active, stanzas_in, stanzas_out]
+      properties:
+        id: { type: string }
+        direction: { type: string, enum: [in, out] }
+        local: { type: string, description: Our domain on this stream. }
+        remote: { type: string, description: "The other server's domain (empty until it says)." }
+        domains:
+          type: array
+          description: Domain pairs authenticated on this stream and how.
+          items:
+            type: object
+            required: [local, remote, method]
+            properties:
+              local: { type: string }
+              remote: { type: string }
+              method: { type: string, enum: [certificate, dialback] }
+        established: { type: boolean, description: At least one domain pair is authenticated. }
+        bidi: { type: boolean, description: "Stanzas flow both ways on this stream (XEP-0288)." }
+        direct_tls: { type: boolean }
+        tls_version: { type: string }
+        cipher: { type: string }
+        cert_valid: { type: boolean, description: "The peer's certificate is trusted and names its domain." }
+        addr: { type: string, description: "The peer's IP address and port." }
+        since: { type: string, format: date-time }
+        last_active: { type: string, format: date-time }
+        stanzas_in: { type: integer }
+        stanzas_out: { type: integer }

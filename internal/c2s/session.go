@@ -94,6 +94,7 @@ type session struct {
 
 	out           chan outItem
 	writerRunning atomic.Bool
+	writerDone    chan struct{} // closed when the writer goroutine exits
 	done          chan struct{}
 	closeOnce     sync.Once
 }
@@ -105,7 +106,7 @@ func newID() string {
 }
 
 func (srv *Server) newSession(remote net.Addr) *session {
-	ss := &session{srv: srv, id: newID(), done: make(chan struct{}), lang: "en"}
+	ss := &session{srv: srv, id: newID(), done: make(chan struct{}), writerDone: make(chan struct{}), lang: "en"}
 	if ap, err := netip.ParseAddrPort(remote.String()); err == nil {
 		ss.ip = ap.Addr().Unmap()
 	}
@@ -638,8 +639,16 @@ func (ss *session) closeConn() {
 	})
 }
 
-// cleanup runs once when the reader loop exits.
+// cleanup runs once when the reader loop exits. The writer first flushes
+// what is queued, including a stream error the reader just sent.
 func (ss *session) cleanup() {
+	if ss.writerRunning.Load() {
+		ss.terminate("", "") // no effect if a close is already queued
+		select {
+		case <-ss.writerDone:
+		case <-time.After(writeTimeout):
+		}
+	}
 	ss.closeConn()
 	if !ss.bound.Load() {
 		return
@@ -671,6 +680,7 @@ func (ss *session) writeNow(b []byte) error {
 // into one write (one TLS record and syscall); WebSocket needs one frame
 // per element (RFC 7395 §3.3.3).
 func (ss *session) writer() {
+	defer close(ss.writerDone)
 	var buf []byte
 	var stamps []time.Time
 	for {

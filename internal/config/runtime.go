@@ -78,6 +78,8 @@ type FederationConfig struct {
 	RequireValidCerts []string `json:"require_valid_certs" label:"Require valid certificates" help:"Domains that must present a valid certificate; dialback is never accepted for them."`
 	DialbackFallback  bool     `json:"dialback_fallback" label:"Dialback fallback" help:"Verify servers with invalid certificates by DNS dialback (XEP-0220)."`
 	IdleTimeout       Duration `json:"idle_timeout" label:"Idle timeout" help:"Close idle server connections after this long."`
+	// StaticRoutes maps a remote domain to host:port, bypassing DNS.
+	StaticRoutes map[string]string `json:"static_routes" label:"Static routes" help:"Connect to these domains at a fixed host:port instead of looking them up in DNS. Prefix the address with tls:// for Direct TLS (XEP-0368)."`
 }
 
 type FileTransferConfig struct {
@@ -221,6 +223,18 @@ func (r *Runtime) Validate() error {
 			if j, err := jid.Parse(d); err != nil || !j.IsDomain() {
 				add("federation: %q is not a domain", d)
 			}
+		}
+	}
+
+	if r.Federation.IdleTimeout < Duration(10*time.Second) {
+		add("federation.idle_timeout: must be at least 10s")
+	}
+	for d, addr := range r.Federation.StaticRoutes {
+		if j, err := jid.Parse(d); err != nil || !j.IsDomain() || j.String() != d {
+			add("federation.static_routes: %q is not a normalised domain", d)
+		}
+		if _, _, err := net.SplitHostPort(strings.TrimPrefix(addr, "tls://")); err != nil {
+			add("federation.static_routes.%s: %q must be host:port or tls://host:port", d, addr)
 		}
 	}
 

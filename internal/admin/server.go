@@ -41,8 +41,10 @@ type Options struct {
 	Pool     *pgxpool.Pool // for health checks; may be nil in tests
 	Certs    *certs.Store  // the XMPP certificates, for the certificates view
 	LDAP     LDAPTester
-	Stats    *Collector
-	Log      *slog.Logger
+	// Federation is the server-to-server service; nil when it is not running.
+	Federation Federation
+	Stats      *Collector
+	Log        *slog.Logger
 	// UI is the built admin UI. Nil serves a page explaining how to build it.
 	UI fs.FS
 }
@@ -120,6 +122,8 @@ func (s *Server) routes() []route {
 		{"GET", "/api/v1/certificates", RoleViewer, s.listCertificates},
 		{"POST", "/api/v1/certificates/reload", RoleAdmin, s.reloadCertificates},
 		{"POST", "/api/v1/ldap/test", RoleAdmin, s.testLDAP},
+		{"GET", "/api/v1/federation", RoleViewer, s.getFederation},
+		{"POST", "/api/v1/federation/links/{id}/disconnect", RoleOperator, s.disconnectLink},
 	}
 }
 

@@ -147,3 +147,13 @@ func (s *Store) ServerConfig(alpn ...string) *tls.Config {
 		NextProtos:     alpn,
 	}
 }
+
+// ForName returns the certificate for name (exact or wildcard match), or the
+// first loaded certificate when none matches. Outgoing server-to-server
+// connections present it as their client certificate.
+func (s *Store) ForName(name string) *tls.Certificate {
+	if c, ok := s.lookup(strings.ToLower(name)); ok {
+		return c
+	}
+	return s.cur.Load().fallback
+}

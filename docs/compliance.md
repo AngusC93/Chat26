@@ -10,9 +10,9 @@ Status key: `todo` · `wip` · `done` (meaning a test or compliance-tester resul
 
 | Feature | Spec | Server | Adv. Server | Status | Notes |
 |---|---|---|---|---|---|
-| Core features | RFC 6120 | ✓ | ✓ | wip | c2s complete (STARTTLS, SASL PLAIN, bind, stanza and stream errors, restricted XML). s2s arrives in phase 4. JIDs use RFC 7622 (PRECIS) |
-| TLS | RFC 7590 | ✓ | ✓ | wip | c2s TLS 1.3 only, tested (TLS 1.2 refused on every port). s2s arrives in phase 4 |
-| Direct TLS | XEP-0368 | – | ✓ | wip | c2s done (ALPN `xmpp-client`). s2s arrives in phase 4 |
+| Core features | RFC 6120 | ✓ | ✓ | done | c2s: STARTTLS, SASL PLAIN, bind, stanza and stream errors, restricted XML. s2s: STARTTLS, SASL EXTERNAL, SRV lookup with fallback to port 5269, `from`/`to` checks (`invalid-from`, `host-unknown`, `improper-addressing`), no relaying; tested between two servers and against hand-written misbehaving peers. JIDs use RFC 7622 (PRECIS) |
+| TLS | RFC 7590 | ✓ | ✓ | done | TLS 1.3 only on every port, c2s and s2s, tested (TLS 1.2 refused). Peer names checked per RFC 9525 / RFC 6120 §13.7.2: DNS-ID, SRV-ID, XmppAddr. Certificates with only the serverAuth usage are accepted from connecting servers |
+| Direct TLS | XEP-0368 | – | ✓ | done | c2s (ALPN `xmpp-client`) and s2s (ALPN `xmpp-server`, `_xmpps-server` SRV records preferred at equal priority) |
 | Feature discovery | XEP-0030 | ✓ | ✓ | wip | Server and account disco#info/#items. Features are added as modules land |
 | Feature broadcasts | XEP-0115 | – | ✓ | todo | The server caches caps for +notify |
 | Server extensibility | XEP-0114 | ✓ | ✓ | todo | |
@@ -58,5 +58,10 @@ disabled does not affect server compliance.
 - XEP-0388 SASL2, XEP-0386 Bind2, XEP-0484 FAST: faster logins and reconnects.
 - XEP-0359 stanza IDs, XEP-0421 occupant IDs.
 - XEP-0050 / XEP-0133 admin ad-hoc commands, XEP-0377 spam reporting, XEP-0157 contact addresses.
-- XEP-0220 dialback, XEP-0288 bidirectional s2s.
+- Federation (done, phase 4): XEP-0220 dialback (fallback for servers whose certificate does not verify, unless
+  `federation.require_valid_certs` lists them), XEP-0344 (a valid certificate skips the dialback callback),
+  XEP-0288 bidirectional streams (only with a verified peer), XEP-0199 ping across servers. Federation with
+  servers that only support TLS 1.2 fails by design; failures are counted per reason and shown in the console.
+- Not yet: XEP-0198 on server-to-server streams. Stanzas queued on a link that drops are bounced to their
+  senders (`remote-server-timeout`) rather than lost silently.
 - XEP-0077 in-band registration is **disabled**, because accounts come from LDAP.

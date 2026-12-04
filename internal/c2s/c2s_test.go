@@ -269,6 +269,27 @@ func TestResourceConflictKicksOld(t *testing.T) {
 	}
 }
 
+// A stream error raised by the reader after binding (when the writer
+// goroutine owns the socket) must reach the client before the connection
+// closes, on every transport.
+func TestStreamErrorAfterBind(t *testing.T) {
+	e := newEnv(t)
+	tcp := e.opts("alice", "alice-pw", "tcp")
+	ws := e.opts("alice", "alice-pw", "ws")
+	ws.WSURL = e.wsURL
+	for _, o := range []xmpptest.Options{tcp, ws} {
+		for range 20 { // the race this guards against was timing-dependent
+			c := e.connect(t, o)
+			c.Send(`<foo xmlns='jabber:client'/>`)
+			_, err := c.Expect(func(*xmlstream.Element) bool { return false })
+			var se *xmpptest.StreamError
+			if !errors.As(err, &se) || se.Condition != "unsupported-stanza-type" {
+				t.Fatalf("%s: got %v", o.Resource, err)
+			}
+		}
+	}
+}
+
 func TestAuthFailures(t *testing.T) {
 	e := newEnv(t)
 	c, err := xmpptest.Open(e.opts("alice", "wrong", "r"))
@@ -448,7 +469,7 @@ func TestConfigHotSwapUnderLoad(t *testing.T) {
 			case <-stop:
 				swapped <- v - 2
 				return
-			case <-time.After(time.Millisecond):
+			case <-time.After(100 * time.Microsecond): // the run takes ~10ms on a fast machine
 			}
 			v++
 			r := config.Defaults("example.com")
