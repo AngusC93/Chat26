@@ -1,0 +1,10 @@
+{
+  "name": "@xmppd/chat",
+  "version": "0.0.0",
+  "private": true,
+  "peerDependencies": {
+    "@angular/core": "^22.3.0",
+    "@angular/material": "^22.3.2"
+  },
+  "sideEffects": false
+}

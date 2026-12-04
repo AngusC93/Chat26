@@ -1,0 +1,210 @@
+import {
+  ChatMessage,
+  chatMessage,
+  chatStateMessage,
+  Connection,
+  parseMessage,
+  queryArchive,
+} from '@xmppd/xmpp';
+import { State } from './store';
+
+export type Delivery = 'sending' | 'sent' | 'delivered' | 'failed';
+
+/** A message as the UI shows it. */
+export interface Entry {
+  /** Stable key for rendering. */
+  key: string;
+  from: string;
+  outgoing: boolean;
+  body: string;
+  me: boolean;
+  time: Date;
+  id?: string;
+  stanzaId?: string;
+  /** Outgoing only. */
+  delivery?: Delivery;
+  edited: boolean;
+}
+
+let keys = 0;
+
+/**
+ * One conversation (a contact or a room) on one account: its messages,
+ * de-duplicated across live delivery, carbons and the archive, plus typing
+ * state, unread count and history paging.
+ */
+export class Conversation {
+  readonly messages = new State<Entry[]>([]);
+  /** The other side is typing. */
+  readonly typing = new State(false);
+  readonly unread = new State(0);
+  /** All history is loaded. */
+  readonly complete = new State(false);
+  readonly loading = new State(false);
+  /** Our nickname, for rooms. */
+  nick?: string;
+  private oldest?: string;
+  private composing = false;
+
+  constructor(
+    readonly peer: string,
+    readonly kind: 'chat' | 'room',
+    private readonly conn: () => Connection | undefined,
+  ) {}
+
+  /** Adds a live or archived message; returns false if it was a duplicate or not shown. */
+  receive(m: ChatMessage, opts: { archived?: boolean } = {}): boolean {
+    if (m.receiptFor) {
+      this.patch((e) => e.outgoing && e.id === m.receiptFor, { delivery: 'delivered' });
+    }
+    if (m.chatState && !m.outgoing && !opts.archived) {
+      this.typing.set(m.chatState === 'composing');
+    }
+    if (m.body === undefined) return false;
+    if (!m.outgoing && !opts.archived) this.typing.set(false);
+    if (m.replaces) {
+      // Only the original sender may correct a message (XEP-0308 §4).
+      const done = this.patch((e) => e.id === m.replaces && e.from === m.from, {
+        body: m.body,
+        me: m.me,
+        edited: true,
+      });
+      if (done) return false;
+    }
+    const list = this.messages.value;
+    if (
+      list.some(
+        (e) =>
+          (m.stanzaId && e.stanzaId === m.stanzaId) || (m.id && e.id === m.id && e.from === m.from),
+      )
+    ) {
+      // Our own echo (a room reflects what we sent): it carries the archive id.
+      if (m.stanzaId)
+        this.patch((e) => e.id === m.id && e.from === m.from && !e.stanzaId, {
+          stanzaId: m.stanzaId,
+          delivery: 'sent',
+        });
+      return false;
+    }
+    const e: Entry = {
+      key: `m${++keys}`,
+      from: m.from,
+      outgoing: m.outgoing,
+      body: m.me ? m.body.slice(4) : m.body,
+      me: m.me,
+      time: m.time,
+      id: m.id,
+      stanzaId: m.stanzaId,
+      delivery: m.outgoing ? 'sent' : undefined,
+      edited: !!m.replaces,
+    };
+    this.messages.set([...list, e]);
+    if (!m.outgoing && !opts.archived) this.unread.update((n) => n + 1);
+    return true;
+  }
+
+  /** Sends a message, showing it at once (optimistic rendering). */
+  send(body: string): void {
+    const c = this.conn();
+    const id = crypto.randomUUID();
+    const me = body.startsWith('/me ');
+    const e: Entry = {
+      key: `m${++keys}`,
+      from: this.kind === 'room' ? `${this.peer}/${this.nick ?? ''}` : this.ownAddress(),
+      outgoing: true,
+      body: me ? body.slice(4) : body,
+      me,
+      time: new Date(),
+      id,
+      delivery: c?.status === 'online' ? 'sent' : 'sending',
+      edited: false,
+    };
+    this.messages.update((l) => [...l, e]);
+    this.composing = false;
+    if (!c) {
+      this.patch((x) => x.key === e.key, { delivery: 'failed' });
+      return;
+    }
+    // Stream management queues it while reconnecting and replays it on resume.
+    c.send(chatMessage(this.peer, body, { id, type: this.kind === 'room' ? 'groupchat' : 'chat' }));
+  }
+
+  /** Corrects our last message (XEP-0308). */
+  correct(entry: Entry, body: string): void {
+    const c = this.conn();
+    if (!c || !entry.outgoing || !entry.id) return;
+    c.send(
+      chatMessage(this.peer, body, {
+        replaces: entry.id,
+        type: this.kind === 'room' ? 'groupchat' : 'chat',
+      }),
+    );
+    const me = body.startsWith('/me ');
+    this.patch((e) => e.key === entry.key, { body: me ? body.slice(4) : body, me, edited: true });
+  }
+
+  /** Tells the other side we are typing or stopped (1:1 only). */
+  setComposing(composing: boolean): void {
+    const c = this.conn();
+    if (this.kind !== 'chat' || !c || composing === this.composing) return;
+    this.composing = composing;
+    c.send(chatStateMessage(this.peer, composing ? 'composing' : 'paused'));
+  }
+
+  markRead(): void {
+    this.unread.set(0);
+  }
+
+  /** Loads the previous page from the archive (lazy history). */
+  async loadOlder(pageSize = 30): Promise<void> {
+    const c = this.conn();
+    if (!c || this.complete.value || this.loading.value) return;
+    this.loading.set(true);
+    try {
+      const page = await queryArchive(c, {
+        with: this.kind === 'chat' ? this.peer : undefined,
+        archive: this.kind === 'room' ? this.peer : undefined,
+        before: this.oldest ?? '',
+        max: pageSize,
+      });
+      // Replay the page in time order (so corrections find their originals),
+      // then put it before what is already shown, minus duplicates.
+      const page_ = new Conversation(this.peer, this.kind, () => undefined);
+      for (const a of page.messages) {
+        const m = parseMessage(c, a.message, { stamp: a.stamp, id: a.id });
+        if (!m || m.peer !== this.peer) continue;
+        if (this.kind === 'room') m.outgoing = m.from === `${this.peer}/${this.nick}`;
+        page_.receive(m, { archived: true });
+      }
+      const shown = this.messages.value;
+      const fresh = page_.messages.value.filter(
+        (e) =>
+          !shown.some(
+            (s) =>
+              (e.stanzaId && s.stanzaId === e.stanzaId) ||
+              (e.id && s.id === e.id && s.from === e.from),
+          ),
+      );
+      this.messages.set([...fresh, ...shown]);
+      this.oldest = page.first ?? this.oldest;
+      if (page.complete || page.messages.length === 0) this.complete.set(true);
+    } finally {
+      this.loading.set(false);
+    }
+  }
+
+  private ownAddress(): string {
+    return this.conn()?.address.split('/')[0] ?? '';
+  }
+
+  private patch(match: (e: Entry) => boolean, p: Partial<Entry>): boolean {
+    let hit = false;
+    const next = this.messages.value.map((e) => {
+      if (!match(e)) return e;
+      hit = true;
+      return { ...e, ...p };
+    });
+    if (hit) this.messages.set(next);
+    return hit;
+  }
+}

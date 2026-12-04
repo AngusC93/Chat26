@@ -1,0 +1,163 @@
+import {
+  EnvironmentProviders,
+  inject,
+  Injectable,
+  InjectionToken,
+  makeEnvironmentProviders,
+  signal,
+} from '@angular/core';
+import {
+  AccountSession,
+  ChatClient,
+  Conversation,
+  IdbSecretStore,
+  State,
+  Theme,
+} from '@xmppd/chat-state';
+import { loginInfo, LoginInfo } from '@xmppd/xmpp';
+
+export interface ChatConfig {
+  /** The home server's web host (host[:port]); its WebSocket is wss://host/xmpp-websocket. */
+  homeHost: string;
+  /** The home XMPP domain, if not the one the server announces. */
+  homeDomain?: string;
+}
+
+export const CHAT_CONFIG = new InjectionToken<ChatConfig>('xc.config');
+
+export function provideChat(config: ChatConfig): EnvironmentProviders {
+  return makeEnvironmentProviders([{ provide: CHAT_CONFIG, useValue: config }]);
+}
+
+const REMEMBER = 'xc.home';
+const THEME = 'xc.theme';
+
+/**
+ * The Angular face of ChatClient. Every store change bumps `tick`, so
+ * computed() and templates that read the stores after reading tick()
+ * update with OnPush and without zone.js.
+ */
+@Injectable({ providedIn: 'root' })
+export class ChatService {
+  private readonly cfg = inject(CHAT_CONFIG);
+  readonly tick = signal(0);
+  readonly info = signal<LoginInfo | undefined>(undefined);
+  /** undefined while starting, then whether someone is signed in. */
+  readonly signedIn = signal<boolean | undefined>(undefined);
+  readonly selected = signal<{ account: AccountSession; conv: Conversation } | undefined>(
+    undefined,
+  );
+  client?: ChatClient;
+  private watched = new WeakSet<object>();
+
+  /** Loads the server's sign-in options and restores the last session, if any. */
+  async start(): Promise<void> {
+    this.applyTheme((localStorage.getItem(THEME) as Theme | null) ?? 'dark');
+    const info = await loginInfo(this.cfg.homeHost);
+    this.info.set(info);
+    const domain = this.cfg.homeDomain ?? info?.domain ?? this.cfg.homeHost.split(':')[0]!;
+    this.client = new ChatClient({
+      homeUrl: `wss://${this.cfg.homeHost}/xmpp-websocket`,
+      homeDomain: domain,
+      secrets: new IdbSecretStore(),
+      agentId: this.agentId(),
+      remember: {
+        get: () => localStorage.getItem(REMEMBER) ?? undefined,
+        set: (v) => (v ? localStorage.setItem(REMEMBER, v) : localStorage.removeItem(REMEMBER)),
+      },
+    });
+    this.watch(this.client.accounts);
+    this.watch(this.client.theme);
+    this.client.theme.subscribe((t) => this.applyTheme(t));
+    addEventListener('pagehide', () => this.client?.suspend());
+    addEventListener('pageshow', (e) => {
+      if (e.persisted) void this.client?.wake();
+    });
+    document.addEventListener('visibilitychange', () => {
+      const visible = document.visibilityState === 'visible';
+      this.client?.setVisible(visible);
+      if (visible) this.selected()?.conv.markRead();
+    });
+    this.signedIn.set(await this.client.restore());
+  }
+
+  async signIn(username: string, password: string): Promise<void> {
+    await this.client!.signIn(username, { password });
+    this.signedIn.set(true);
+  }
+
+  async signOut(): Promise<void> {
+    await this.client!.signOut();
+    this.selected.set(undefined);
+    this.signedIn.set(false);
+  }
+
+  select(account: AccountSession, conv: Conversation): void {
+    this.selected.set({ account, conv });
+    conv.markRead();
+  }
+
+  async setTheme(t: Theme): Promise<void> {
+    this.applyTheme(t);
+    await this.client?.setTheme(t);
+  }
+
+  /** The address users type is local@domain or just local (the home domain). */
+  homeDomain(): string {
+    return this.client?.manager.home?.config.domain ?? this.info()?.domain ?? '';
+  }
+
+  private applyTheme(t: Theme): void {
+    localStorage.setItem(THEME, t);
+    // No attribute means follow the system (color-scheme: light dark).
+    if (t === 'system') delete document.documentElement.dataset['theme'];
+    else document.documentElement.dataset['theme'] = t;
+  }
+
+  /** A stable id per browser (SASL2 user-agent id), so the server knows this device. */
+  private agentId(): string {
+    let id = localStorage.getItem('xc.agent');
+    if (!id) localStorage.setItem('xc.agent', (id = crypto.randomUUID()));
+    return id;
+  }
+
+  /** Subscribes to a store (and the stores inside it) once; changes bump tick. */
+  private watch<T>(s: State<T>): void {
+    if (this.watched.has(s)) return;
+    this.watched.add(s);
+    const visit = (v: unknown) => {
+      if (Array.isArray(v))
+        for (const x of v) {
+          if (x instanceof AccountSession) this.watchAccount(x);
+          if (x instanceof Conversation) this.watchConversation(x);
+        }
+    };
+    visit(s.value);
+    s.subscribe((v) => {
+      visit(v);
+      this.tick.update((n) => n + 1);
+    });
+  }
+
+  private watchAccount(a: AccountSession): void {
+    this.watch(a.status);
+    this.watch(a.error);
+    this.watch(a.contacts);
+    this.watch(a.requests);
+    this.watch(a.rooms);
+    this.watch(a.conversations);
+  }
+
+  private watchConversation(c: Conversation): void {
+    this.watch(c.messages);
+    this.watch(c.typing);
+    this.watch(c.unread);
+    this.watch(c.complete);
+    this.watch(c.loading);
+    // A message arriving in the conversation on screen is read while the page is visible.
+    c.unread.subscribe((n) => {
+      if (n > 0 && this.selected()?.conv === c && document.visibilityState === 'visible')
+        c.markRead();
+    });
+  }
+}

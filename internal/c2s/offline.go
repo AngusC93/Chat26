@@ -42,6 +42,15 @@ func (srv *Server) Offline(st *stanza.Stanza) {
 	if !worthStoring(e) {
 		return
 	}
+	// Under the lock deliverOffline holds: if the user became available
+	// since routing found nobody (initial presence racing this message),
+	// their offline flush may already have run, so a stored copy would wait
+	// for the next login. Deliver it now instead.
+	unlock := srv.locks.lock(user.String())
+	defer unlock()
+	if st.To.IsBare() && srv.Router.DeliverAvailable(st) {
+		return
+	}
 	if e.Child(nsDelay, "delay") == nil { // kept from an earlier store, e.g. never acknowledged (XEP-0198)
 		e.Add(xmlstream.NewElement(nsDelay, "delay", "from", user.Domain(),
 			"stamp", time.Now().UTC().Format("2006-01-02T15:04:05.000Z")))

@@ -67,7 +67,8 @@ $tertiary: mat.$cyan-palette !default;
   --ds-critical-text: light-dark(#b3261e, #ff8a80);
 }
 
-@mixin global() {
+// $fonts: where the app serves the icon font (the chat client lives under /chat/).
+@mixin global($fonts: '/fonts/') {
   @include mat.core();
 
   html {
@@ -100,7 +101,7 @@ $tertiary: mat.$cyan-palette !default;
     font-style: normal;
     font-weight: 100 700;
     font-display: block;
-    src: url('/fonts/material-symbols-outlined.woff2') format('woff2');
+    src: url('#{$fonts}material-symbols-outlined.woff2') format('woff2');
   }
   .material-symbols-outlined,
   mat-icon.mat-icon {

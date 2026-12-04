@@ -106,7 +106,7 @@ cannot reach one directly, the optional relay carries the session (see [relay.md
 | Feature discovery / broadcasts | XEP-0030, XEP-0115 | ✓ | ✓ | wip | Answers disco#info, computes and sends the caps `ver` hash (C2); UI use in C3 |
 | Event publishing | XEP-0163 | – | ✓ | wip | Publish with publish-options, `+notify` interest via caps, live settings pushes (C2) |
 | Web connection | RFC 7395, XEP-0156 | ✓ | ✓ | done | WebSocket framing and host-meta discovery (JSON, then XRD); tested against xmppd and, via the relay, Prosody |
-| IM core | RFC 6121, XEP-0245 | ✓ | ✓ | todo | |
+| IM core | RFC 6121, XEP-0245 | ✓ | ✓ | wip | Roster with pushes (only from the account itself), subscriptions with approve/decline, presence per resource, 1:1 chat with optimistic sending, `/me` (C3). Roster versioning to come |
 | vCard, avatars | XEP-0054, XEP-0084, XEP-0153 + XEP-0398 | ✓ | ✓ | todo | 0084/0153 Advanced only |
 | Carbons | XEP-0280 | ✓ | ✓ | done | Enabled inline in Bind2 (or by IQ on legacy servers); copies accepted only from the account's own address |
 | Blocking | XEP-0191 | – | ✓ | todo | |
@@ -114,7 +114,7 @@ cannot reach one directly, the optional relay carries the session (see [relay.md
 | Advanced group chat | XEP-0048/0402, XEP-0313, XEP-0410, XEP-0049 fallback | – | ✓ | wip | Room MAM and self-ping done (C2); bookmarks in C3 |
 | Private PEP storage | XEP-0223 | – | ✓ | done | Synced client settings (`urn:xmppd:chat:settings:0`, whitelist) |
 | Stream management | XEP-0198 | ✓ | ✓ | done | Inline enable/resume in Bind2/SASL2, acks, replay of unacknowledged stanzas; automatic reconnect with backoff (1 s to 1 min) resumes, else signs in again with FAST |
-| Receipts, chat states, corrections | XEP-0184, XEP-0085, XEP-0308 | – | ✓ | todo | |
+| Receipts, chat states, corrections | XEP-0184, XEP-0085, XEP-0308 | – | ✓ | done | Delivery ticks, typing indicator, edit the last message with ↑; corrections accepted only from the original sender. De-duplication by XEP-0359 stanza and origin ids |
 | History | XEP-0313 | – | ✓ | done | MAM v2 with RSM paging back from the newest; results accepted only from the queried archive |
 | File upload | XEP-0363 | ✓ | ✓ | todo | Hidden while file transfer is off |
 | Jingle file transfer | XEP-0234 + XEP-0261 | – | ✓ | todo | Refused by the server while file transfer is off |

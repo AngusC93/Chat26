@@ -178,6 +178,18 @@ func (r *Router) messageDelivered(s *stanza.Stanza) {
 	}
 }
 
+// DeliverAvailable delivers a message to the user's available resources, as
+// routing to a bare JID does (with carbons). It reports whether anyone
+// received it. Local.Offline uses it when the user became available after
+// routing decided to store the message.
+func (r *Router) DeliverAvailable(s *stanza.Stanza) bool {
+	if !r.deliverAvailable(s) {
+		return false
+	}
+	r.messageDelivered(s)
+	return true
+}
+
 // deliverAvailable delivers s to every available resource with non-negative
 // priority. It reports whether anyone received it.
 func (r *Router) deliverAvailable(s *stanza.Stanza) bool {

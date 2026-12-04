@@ -1,11 +1,13 @@
 package c2s_test
 
 import (
+	"context"
 	"fmt"
 	"testing"
 	"time"
 
 	"xmppd/internal/directory"
+	"xmppd/internal/stanza"
 	"xmppd/internal/xmlstream"
 )
 
@@ -64,5 +66,31 @@ func TestOfflineMessages(t *testing.T) {
 	b2.Send(`<iq type='get' id='p'><ping xmlns='urn:xmpp:ping'/></iq>`)
 	if r, err := b2.Expect(func(e *xmlstream.Element) bool { return e.Local == "iq" || e.Local == "message" }); err != nil || r.Local != "iq" {
 		t.Fatalf("redelivered: %v %v", r, err)
+	}
+}
+
+// A message routed while the recipient had no available resource, but stored
+// only after their initial presence (and offline flush), is delivered rather
+// than left in storage until the next login.
+func TestOfflineRaceWithInitialPresence(t *testing.T) {
+	e := newEnv(t)
+	dir := &directory.Directory{}
+	dir.Store(directory.Build("example.com", map[string]*directory.User{
+		"alice": {Local: "alice", DN: "uid=alice"}, "bob": {Local: "bob", DN: "uid=bob"}}, nil, 500))
+	e.srv.Directory = dir
+	bob := e.connect(t, e.opts("bob", "bob-pw", "b"))
+	online(t, bob)
+	el, err := xmlstream.ParseElement([]byte(`<message xmlns='jabber:client' from='alice@example.com/a' to='bob@example.com' type='chat' id='late'><body>late</body></message>`), xmlstream.NSClient, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// What the router does when it found bob unavailable a moment earlier.
+	e.srv.Offline(stanza.FromElement(el))
+	m, err := bob.Expect(isMessage)
+	if err != nil || m.Attr("id") != "late" {
+		t.Fatalf("not delivered: %v %v", m, err)
+	}
+	if n, _ := e.srv.OfflineStore.List(context.Background(), "bob@example.com"); len(n) != 0 {
+		t.Fatalf("also stored: %d", len(n))
 	}
 }
