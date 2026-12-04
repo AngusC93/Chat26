@@ -92,6 +92,8 @@ type session struct {
 	rosterRequested atomic.Bool
 	lastPresence    atomic.Pointer[stanza.Stanza]
 
+	offlineDone atomic.Bool // stored messages were delivered to this session
+
 	directedMu sync.Mutex
 	directed   map[string]jid.JID // directed presence targets (RFC 6121 §4.6)
 

@@ -13,6 +13,9 @@ import (
 	"slices"
 	"sync"
 	"time"
+	"xmppd/internal/directory"
+	"xmppd/internal/offline"
+	"xmppd/internal/userdata"
 
 	"xmppd/internal/auth"
 	"xmppd/internal/certs"
@@ -32,6 +35,8 @@ type Metrics struct {
 	Sessions obs.Gauge
 	Logins   obs.Counter
 	Failures obs.Counter
+	// OfflineStored counts messages stored for offline users.
+	OfflineStored obs.Counter
 }
 
 // Server accepts client connections.
@@ -40,8 +45,14 @@ type Server struct {
 	Certs  *certs.Store
 	Auth   auth.Authenticator
 	Roster roster.Store
-	Router *router.Router
-	Log    *slog.Logger
+	// UserData holds vCards and other per-account documents.
+	UserData userdata.Store
+	// OfflineStore keeps messages for users who are offline.
+	OfflineStore offline.Store
+	// Directory is the synced LDAP data; nil without one (tests).
+	Directory *directory.Directory
+	Router    *router.Router
+	Log       *slog.Logger
 
 	Metrics Metrics
 
@@ -59,7 +70,7 @@ type Server struct {
 // New wires a Server into r: it becomes r's handler for server- and
 // account-addressed stanzas.
 func New(cfg *config.Holder, cs *certs.Store, a auth.Authenticator, rs roster.Store, log *slog.Logger) *Server {
-	s := &Server{Config: cfg, Certs: cs, Auth: a, Roster: rs, Log: log, NegotiationTimeout: 60 * time.Second,
+	s := &Server{Config: cfg, Certs: cs, Auth: a, Roster: rs, Log: log, UserData: userdata.NewMemory(), OfflineStore: offline.NewMemory(), NegotiationTimeout: 60 * time.Second,
 		all: map[*session]struct{}{}}
 	s.locks.seed = maphash.MakeSeed()
 	s.Router = &router.Router{Table: router.NewTable(), Local: s, IsLocal: s.isLocal}

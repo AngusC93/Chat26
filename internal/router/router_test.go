@@ -40,7 +40,9 @@ func (f *fakeSession) names() []string {
 	return out
 }
 
-type fakeLocal struct{ server, account []*stanza.Stanza }
+type fakeLocal struct{ server, account, offline []*stanza.Stanza }
+
+func (l *fakeLocal) Offline(s *stanza.Stanza) { l.offline = append(l.offline, s) }
 
 func (l *fakeLocal) Server(s *stanza.Stanza)  { l.server = append(l.server, s) }
 func (l *fakeLocal) Account(s *stanza.Stanza) { l.account = append(l.account, s) }
@@ -104,15 +106,20 @@ func TestMessageToBare(t *testing.T) {
 	}
 }
 
-func TestMessageToOfflineUserBounces(t *testing.T) {
-	r, _ := setup()
+func TestMessageToOfflineUser(t *testing.T) {
+	r, l := setup()
 	alice := sess("alice@example.com/a", 0, true)
 	r.Table.Bind(alice)
 	r.Route(st("message", "chat", "alice@example.com/a", "nobody@example.com"))
+	r.Route(st("message", "normal", "alice@example.com/a", "nobody@example.com/gone"))
 	r.Route(st("message", "headline", "alice@example.com/a", "nobody@example.com"))
 	r.Route(st("message", "error", "alice@example.com/a", "nobody@example.com"))
+	r.Route(st("message", "groupchat", "alice@example.com/a", "nobody@example.com"))
+	if len(l.offline) != 2 {
+		t.Fatalf("offline got %d, want the chat and normal messages", len(l.offline))
+	}
 	if got := alice.names(); len(got) != 1 || got[0] != "message/error" {
-		t.Fatalf("got %v, want exactly one error (for the chat message)", got)
+		t.Fatalf("got %v, want one error (for the groupchat message)", got)
 	}
 }
 
