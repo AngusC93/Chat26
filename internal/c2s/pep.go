@@ -5,6 +5,7 @@ import (
 	"crypto/sha1"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"slices"
 	"strconv"
 	"strings"
@@ -165,23 +166,6 @@ func (srv *Server) dirAvatar(user jid.JID) *avatar {
 	a.dataPayload = xmlstream.NewElement(nodeAvatarData, "data").AddText(base64.StdEncoding.EncodeToString(p.Data)).Append(nil, "")
 	srv.avatars.Store(user.Local(), a)
 	return a
-}
-
-// withAvatarHash adds the XEP-0153 photo hash of a directory avatar to the
-// user's presence, for clients that use vCard avatars.
-func (srv *Server) withAvatarHash(st *stanza.Stanza, user jid.JID) *stanza.Stanza {
-	a := srv.dirAvatar(user)
-	if a == nil || st.HasChild(nsVCardUpdate) {
-		return st
-	}
-	e, err := xmlstream.ParseElement(st.Raw, xmlstream.NSClient, nil)
-	if err != nil {
-		return st
-	}
-	e.Add(xmlstream.NewElement(nsVCardUpdate, "x").Add(xmlstream.NewElement(nsVCardUpdate, "photo").AddText(a.id)))
-	out := stanza.FromElement(e)
-	out.From, out.To = st.From, st.To
-	return out
 }
 
 // --- access ---
@@ -527,6 +511,7 @@ func (srv *Server) pepIQ(st *stanza.Stanza, child *xmlstream.Element, isOwner bo
 		srv.pepDone(st, err)
 		if err == nil {
 			srv.notify(owner, cfg, xmlstream.NewElement(nsPubSubEvent, "delete", "node", node))
+			srv.pepChanged(owner, node)
 		}
 	case op.Local == "purge" && st.Type == "set":
 		for _, it := range n.Items {
@@ -541,6 +526,7 @@ func (srv *Server) pepIQ(st *stanza.Stanza, child *xmlstream.Element, isOwner bo
 		srv.pepDone(st, err)
 		if err == nil {
 			srv.notify(owner, cfg, xmlstream.NewElement(nsPubSubEvent, "purge", "node", node))
+			srv.pepChanged(owner, node)
 		}
 	default:
 		acc.mu.Unlock()
@@ -603,8 +589,10 @@ func (srv *Server) pepItems(st *stanza.Stanza, owner jid.JID, op *xmlstream.Elem
 	srv.Router.DeliverTo(st.From, stanza.IQResult(st, st.To, xmlstream.NewElement(nsPubSub, "pubsub").Add(out)))
 }
 
-func (srv *Server) avatarNodeReadOnly(node string) bool {
-	return (node == nodeAvatarData || node == nodeAvatarMeta) && srv.photoMapped()
+// avatarNodeReadOnly reports whether owner's avatar comes from the
+// directory, which makes the avatar nodes read-only.
+func (srv *Server) avatarNodeReadOnly(owner jid.JID, node string) bool {
+	return (node == nodeAvatarData || node == nodeAvatarMeta) && srv.dirAvatar(owner) != nil
 }
 
 func (srv *Server) pepCreate(st *stanza.Stanza, owner jid.JID, node string, cfg *xmlstream.Element) {
@@ -612,7 +600,7 @@ func (srv *Server) pepCreate(st *stanza.Stanza, owner jid.JID, node string, cfg 
 		srv.pepError(st, stanza.NotAcceptable, "nodeid-required") // instant nodes make no sense in PEP
 		return
 	}
-	if srv.avatarNodeReadOnly(node) {
+	if srv.avatarNodeReadOnly(owner, node) {
 		srv.replyError(st, stanza.NotAllowed)
 		return
 	}
@@ -643,13 +631,89 @@ func (srv *Server) pepCreate(st *stanza.Stanza, owner jid.JID, node string, cfg 
 	srv.pepDone(st, err)
 }
 
+var (
+	errPrecondition = errors.New("pep: node exists with another configuration")
+	errTooManyNodes = errors.New("pep: too many nodes")
+)
+
+// pepPut stores it as the newest item of owner's node want.Name, creating
+// the node with want's configuration if needed. Options named in set must
+// match an existing node. It returns the node's configuration; the caller
+// sends notifications.
+func (srv *Server) pepPut(ctx context.Context, owner jid.JID, want pep.Node, set map[string]bool, it pep.Item) (pep.Node, error) {
+	acc, err := srv.pepLock(ctx, owner.String())
+	if err != nil {
+		return pep.Node{}, err
+	}
+	defer acc.mu.Unlock()
+	n := acc.nodes[want.Name]
+	if n == nil {
+		if len(acc.nodes) >= maxPEPNodes {
+			return pep.Node{}, errTooManyNodes
+		}
+		if err := srv.PEP.PutNode(ctx, owner.String(), want); err != nil {
+			return pep.Node{}, err
+		}
+		n = &pep.NodeItems{Node: want}
+		acc.nodes[want.Name] = n
+	} else if set["access"] && want.Access != n.Access || set["max"] && want.MaxItems != n.MaxItems {
+		// XEP-0060 §7.1.5: the node exists with another configuration.
+		return pep.Node{}, errPrecondition
+	}
+	if err := srv.PEP.PutItem(ctx, owner.String(), want.Name, it, n.Limit()); err != nil {
+		return pep.Node{}, err
+	}
+	n.Items = slices.DeleteFunc(n.Items, func(x pep.Item) bool { return x.ID == it.ID })
+	n.Items = append(n.Items, it)
+	if len(n.Items) > n.Limit() {
+		n.Items = n.Items[len(n.Items)-n.Limit():]
+	}
+	return n.Node, nil
+}
+
+// pepRemove deletes items from owner's node. found is false when the node
+// does not exist.
+func (srv *Server) pepRemove(ctx context.Context, owner jid.JID, node string, ids []string) (cfg pep.Node, found bool, err error) {
+	acc, err := srv.pepLock(ctx, owner.String())
+	if err != nil {
+		return pep.Node{}, false, err
+	}
+	defer acc.mu.Unlock()
+	n := acc.nodes[node]
+	if n == nil {
+		return pep.Node{}, false, nil
+	}
+	for _, id := range ids {
+		if err = srv.PEP.DeleteItem(ctx, owner.String(), node, id); err != nil {
+			break
+		}
+		n.Items = slices.DeleteFunc(n.Items, func(x pep.Item) bool { return x.ID == id })
+	}
+	return n.Node, true, err
+}
+
+func retractEvent(node string, ids ...string) *xmlstream.Element {
+	var rs []*xmlstream.Element
+	for _, id := range ids {
+		rs = append(rs, xmlstream.NewElement(nsPubSubEvent, "retract", "id", id))
+	}
+	return itemsEvent(node, rs...)
+}
+
+// pepChanged runs the server's own reactions to a change of owner's node.
+func (srv *Server) pepChanged(owner jid.JID, node string) {
+	if node == nodeAvatarMeta {
+		srv.avatarChanged(owner)
+	}
+}
+
 func (srv *Server) pepPublish(st *stanza.Stanza, owner jid.JID, op, opts *xmlstream.Element) {
 	node := op.Attr("node")
 	if node == "" {
 		srv.pepError(st, stanza.BadRequest, "nodeid-required")
 		return
 	}
-	if srv.avatarNodeReadOnly(node) {
+	if srv.avatarNodeReadOnly(owner, node) {
 		// The directory supplies this user's avatar.
 		srv.replyError(st, stanza.NotAllowed)
 		return
@@ -676,49 +740,24 @@ func (srv *Server) pepPublish(st *stanza.Stanza, owner jid.JID, op, opts *xmlstr
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), storeTimeout)
 	defer cancel()
-	acc, err := srv.pepLock(ctx, owner.String())
-	if err != nil {
-		srv.pepDone(st, err)
-		return
-	}
-	n := acc.nodes[node]
-	if n == nil {
-		if len(acc.nodes) >= maxPEPNodes {
-			acc.mu.Unlock()
-			srv.replyError(st, stanza.ResourceConstraint)
-			return
-		}
-		if err := srv.PEP.PutNode(ctx, owner.String(), want); err != nil {
-			acc.mu.Unlock()
-			srv.pepDone(st, err)
-			return
-		}
-		n = &pep.NodeItems{Node: want}
-		acc.nodes[node] = n
-	} else if set["access"] && want.Access != n.Access || set["max"] && want.MaxItems != n.MaxItems {
-		// XEP-0060 §7.1.5: the node exists with another configuration.
-		acc.mu.Unlock()
+	it := pep.Item{ID: id, Payload: payload[0].Append(nil, ""), Published: time.Now().UTC()}
+	cfg, err := srv.pepPut(ctx, owner, want, set, it)
+	switch {
+	case errors.Is(err, errPrecondition):
 		srv.pepError(st, stanza.Conflict, "precondition-not-met")
 		return
-	}
-	it := pep.Item{ID: id, Payload: payload[0].Append(nil, ""), Published: time.Now().UTC()}
-	if err := srv.PEP.PutItem(ctx, owner.String(), node, it, n.Limit()); err != nil {
-		acc.mu.Unlock()
+	case errors.Is(err, errTooManyNodes):
+		srv.replyError(st, stanza.ResourceConstraint)
+		return
+	case err != nil:
 		srv.pepDone(st, err)
 		return
 	}
-	n.Items = slices.DeleteFunc(n.Items, func(x pep.Item) bool { return x.ID == id })
-	n.Items = append(n.Items, it)
-	if len(n.Items) > n.Limit() {
-		n.Items = n.Items[len(n.Items)-n.Limit():]
-	}
-	cfg := n.Node
-	acc.mu.Unlock()
-
 	res := xmlstream.NewElement(nsPubSub, "pubsub").Add(
 		xmlstream.NewElement(nsPubSub, "publish", "node", node).Add(xmlstream.NewElement(nsPubSub, "item", "id", id)))
 	srv.Router.DeliverTo(st.From, stanza.IQResult(st, jid.JID{}, res))
 	srv.notify(owner, cfg, itemsEvent(node, pepEventItem(it)))
+	srv.pepChanged(owner, node)
 }
 
 func (srv *Server) pepRetract(st *stanza.Stanza, owner jid.JID, op *xmlstream.Element) {
@@ -733,35 +772,25 @@ func (srv *Server) pepRetract(st *stanza.Stanza, owner jid.JID, op *xmlstream.El
 		srv.pepError(st, stanza.BadRequest, "item-required")
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), storeTimeout)
-	defer cancel()
-	acc, err := srv.pepLock(ctx, owner.String())
-	if err != nil {
-		srv.pepDone(st, err)
+	if srv.avatarNodeReadOnly(owner, node) {
+		srv.replyError(st, stanza.NotAllowed)
 		return
 	}
-	n := acc.nodes[node]
-	if n == nil {
-		acc.mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), storeTimeout)
+	defer cancel()
+	cfg, found, err := srv.pepRemove(ctx, owner, node, ids)
+	if !found && err == nil {
 		srv.replyError(st, stanza.ItemNotFound)
 		return
 	}
-	for _, id := range ids {
-		if err = srv.PEP.DeleteItem(ctx, owner.String(), node, id); err != nil {
-			break
-		}
-		n.Items = slices.DeleteFunc(n.Items, func(x pep.Item) bool { return x.ID == id })
-	}
-	cfg := n.Node
-	acc.mu.Unlock()
 	srv.pepDone(st, err)
-	if err == nil && (op.Attr("notify") == "true" || op.Attr("notify") == "1") {
-		var rs []*xmlstream.Element
-		for _, id := range ids {
-			rs = append(rs, xmlstream.NewElement(nsPubSubEvent, "retract", "id", id))
-		}
-		srv.notify(owner, cfg, itemsEvent(node, rs...))
+	if err != nil {
+		return
 	}
+	if op.Attr("notify") == "true" || op.Attr("notify") == "1" {
+		srv.notify(owner, cfg, retractEvent(node, ids...))
+	}
+	srv.pepChanged(owner, node)
 }
 
 // pepDisco adds the PEP identity and features to an account's disco#info.

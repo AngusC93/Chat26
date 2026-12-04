@@ -48,8 +48,17 @@ func (srv *Server) privateIQ(st *stanza.Stanza, q *xmlstream.Element) {
 			srv.replyError(st, stanza.InternalServerError)
 			return
 		}
-		if e, perr := xmlstream.ParseElement(raw, "", nil); ok && perr == nil {
-			out.Add(e)
+		var stored *xmlstream.Element
+		if ok {
+			stored, _ = xmlstream.ParseElement(raw, "", nil)
+		}
+		if privateKey(kids[0]) == legacyBookmarkKey {
+			if b, ok := srv.legacyBookmarks(ctx, st.To.Bare(), stored); ok {
+				stored = b
+			}
+		}
+		if stored != nil {
+			out.Add(stored)
 		} else {
 			out.Add(xmlstream.NewElement(kids[0].Space, kids[0].Local)) // nothing stored: echo it empty
 		}
@@ -68,5 +77,10 @@ func (srv *Server) privateIQ(st *stanza.Stanza, q *xmlstream.Element) {
 			}
 		}
 		srv.Router.DeliverTo(st.From, stanza.IQResult(st, jid.JID{}, nil))
+		for _, k := range kids {
+			if privateKey(k) == legacyBookmarkKey {
+				srv.syncLegacyBookmarks(ctx, st.To.Bare(), k)
+			}
+		}
 	}
 }
