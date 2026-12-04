@@ -88,6 +88,25 @@ export interface LoginMethod {
   scopes?: string[];
 }
 
+/** /.well-known/xmpp-login.json, served by xmppd. */
+export interface LoginInfo {
+  methods: LoginMethod[];
+  /** The web client's URL, when the server serves one. */
+  client?: string;
+  /** The XMPP domain to sign in to. */
+  domain?: string;
+}
+
+/** The whole discovery document of an xmppd server, if it has one. */
+export async function loginInfo(host: string, fetchFn = fetch): Promise<LoginInfo | undefined> {
+  try {
+    const r = await fetchFn(`https://${host}/.well-known/xmpp-login.json`);
+    return r.ok ? ((await r.json()) as LoginInfo) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** The sign-in methods an xmppd server offers (/.well-known/xmpp-login.json), if any. */
 export async function loginMethods(
   host: string,
@@ -228,6 +247,31 @@ export class AccountManager {
     throw new Error(st.error);
   }
 
+  /**
+   * Brings back an account known from synced settings or an earlier visit.
+   * It connects from this device's stored secrets; without any, it stays
+   * offline with error 'needs-password' until add() is called again.
+   */
+  async restore(cfg: AccountConfig): Promise<AccountState> {
+    const st: AccountState = { config: { ...cfg }, status: 'connecting' };
+    this.accounts.set(cfg.id, st);
+    const has =
+      (await this.o.secrets.get(`fast:${cfg.id}`)) ??
+      (await this.o.secrets.get(`password:${cfg.id}`));
+    if (!has || !cfg.route) {
+      st.status = 'error';
+      st.error = 'needs-password';
+      this.changed(st);
+      return st;
+    }
+    try {
+      await this.reconnect(cfg.id);
+    } catch {
+      /* status and error are set */
+    }
+    return st;
+  }
+
   /** Reconnects an account from stored secrets (FAST token first). */
   async reconnect(id: string): Promise<void> {
     const st = this.accounts.get(id);
@@ -365,6 +409,7 @@ export class AccountManager {
     st.connection = c;
     st.error = undefined;
     st.attempt = 0;
+    this.changed(st);
     c.on('status', (s) => {
       if (s === 'closed' && !c.userClosed && this.accounts.get(cfg.id) === st)
         this.scheduleReconnect(st, c);

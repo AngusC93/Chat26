@@ -150,7 +150,7 @@ func TestLoginDiscovery(t *testing.T) {
 	}
 	got, _ := json.Marshal(info.Methods)
 	exp, _ := json.Marshal(want)
-	if string(got) != string(exp) || info.Client != "https://chat.example.com/chat/" {
+	if string(got) != string(exp) || info.Client != "https://chat.example.com/chat/" || info.Domain == "" {
 		t.Fatalf("methods:\n got %s\nwant %s\nclient %q", got, exp, info.Client)
 	}
 	// Server-side details never leave the server.

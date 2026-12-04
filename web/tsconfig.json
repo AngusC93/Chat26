@@ -5,7 +5,9 @@
   "compilerOptions": {
     "paths": {
       "@xmppd/design-system": ["./projects/design-system/src/public-api.ts"],
-      "@xmppd/xmpp": ["./projects/xmpp/src/public-api.ts"]
+      "@xmppd/xmpp": ["./projects/xmpp/src/public-api.ts"],
+      "@xmppd/chat-state": ["./projects/chat-state/src/public-api.ts"],
+      "@xmppd/chat": ["./projects/chat-ui/src/public-api.ts"]
     },
     "noImplicitOverride": true,
     "noPropertyAccessFromIndexSignature": true,
@@ -36,6 +38,12 @@
     },
     {
       "path": "./projects/admin/tsconfig.spec.json"
+    },
+    {
+      "path": "./projects/chat/tsconfig.app.json"
+    },
+    {
+      "path": "./projects/chat/tsconfig.spec.json"
     }
   ]
 }

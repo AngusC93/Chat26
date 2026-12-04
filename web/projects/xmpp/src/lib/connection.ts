@@ -72,6 +72,16 @@ export interface ConnectionOptions {
   WebSocket?: typeof WebSocket;
 }
 
+/** Answers an inbound IQ request: the result payload, or nothing. */
+export type IqHandler = (iq: XmlElement) => XmlElement | undefined | void;
+
+/** Thrown by an IqHandler to refuse with this stanza error condition. */
+export class IqRefusal extends Error {
+  constructor(readonly condition: string) {
+    super(condition);
+  }
+}
+
 export type Status = 'connecting' | 'online' | 'closed';
 
 type Handler<T> = (v: T) => void;
@@ -435,7 +445,62 @@ export class Connection {
       this.answerDisco(el);
       return;
     }
+    if (
+      el.ns === NS.client &&
+      el.name === 'iq' &&
+      (el.attr('type') === 'get' || el.attr('type') === 'set')
+    ) {
+      this.answerIq(el);
+      return;
+    }
     if (el.ns === NS.client) this.emit('stanza', el);
+  }
+
+  private iqHandlers = new Map<string, IqHandler>([
+    [`${NS.client} ping urn:xmpp:ping`, () => undefined],
+  ]);
+
+  /**
+   * Answers inbound IQ get/set requests whose payload is name in ns. The
+   * handler returns the result payload (or nothing) or throws a StanzaError
+   * condition name via IqRefusal. Requests nobody handles are refused with
+   * service-unavailable (RFC 6120 §8.4).
+   */
+  handleIq(name: string, ns: string, h: IqHandler): () => void {
+    const k = `${NS.client} ${name} ${ns}`;
+    this.iqHandlers.set(k, h);
+    return () => {
+      if (this.iqHandlers.get(k) === h) this.iqHandlers.delete(k);
+    };
+  }
+
+  private answerIq(iq: XmlElement): void {
+    const payload = iq.elements()[0];
+    const h = payload && this.iqHandlers.get(`${NS.client} ${payload.name} ${payload.ns}`);
+    const reply = (type: string, ...kids: (XmlElement | undefined)[]) =>
+      this.sendRaw(x('iq', NS.client, { type, id: iq.attr('id'), to: iq.attr('from') }, ...kids));
+    const refuse = (cond: string) =>
+      reply(
+        'error',
+        x(
+          'error',
+          NS.client,
+          { type: cond === 'service-unavailable' ? 'cancel' : 'modify' },
+          x(cond, NS.stanzas),
+        ),
+      );
+    if (!h) return refuse('service-unavailable');
+    try {
+      reply('result', h(iq) ?? undefined);
+    } catch (e) {
+      refuse(e instanceof IqRefusal ? e.condition : 'internal-server-error');
+    }
+  }
+
+  /** Sends a stanza, counted by stream management when it is on. */
+  private sendRaw(stanza: XmlElement): void {
+    if (this.status === 'online' && this.sm) this.send(stanza);
+    else this.ws?.send(stanza.toString());
   }
 
   /** Answers disco#info with this client's identity and features (XEP-0030, XEP-0115). */

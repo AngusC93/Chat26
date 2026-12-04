@@ -11,9 +11,12 @@ ui:
 	cd web && $(NPM) ci --no-audit --no-fund && $(NPM) exec ng build admin
 	rm -rf internal/admin/ui/dist/app
 	cp -r web/dist/admin/browser internal/admin/ui/dist/app
+	cd web && $(NPM) exec ng build chat
+	rm -rf internal/chat/ui/dist/app
+	cp -r web/dist/chat/browser internal/chat/ui/dist/app
 
 ui-test:
-	cd web && $(NPM) exec ng test design-system -- --watch=false && $(NPM) exec ng test admin -- --watch=false && $(NPM) exec vitest run projects/xmpp
+	cd web && $(NPM) exec ng test design-system -- --watch=false && $(NPM) exec ng test admin -- --watch=false && $(NPM) exec vitest run
 
 # Integration tests of the web client's protocol library (web/projects/xmpp)
 # against the dev stack: make dev-federation dev-init, and dev-run running.

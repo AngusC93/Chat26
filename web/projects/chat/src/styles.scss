@@ -1,0 +1,8 @@
+@use 'ds';
+
+@include ds.global($fonts: '/chat/fonts/');
+
+html,
+body {
+  overflow: hidden;
+}

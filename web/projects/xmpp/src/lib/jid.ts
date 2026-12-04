@@ -63,3 +63,9 @@ export function jidToString(j: Jid): string {
 export function jidEquals(a: Jid, b: Jid): boolean {
   return a.local === b.local && a.domain === b.domain && a.resource === b.resource;
 }
+
+/** The normalised bare address of a JID string; s itself if it does not parse. */
+export function bare(s: string): string {
+  const j = tryParseJid(s);
+  return j ? jidToString(bareJid(j)) : s;
+}

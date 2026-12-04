@@ -62,9 +62,13 @@
                 "output": "fonts"
               }
             ],
-            "styles": ["projects/admin/src/styles.scss"],
+            "styles": [
+              "projects/admin/src/styles.scss"
+            ],
             "stylePreprocessorOptions": {
-              "includePaths": ["projects/design-system/styles"]
+              "includePaths": [
+                "projects/design-system/styles"
+              ]
             },
             "outputPath": {
               "base": "dist/admin"
@@ -118,6 +122,98 @@
           "options": {
             "proxyConfig": "projects/admin/proxy.conf.json"
           }
+        },
+        "test": {
+          "builder": "@angular/build:unit-test",
+          "options": {}
+        }
+      }
+    },
+    "chat": {
+      "projectType": "application",
+      "schematics": {
+        "@schematics/angular:component": {
+          "style": "scss"
+        }
+      },
+      "root": "projects/chat",
+      "sourceRoot": "projects/chat/src",
+      "prefix": "xc",
+      "architect": {
+        "build": {
+          "builder": "@angular/build:application",
+          "options": {
+            "browser": "projects/chat/src/main.ts",
+            "tsConfig": "projects/chat/tsconfig.app.json",
+            "inlineStyleLanguage": "scss",
+            "assets": [
+              {
+                "glob": "**/*",
+                "input": "projects/chat/public"
+              },
+              {
+                "glob": "material-symbols-outlined.woff2",
+                "input": "node_modules/material-symbols",
+                "output": "fonts"
+              }
+            ],
+            "styles": [
+              "projects/chat/src/styles.scss"
+            ],
+            "stylePreprocessorOptions": {
+              "includePaths": [
+                "projects/design-system/styles"
+              ]
+            },
+            "outputPath": {
+              "base": "dist/chat"
+            }
+          },
+          "configurations": {
+            "production": {
+              "budgets": [
+                {
+                  "type": "initial",
+                  "maximumWarning": "800kB",
+                  "maximumError": "1.3MB"
+                },
+                {
+                  "type": "anyComponentStyle",
+                  "maximumWarning": "6kB",
+                  "maximumError": "12kB"
+                }
+              ],
+              "outputHashing": "all",
+              "optimization": {
+                "scripts": true,
+                "styles": {
+                  "minify": true,
+                  "inlineCritical": false
+                },
+                "fonts": {
+                  "inline": false
+                }
+              }
+            },
+            "development": {
+              "optimization": false,
+              "extractLicenses": false,
+              "sourceMap": true
+            }
+          },
+          "defaultConfiguration": "production"
+        },
+        "serve": {
+          "builder": "@angular/build:dev-server",
+          "configurations": {
+            "production": {
+              "buildTarget": "chat:build:production"
+            },
+            "development": {
+              "buildTarget": "chat:build:development"
+            }
+          },
+          "defaultConfiguration": "development"
         },
         "test": {
           "builder": "@angular/build:unit-test",

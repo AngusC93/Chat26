@@ -146,6 +146,9 @@ type LoginInfo struct {
 	Methods []LoginMethod `json:"methods"`
 	// Client is the URL of this server's web client, when it serves one.
 	Client string `json:"client,omitempty"`
+	// Domain is the XMPP domain to sign in to (the server's default), which
+	// may differ from the web host name.
+	Domain string `json:"domain,omitempty"`
 }
 
 // serveLogin lists the sign-in methods. It is public (no secrets: OIDC web
@@ -160,8 +163,12 @@ func (h *Handler) serveLogin(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	cc := h.Config.Load().ChatClient
+	rt := h.Config.Load()
+	cc := rt.ChatClient
 	info := LoginInfo{Methods: []LoginMethod{}}
+	if len(rt.Server.Domains) > 0 {
+		info.Domain = rt.Server.Domains[0]
+	}
 	if sso := cc.SSO; sso.Configured() {
 		label := sso.Label
 		if label == "" {

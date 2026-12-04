@@ -1,0 +1,72 @@
+import { describe, expect, it } from 'vitest';
+import type { ChatMessage, Connection, XmlElement } from '@xmppd/xmpp';
+import { Conversation } from './conversation';
+
+function fakeConn() {
+  const sent: XmlElement[] = [];
+  const c = {
+    status: 'online',
+    address: 'me@x/r',
+    send: (s: XmlElement) => sent.push(s),
+  } as unknown as Connection;
+  return { c, sent };
+}
+
+const msg = (p: Partial<ChatMessage>): ChatMessage => ({
+  peer: 'them@x',
+  from: 'them@x',
+  outgoing: false,
+  type: 'chat',
+  me: false,
+  time: new Date(),
+  wantsReceipt: false,
+  carbon: false,
+  ...p,
+});
+
+describe('Conversation', () => {
+  it('shows sent messages at once and marks them delivered on a receipt', () => {
+    const { c, sent } = fakeConn();
+    const conv = new Conversation('them@x', 'chat', () => c);
+    conv.send('hello');
+    expect(conv.messages.value).toHaveLength(1);
+    const id = sent[0]!.attr('id')!;
+    expect(sent[0]!.child('origin-id', 'urn:xmpp:sid:0')?.attr('id')).toBe(id);
+    conv.receive(msg({ receiptFor: id }));
+    expect(conv.messages.value[0]!.delivery).toBe('delivered');
+  });
+
+  it('drops duplicates by archive id and by sender id', () => {
+    const conv = new Conversation('them@x', 'chat', () => undefined);
+    expect(conv.receive(msg({ id: 'a', stanzaId: 's1', body: 'one' }))).toBe(true);
+    expect(conv.receive(msg({ id: 'b', stanzaId: 's1', body: 'one' }))).toBe(false);
+    expect(conv.receive(msg({ id: 'a', body: 'one' }))).toBe(false);
+    expect(conv.messages.value).toHaveLength(1);
+    expect(conv.unread.value).toBe(1);
+  });
+
+  it('applies corrections only from the original sender', () => {
+    const conv = new Conversation('them@x', 'chat', () => undefined);
+    conv.receive(msg({ id: 'a', body: 'teh' }));
+    conv.receive(msg({ id: 'c1', from: 'mallory@x', replaces: 'a', body: 'evil' }));
+    expect(conv.messages.value[0]!.body).toBe('teh');
+    conv.receive(msg({ id: 'c2', replaces: 'a', body: 'the' }));
+    expect(conv.messages.value[0]!.body).toBe('the');
+    expect(conv.messages.value[0]!.edited).toBe(true);
+  });
+
+  it('tracks typing and clears it when a message arrives', () => {
+    const conv = new Conversation('them@x', 'chat', () => undefined);
+    conv.receive(msg({ chatState: 'composing' }));
+    expect(conv.typing.value).toBe(true);
+    conv.receive(msg({ id: 'm', body: '/me waves', me: true }));
+    expect(conv.typing.value).toBe(false);
+    expect(conv.messages.value[0]).toMatchObject({ body: 'waves', me: true });
+  });
+
+  it('marks a message failed when there is no connection', () => {
+    const conv = new Conversation('them@x', 'chat', () => undefined);
+    conv.send('lost');
+    expect(conv.messages.value[0]!.delivery).toBe('failed');
+  });
+});

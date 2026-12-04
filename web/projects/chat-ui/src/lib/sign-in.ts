@@ -1,0 +1,120 @@
+import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { MatButtonModule } from '@angular/material/button';
+import { MatFormFieldModule } from '@angular/material/form-field';
+import { MatInputModule } from '@angular/material/input';
+import { MatProgressBarModule } from '@angular/material/progress-bar';
+import { ChatService } from './chat.service';
+import { describeError } from './errors';
+
+@Component({
+  selector: 'xc-sign-in',
+  imports: [FormsModule, MatButtonModule, MatFormFieldModule, MatInputModule, MatProgressBarModule],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `
+    <main class="card">
+      <img src="favicon.svg" alt="" width="40" height="40" />
+      <h1>Sign in to chat</h1>
+      @if (domain()) {
+        <p class="sub">{{ domain() }}</p>
+      }
+      @if (busy()) {
+        <mat-progress-bar mode="indeterminate" />
+      }
+      @if (passwordOffered()) {
+        <form (ngSubmit)="submit()" #f="ngForm">
+          <mat-form-field>
+            <mat-label>Username</mat-label>
+            <input
+              matInput
+              name="username"
+              [(ngModel)]="username"
+              required
+              autocomplete="username"
+              autocapitalize="none"
+              spellcheck="false"
+            />
+            @if (domain()) {
+              <span matTextSuffix>&#64;{{ domain() }}</span>
+            }
+          </mat-form-field>
+          <mat-form-field>
+            <mat-label>Password</mat-label>
+            <input
+              matInput
+              type="password"
+              name="password"
+              [(ngModel)]="password"
+              required
+              autocomplete="current-password"
+            />
+          </mat-form-field>
+          @if (error()) {
+            <p class="error" role="alert">{{ error() }}</p>
+          }
+          <button mat-flat-button type="submit" [disabled]="busy() || f.invalid">Sign in</button>
+        </form>
+      } @else {
+        <p class="sub">This server offers no sign-in for the web client yet.</p>
+      }
+    </main>
+  `,
+  styles: `
+    :host {
+      display: grid;
+      place-items: center;
+      height: 100%;
+      padding: var(--ds-space-4);
+      box-sizing: border-box;
+    }
+    .card {
+      width: min(380px, 100%);
+      display: flex;
+      flex-direction: column;
+      gap: var(--ds-space-3);
+    }
+    h1 {
+      margin: 0;
+      font-size: 22px;
+    }
+    .sub {
+      margin: 0;
+      color: var(--ds-text-2);
+    }
+    form {
+      display: flex;
+      flex-direction: column;
+      gap: var(--ds-space-3);
+    }
+    .error {
+      margin: 0;
+      color: var(--ds-critical-text);
+    }
+  `,
+})
+export class SignIn {
+  private readonly chat = inject(ChatService);
+  protected username = '';
+  protected password = '';
+  protected readonly busy = signal(false);
+  protected readonly error = signal('');
+  protected readonly domain = computed(() => this.chat.info()?.domain ?? '');
+  // Servers without the discovery document still take a password.
+  protected readonly passwordOffered = computed(
+    () => !this.chat.info() || this.chat.info()!.methods.some((m) => m.kind === 'password'),
+  );
+
+  protected async submit(): Promise<void> {
+    this.busy.set(true);
+    this.error.set('');
+    try {
+      const user = this.username.trim().split('@')[0]!.toLowerCase();
+      await this.chat.signIn(user, this.password);
+      this.password = '';
+    } catch (e) {
+      this.error.set(describeError(e));
+    } finally {
+      this.busy.set(false);
+    }
+  }
+}
