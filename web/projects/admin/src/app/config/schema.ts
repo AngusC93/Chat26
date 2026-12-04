@@ -1,7 +1,18 @@
 import { Json, SchemaNode } from '../api';
 
 /** Kind of control a schema node is edited with. */
-export type Kind = 'secret' | 'boolean' | 'enum' | 'duration' | 'text' | 'multiline' | 'number' | 'strings' | 'objects' | 'map' | 'object';
+export type Kind =
+  | 'secret'
+  | 'boolean'
+  | 'enum'
+  | 'duration'
+  | 'text'
+  | 'multiline'
+  | 'number'
+  | 'strings'
+  | 'objects'
+  | 'map'
+  | 'object';
 
 export function kindOf(s: SchemaNode): Kind {
   const types = Array.isArray(s.type) ? s.type : [s.type];
@@ -26,7 +37,9 @@ export function nodeAt(root: SchemaNode, path: string): SchemaNode | undefined {
   let n: SchemaNode | undefined = root;
   for (const part of path.split('.')) {
     if (!n) return undefined;
-    n = n.properties?.[part] ?? (typeof n.additionalProperties === 'object' ? n.additionalProperties : undefined);
+    n =
+      n.properties?.[part] ??
+      (typeof n.additionalProperties === 'object' ? n.additionalProperties : undefined);
   }
   return n;
 }
@@ -72,7 +85,9 @@ export function changedPaths(a: Json, b: Json, prefix = ''): string[] {
       return JSON.stringify(ao) === JSON.stringify(bo) ? [] : [prefix];
     }
     const keys = new Set([...Object.keys(ao), ...Object.keys(bo)]);
-    return [...keys].flatMap((k) => changedPaths(ao[k] ?? null, bo[k] ?? null, prefix ? `${prefix}.${k}` : k));
+    return [...keys].flatMap((k) =>
+      changedPaths(ao[k] ?? null, bo[k] ?? null, prefix ? `${prefix}.${k}` : k),
+    );
   }
   return JSON.stringify(a) === JSON.stringify(b) ? [] : [prefix];
 }
@@ -81,7 +96,10 @@ export function changedPaths(a: Json, b: Json, prefix = ''): string[] {
 export function show(v: Json): string {
   if (v === null || v === undefined) return '(empty)';
   if (typeof v === 'string') return v === '' ? '(empty)' : v;
-  if (Array.isArray(v)) return v.length ? v.map((x) => (typeof x === 'object' ? JSON.stringify(x) : String(x))).join(', ') : '(empty)';
+  if (Array.isArray(v))
+    return v.length
+      ? v.map((x) => (typeof x === 'object' ? JSON.stringify(x) : String(x))).join(', ')
+      : '(empty)';
   if (typeof v === 'boolean') return v ? 'On' : 'Off';
   if (typeof v === 'object') return JSON.stringify(v);
   return String(v);

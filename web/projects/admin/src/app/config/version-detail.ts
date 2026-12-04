@@ -1,4 +1,12 @@
-import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  effect,
+  inject,
+  input,
+  signal,
+} from '@angular/core';
 import { DatePipe, JsonPipe } from '@angular/common';
 import { Router, RouterLink } from '@angular/router';
 import { MatButtonModule } from '@angular/material/button';
@@ -15,13 +23,29 @@ import { ChangesTable } from './changes-table';
   imports: [RouterLink, DatePipe, JsonPipe, MatButtonModule, MatProgressBarModule, ChangesTable],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <a routerLink="/config/versions" class="back"><span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>History</a>
-    @if (problem(); as p) {<div class="ds-card" role="alert"><strong>{{ p.title }}</strong> {{ p.detail }}</div>}
+    <a routerLink="/config/versions" class="back"
+      ><span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>History</a
+    >
+    @if (problem(); as p) {
+      <div class="ds-card" role="alert">
+        <strong>{{ p.title }}</strong> {{ p.detail }}
+      </div>
+    }
     @if (v(); as v) {
       <div class="head">
         <div>
-          <h1>Version {{ v.id }} @if (v.active) {<span class="chip">Active</span>}</h1>
-          <p class="ds-muted">Saved by {{ v.author_name }} on {{ v.created_at | date: 'medium' }}@if (v.comment) { — “{{ v.comment }}”}</p>
+          <h1>
+            Version {{ v.id }}
+            @if (v.active) {
+              <span class="chip">Active</span>
+            }
+          </h1>
+          <p class="ds-muted">
+            Saved by {{ v.author_name }} on {{ v.created_at | date: 'medium' }}
+            @if (v.comment) {
+              — “{{ v.comment }}”
+            }
+          </p>
         </div>
         @if (session.isAdmin() && !v.active) {
           <button mat-flat-button (click)="activate()" [disabled]="busy()">
@@ -31,8 +55,20 @@ import { ChangesTable } from './changes-table';
       </div>
       <div class="ds-card">
         <h2>Changes</h2>
-        <p class="ds-card-subtitle">@if (v.based_on) {Compared with version {{ v.based_on }}, which it was based on.} @else {The first version.}</p>
-        <adm-changes-table [changes]="v.changes" [schema]="schema()" [emptyText]="v.based_on ? 'Identical to version ' + v.based_on + '.' : 'Nothing to compare with.'" />
+        <p class="ds-card-subtitle">
+          @if (v.based_on) {
+            Compared with version {{ v.based_on }}, which it was based on.
+          } @else {
+            The first version.
+          }
+        </p>
+        <adm-changes-table
+          [changes]="v.changes"
+          [schema]="schema()"
+          [emptyText]="
+            v.based_on ? 'Identical to version ' + v.based_on + '.' : 'Nothing to compare with.'
+          "
+        />
       </div>
       <details class="ds-card raw">
         <summary>Full configuration (secrets hidden)</summary>
@@ -43,14 +79,52 @@ import { ChangesTable } from './changes-table';
     }
   `,
   styles: `
-    .back { display: inline-flex; align-items: center; gap: 4px; color: var(--mat-sys-primary); text-decoration: none; margin: 8px 0 12px; font: var(--mat-sys-label-large); }
-    .head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 16px; }
-    h1 { font: var(--mat-sys-headline-small); margin: 0 0 4px; display: flex; align-items: center; gap: 12px; }
-    .head p { margin: 0; }
-    .chip { font: var(--mat-sys-label-medium); padding: 2px 10px; border-radius: 8px; background: var(--mat-sys-primary-container); color: var(--mat-sys-on-primary-container); }
-    .raw { margin-top: 16px; }
-    .raw summary { cursor: pointer; font: var(--mat-sys-title-small); }
-    pre { font-family: var(--ds-font-mono); font-size: 12px; overflow: auto; max-height: 480px; }
+    .back {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      color: var(--mat-sys-primary);
+      text-decoration: none;
+      margin: 8px 0 12px;
+      font: var(--mat-sys-label-large);
+    }
+    .head {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 16px;
+      margin-bottom: 16px;
+    }
+    h1 {
+      font: var(--mat-sys-headline-small);
+      margin: 0 0 4px;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .head p {
+      margin: 0;
+    }
+    .chip {
+      font: var(--mat-sys-label-medium);
+      padding: 2px 10px;
+      border-radius: 8px;
+      background: var(--mat-sys-primary-container);
+      color: var(--mat-sys-on-primary-container);
+    }
+    .raw {
+      margin-top: 16px;
+    }
+    .raw summary {
+      cursor: pointer;
+      font: var(--mat-sys-title-small);
+    }
+    pre {
+      font-family: var(--ds-font-mono);
+      font-size: 12px;
+      overflow: auto;
+      max-height: 480px;
+    }
   `,
 })
 export class VersionDetailPage {
@@ -70,7 +144,10 @@ export class VersionDetailPage {
       const id = this.numericId();
       this.v.set(null);
       forkJoin([this.api.version(id), this.api.schema()]).subscribe({
-        next: ([v, s]) => { this.v.set(v); this.schema.set(s); },
+        next: ([v, s]) => {
+          this.v.set(v);
+          this.schema.set(s);
+        },
         error: (e) => this.problem.set(problemOf(e)),
       });
     });
@@ -78,19 +155,33 @@ export class VersionDetailPage {
 
   protected activate(): void {
     const v = this.v()!;
-    if (!confirm(`Roll back to version ${v.id}? Its settings are saved as a new version and applied now.`)) return;
+    if (
+      !confirm(
+        `Roll back to version ${v.id}? Its settings are saved as a new version and applied now.`,
+      )
+    )
+      return;
     this.busy.set(true);
     this.api.config().subscribe({
       next: (cur) =>
         this.api.activate(v.id, cur.version).subscribe({
           next: (r) => {
-            this.snack.open(`Rolled back: version ${r.version} is now active.`, undefined, { duration: 5000 });
+            this.snack.open(`Rolled back: version ${r.version} is now active.`, undefined, {
+              duration: 5000,
+            });
             void this.router.navigate(['/config/versions', r.version]);
             this.busy.set(false);
           },
-          error: (e) => { const p = problemOf(e); this.snack.open(p.title, 'Dismiss'); this.busy.set(false); },
+          error: (e) => {
+            const p = problemOf(e);
+            this.snack.open(p.title, 'Dismiss');
+            this.busy.set(false);
+          },
         }),
-      error: (e) => { this.snack.open(problemOf(e).title, 'Dismiss'); this.busy.set(false); },
+      error: (e) => {
+        this.snack.open(problemOf(e).title, 'Dismiss');
+        this.busy.set(false);
+      },
     });
   }
 }

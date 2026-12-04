@@ -1,9 +1,24 @@
-import { ChangeDetectionStrategy, Component, OnDestroy, computed, inject, signal } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  OnDestroy,
+  computed,
+  inject,
+  signal,
+} from '@angular/core';
 import { DatePipe } from '@angular/common';
 import { RouterLink } from '@angular/router';
 import { MatButtonModule } from '@angular/material/button';
 import { MatSnackBar } from '@angular/material/snack-bar';
-import { ChartSeries, LineChart, StatTile, StatusBadge, formatBytes, formatCount, formatMicros } from '@xmppd/design-system';
+import {
+  ChartSeries,
+  LineChart,
+  StatTile,
+  StatusBadge,
+  formatBytes,
+  formatCount,
+  formatMicros,
+} from '@xmppd/design-system';
 import { Api, Certificate, Sample, problemOf } from '../api';
 import { Session } from '../session';
 import { Stats } from '../stats';
@@ -17,27 +32,63 @@ import { Stats } from '../stats';
     <div class="head">
       <h1>Dashboard</h1>
       <span class="live" [class.off]="!stats.connected()">
-        <span class="dot" aria-hidden="true"></span>{{ stats.connected() ? 'Live' : 'Reconnecting…' }}
+        <span class="dot" aria-hidden="true"></span
+        >{{ stats.connected() ? 'Live' : 'Reconnecting…' }}
       </span>
     </div>
 
     <section class="tiles" aria-label="Now">
-      <ds-stat-tile label="Online sessions" [value]="count(latest()?.sessions)" [detail]="loginsDetail()" />
-      <ds-stat-tile label="Stanzas routed" [value]="count(latest()?.stanzas_per_sec)" unit="/s" [detail]="'peak ' + count(peak()) + '/s in 5 min'" />
-      <ds-stat-tile label="Routing latency p99" [value]="micros(window().p99)" [detail]="'p50 ' + micros(window().p50) + ' · last 60 s'" />
-      <ds-stat-tile label="Dropped" [value]="count(window().dropped)" [detail]="window().dropped ? 'slow clients disconnected, last 60 s' : 'none in the last 60 s'" />
+      <ds-stat-tile
+        label="Online sessions"
+        [value]="count(latest()?.sessions)"
+        [detail]="loginsDetail()"
+      />
+      <ds-stat-tile
+        label="Stanzas routed"
+        [value]="count(latest()?.stanzas_per_sec)"
+        unit="/s"
+        [detail]="'peak ' + count(peak()) + '/s in 5 min'"
+      />
+      <ds-stat-tile
+        label="Routing latency p99"
+        [value]="micros(window().p99)"
+        [detail]="'p50 ' + micros(window().p50) + ' · last 60 s'"
+      />
+      <ds-stat-tile
+        label="Dropped"
+        [value]="count(window().dropped)"
+        [detail]="
+          window().dropped ? 'slow clients disconnected, last 60 s' : 'none in the last 60 s'
+        "
+      />
     </section>
 
     <section class="charts">
       <div class="ds-card">
         <h2>Routing latency</h2>
-        <p class="ds-card-subtitle">Inside the server, per second: from reading a stanza to queuing it (ingress), and from the queue to the socket (egress).</p>
-        <ds-line-chart label="Routing latency per second" [times]="times()" [series]="latency()" [format]="micros" [minMax]="50" />
+        <p class="ds-card-subtitle">
+          Inside the server, per second: from reading a stanza to queuing it (ingress), and from the
+          queue to the socket (egress).
+        </p>
+        <ds-line-chart
+          label="Routing latency per second"
+          [times]="times()"
+          [series]="latency()"
+          [format]="micros"
+          [minMax]="50"
+        />
       </div>
       <div class="ds-card">
         <h2>Throughput</h2>
         <p class="ds-card-subtitle">Stanzas routed per second.</p>
-        <ds-line-chart label="Stanzas routed per second" [times]="times()" [series]="throughput()" [format]="count" [area]="true" [minMax]="10" />
+        <ds-line-chart
+          label="Stanzas routed per second"
+          [times]="times()"
+          [series]="throughput()"
+          [format]="count"
+          [area]="true"
+          [minMax]="10"
+        />
       </div>
     </section>
 
@@ -48,7 +99,11 @@ import { Stats } from '../stats';
           <p class="ds-card-subtitle">Checked {{ h.checked_at | date: 'mediumTime' }}</p>
           <ul class="checks">
             @for (c of h.checks; track c.name) {
-              <li><ds-status [status]="c.status" [label]="c.name" /><span class="detail">{{ c.detail }}</span></li>
+              <li>
+                <ds-status [status]="c.status" [label]="c.name" /><span class="detail">{{
+                  c.detail
+                }}</span>
+              </li>
             }
           </ul>
         } @else {
@@ -66,17 +121,29 @@ import { Stats } from '../stats';
           }
         </div>
         <table class="ds-table">
-          <thead><tr><th>Names</th><th>Expires</th><th>Issuer</th></tr></thead>
+          <thead>
+            <tr>
+              <th>Names</th>
+              <th>Expires</th>
+              <th>Issuer</th>
+            </tr>
+          </thead>
           <tbody>
             @for (c of certs(); track c.file) {
               <tr>
                 <td>{{ c.names.join(', ') }}</td>
-                <td><ds-status [status]="c.days_left < 0 ? 'fail' : c.days_left < 14 ? 'warn' : 'ok'"
-                       [label]="c.days_left < 0 ? 'expired' : c.days_left + ' days'" /></td>
+                <td>
+                  <ds-status
+                    [status]="c.days_left < 0 ? 'fail' : c.days_left < 14 ? 'warn' : 'ok'"
+                    [label]="c.days_left < 0 ? 'expired' : c.days_left + ' days'"
+                  />
+                </td>
                 <td class="ds-muted">{{ c.issuer }}</td>
               </tr>
             } @empty {
-              <tr><td colspan="3" class="ds-muted">No certificates loaded.</td></tr>
+              <tr>
+                <td colspan="3" class="ds-muted">No certificates loaded.</td>
+              </tr>
             }
           </tbody>
         </table>
@@ -85,36 +152,124 @@ import { Stats } from '../stats';
       <div class="ds-card">
         <h2>Process</h2>
         <dl class="facts">
-          <dt>Configuration</dt><dd><a routerLink="/config/versions">version {{ latest()?.config_version ?? '–' }}</a></dd>
-          <dt>Memory (heap)</dt><dd>{{ bytes(latest()?.heap_bytes) }}</dd>
-          <dt>Goroutines</dt><dd>{{ count(latest()?.goroutines) }}</dd>
-          <dt>Garbage collection</dt><dd>{{ gcText() }}</dd>
-          <dt>Server connections</dt><dd><a routerLink="/federation">{{ latest()?.s2s_links ?? '–' }}</a></dd>
-          <dt>Database connections</dt><dd>{{ latest()?.db_conns_in_use ?? '–' }} busy of {{ latest()?.db_conns ?? '–' }}</dd>
+          <dt>Configuration</dt>
+          <dd>
+            <a routerLink="/config/versions">version {{ latest()?.config_version ?? '–' }}</a>
+          </dd>
+          <dt>Memory (heap)</dt>
+          <dd>{{ bytes(latest()?.heap_bytes) }}</dd>
+          <dt>Goroutines</dt>
+          <dd>{{ count(latest()?.goroutines) }}</dd>
+          <dt>Garbage collection</dt>
+          <dd>{{ gcText() }}</dd>
+          <dt>Server connections</dt>
+          <dd>
+            <a routerLink="/federation">{{ latest()?.s2s_links ?? '–' }}</a>
+          </dd>
+          <dt>Database connections</dt>
+          <dd>{{ latest()?.db_conns_in_use ?? '–' }} busy of {{ latest()?.db_conns ?? '–' }}</dd>
         </dl>
       </div>
     </section>
   `,
   styles: `
-    .head { display: flex; align-items: center; gap: 16px; margin: 8px 0 20px; }
-    h1 { font: var(--mat-sys-headline-small); margin: 0; }
-    .live { display: inline-flex; align-items: center; gap: 6px; font: var(--mat-sys-label-medium); color: var(--ds-text-2); }
-    .live .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ds-good); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ds-good) 25%, transparent); }
-    .live.off .dot { background: var(--ds-warning); box-shadow: none; }
-    .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; margin-bottom: 16px; }
-    .charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 16px; margin-bottom: 16px; }
-    .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; }
-    .card-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
-    .card-head h2 { margin: 0; font: var(--mat-sys-title-medium); }
-    .checks { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
-    .checks li { display: grid; gap: 2px; }
-    .checks ds-status { text-transform: capitalize; }
-    .checks .detail { color: var(--ds-text-2); font: var(--mat-sys-body-small); padding-left: 24px; overflow-wrap: anywhere; }
-    .facts { display: grid; grid-template-columns: auto 1fr; gap: 10px 16px; margin: 8px 0 0; }
-    .facts dt { color: var(--ds-text-2); }
-    .facts dd { margin: 0; font-variant-numeric: tabular-nums; text-align: right; }
-    .facts a { color: var(--mat-sys-primary); }
-    @media (max-width: 560px) { .charts { grid-template-columns: 1fr; } }
+    .head {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      margin: 8px 0 20px;
+    }
+    h1 {
+      font: var(--mat-sys-headline-small);
+      margin: 0;
+    }
+    .live {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font: var(--mat-sys-label-medium);
+      color: var(--ds-text-2);
+    }
+    .live .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--ds-good);
+      box-shadow: 0 0 0 3px color-mix(in srgb, var(--ds-good) 25%, transparent);
+    }
+    .live.off .dot {
+      background: var(--ds-warning);
+      box-shadow: none;
+    }
+    .tiles {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 16px;
+      margin-bottom: 16px;
+    }
+    .charts {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(420px, 1fr));
+      gap: 16px;
+      margin-bottom: 16px;
+    }
+    .cards {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+      gap: 16px;
+    }
+    .card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 8px;
+    }
+    .card-head h2 {
+      margin: 0;
+      font: var(--mat-sys-title-medium);
+    }
+    .checks {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: grid;
+      gap: 12px;
+    }
+    .checks li {
+      display: grid;
+      gap: 2px;
+    }
+    .checks ds-status {
+      text-transform: capitalize;
+    }
+    .checks .detail {
+      color: var(--ds-text-2);
+      font: var(--mat-sys-body-small);
+      padding-left: 24px;
+      overflow-wrap: anywhere;
+    }
+    .facts {
+      display: grid;
+      grid-template-columns: auto 1fr;
+      gap: 10px 16px;
+      margin: 8px 0 0;
+    }
+    .facts dt {
+      color: var(--ds-text-2);
+    }
+    .facts dd {
+      margin: 0;
+      font-variant-numeric: tabular-nums;
+      text-align: right;
+    }
+    .facts a {
+      color: var(--mat-sys-primary);
+    }
+    @media (max-width: 560px) {
+      .charts {
+        grid-template-columns: 1fr;
+      }
+    }
   `,
 })
 export class Dashboard implements OnDestroy {
@@ -143,14 +298,23 @@ export class Dashboard implements OnDestroy {
     ];
   });
   protected readonly throughput = computed<ChartSeries[]>(() => [
-    { name: 'Stanzas per second', slot: 1, values: this.stats.samples().map((s) => s.stanzas_per_sec) },
+    {
+      name: 'Stanzas per second',
+      slot: 1,
+      values: this.stats.samples().map((s) => s.stanzas_per_sec),
+    },
   ]);
-  protected readonly peak = computed(() => Math.max(0, ...this.stats.samples().map((s) => s.stanzas_per_sec)));
+  protected readonly peak = computed(() =>
+    Math.max(0, ...this.stats.samples().map((s) => s.stanzas_per_sec)),
+  );
 
   /** The last 60 seconds: count-weighted p50, worst p99, total dropped. */
   protected readonly window = computed(() => {
     const last: Sample[] = this.stats.samples().slice(-60);
-    let n = 0, p50 = 0, p99 = 0, dropped = 0;
+    let n = 0,
+      p50 = 0,
+      p99 = 0,
+      dropped = 0;
     for (const s of last) {
       n += s.ingress.count;
       p50 += s.ingress.p50_us * s.ingress.count;

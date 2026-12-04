@@ -1,4 +1,11 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, signal } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  DestroyRef,
+  computed,
+  inject,
+  signal,
+} from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { MatButtonModule } from '@angular/material/button';
 import { MAT_DIALOG_DATA, MatDialog, MatDialogModule } from '@angular/material/dialog';
@@ -15,28 +22,59 @@ const REFRESH_MS = 5000;
 /** Connections to other XMPP servers, and the policy that governs them. */
 @Component({
   selector: 'adm-federation',
-  imports: [StatTile, StatusBadge, RouterLink, MatButtonModule, MatProgressBarModule, MatTooltipModule],
+  imports: [
+    StatTile,
+    StatusBadge,
+    RouterLink,
+    MatButtonModule,
+    MatProgressBarModule,
+    MatTooltipModule,
+  ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="head">
       <h1>Federation</h1>
       @if (data(); as d) {
-        <ds-status [status]="d.policy.enabled ? 'ok' : 'warn'" [label]="d.policy.enabled ? 'On' : 'Off'" />
+        <ds-status
+          [status]="d.policy.enabled ? 'ok' : 'warn'"
+          [label]="d.policy.enabled ? 'On' : 'Off'"
+        />
       }
       <span class="spacer"></span>
-      @if (session.isAdmin()) {<a mat-button routerLink="/config"><span class="material-symbols-outlined">tune</span> Change policy</a>}
+      @if (session.isAdmin()) {
+        <a mat-button routerLink="/config"
+          ><span class="material-symbols-outlined">tune</span> Change policy</a
+        >
+      }
     </div>
-    @if (problem(); as p) {<div class="ds-card" role="alert"><strong>{{ p.title }}</strong> {{ p.detail }}</div>}
+    @if (problem(); as p) {
+      <div class="ds-card" role="alert">
+        <strong>{{ p.title }}</strong> {{ p.detail }}
+      </div>
+    }
 
     @if (data(); as d) {
       <section class="tiles" aria-label="Now">
-        <ds-stat-tile label="Server connections" [value]="count(d.summary.links_in + d.summary.links_out)"
-          [detail]="d.summary.links_out + ' outgoing, ' + d.summary.links_in + ' incoming'" />
-        <ds-stat-tile label="Refused: no TLS 1.3" [value]="count(d.summary.tls_failures['version'] ?? 0)"
-          detail="servers that only offer older TLS, since start" />
-        <ds-stat-tile label="Refused: certificate" [value]="count(d.summary.tls_failures['certificate'] ?? 0)"
-          [detail]="plural(d.summary.dialback_failures, 'dialback check') + ' failed, since start'" />
-        <ds-stat-tile label="Unreachable" [value]="count(d.summary.connect_failures)" detail="connection attempts that failed, since start" />
+        <ds-stat-tile
+          label="Server connections"
+          [value]="count(d.summary.links_in + d.summary.links_out)"
+          [detail]="d.summary.links_out + ' outgoing, ' + d.summary.links_in + ' incoming'"
+        />
+        <ds-stat-tile
+          label="Refused: no TLS 1.3"
+          [value]="count(d.summary.tls_failures['version'] ?? 0)"
+          detail="servers that only offer older TLS, since start"
+        />
+        <ds-stat-tile
+          label="Refused: certificate"
+          [value]="count(d.summary.tls_failures['certificate'] ?? 0)"
+          [detail]="plural(d.summary.dialback_failures, 'dialback check') + ' failed, since start'"
+        />
+        <ds-stat-tile
+          label="Unreachable"
+          [value]="count(d.summary.connect_failures)"
+          detail="connection attempts that failed, since start"
+        />
       </section>
 
       <div class="ds-card policy">
@@ -47,61 +85,115 @@ const REFRESH_MS = 5000;
           <dd>{{ certPolicy() }}</dd>
           @if (routes().length) {
             <dt>Static routes</dt>
-            <dd>@for (r of routes(); track r[0]) {<div><span class="ds-mono">{{ r[0] }}</span> → <span class="ds-mono">{{ r[1] }}</span></div>}</dd>
+            <dd>
+              @for (r of routes(); track r[0]) {
+                <div>
+                  <span class="ds-mono">{{ r[0] }}</span> → <span class="ds-mono">{{ r[1] }}</span>
+                </div>
+              }
+            </dd>
           }
           <dt>Listening</dt>
           <dd>
             @if (d.listeners.s2s || d.listeners.s2s_direct_tls) {
-              @if (d.listeners.s2s) {<span class="ds-mono">{{ d.listeners.s2s }}</span> (STARTTLS)}
-              @if (d.listeners.s2s && d.listeners.s2s_direct_tls) {, }
-              @if (d.listeners.s2s_direct_tls) {<span class="ds-mono">{{ d.listeners.s2s_direct_tls }}</span> (Direct TLS)}
+              @if (d.listeners.s2s) {
+                <span class="ds-mono">{{ d.listeners.s2s }}</span> (STARTTLS)
+              }
+              @if (d.listeners.s2s && d.listeners.s2s_direct_tls) {
+                ,
+              }
+              @if (d.listeners.s2s_direct_tls) {
+                <span class="ds-mono">{{ d.listeners.s2s_direct_tls }}</span> (Direct TLS)
+              }
             } @else {
-              Not listening: other servers cannot connect, and those that rely on dialback cannot verify this server.
+              Not listening: other servers cannot connect, and those that rely on dialback cannot
+              verify this server.
             }
           </dd>
         </dl>
       </div>
 
       <div class="ds-card links">
-        @if (loading()) {<mat-progress-bar mode="indeterminate" class="bar" />}
+        @if (loading()) {
+          <mat-progress-bar mode="indeterminate" class="bar" />
+        }
         <h2>Connections</h2>
-        <p class="ds-card-subtitle">Refreshed every {{ refreshSeconds }} seconds. Idle connections close after the configured idle timeout.</p>
+        <p class="ds-card-subtitle">
+          Refreshed every {{ refreshSeconds }} seconds. Idle connections close after the configured
+          idle timeout.
+        </p>
         <div class="scroll">
           <table class="ds-table">
             <thead>
               <tr>
-                <th>Server</th><th>Direction</th><th>Trust</th><th>Transport</th><th class="num">Messages in / out</th>
-                <th>Connected</th>@if (canDisconnect()) {<th><span class="cdk-visually-hidden">Actions</span></th>}
+                <th>Server</th>
+                <th>Direction</th>
+                <th>Trust</th>
+                <th>Transport</th>
+                <th class="num">Messages in / out</th>
+                <th>Connected</th>
+                @if (canDisconnect()) {
+                  <th><span class="cdk-visually-hidden">Actions</span></th>
+                }
               </tr>
             </thead>
             <tbody>
               @for (l of d.links; track l.id) {
                 <tr>
                   <td>
-                    @for (n of domains(l); track n) {<div class="domain">{{ n }}</div>} @empty {<span class="ds-muted">unknown</span>}
+                    @for (n of domains(l); track n) {
+                      <div class="domain">{{ n }}</div>
+                    } @empty {
+                      <span class="ds-muted">unknown</span>
+                    }
                     <div class="ds-muted ds-mono small">{{ l.addr }}</div>
                   </td>
                   <td>
-                    <span class="dir" [matTooltip]="l.bidi ? 'Messages flow both ways on this connection (XEP-0288)' : ''">
-                      <span class="material-symbols-outlined" aria-hidden="true">{{ l.direction === 'out' ? 'north_east' : 'south_west' }}</span>
-                      {{ l.direction === 'out' ? 'Outgoing' : 'Incoming' }}@if (l.bidi) {, both ways}
+                    <span
+                      class="dir"
+                      [matTooltip]="
+                        l.bidi ? 'Messages flow both ways on this connection (XEP-0288)' : ''
+                      "
+                    >
+                      <span class="material-symbols-outlined" aria-hidden="true">{{
+                        l.direction === 'out' ? 'north_east' : 'south_west'
+                      }}</span>
+                      {{ l.direction === 'out' ? 'Outgoing' : 'Incoming' }}
+                      @if (l.bidi) {
+                        , both ways
+                      }
                     </span>
                   </td>
-                  <td><ds-status [status]="trust(l).status" [label]="trust(l).label" [matTooltip]="trust(l).detail" /></td>
+                  <td>
+                    <ds-status
+                      [status]="trust(l).status"
+                      [label]="trust(l).label"
+                      [matTooltip]="trust(l).detail"
+                    />
+                  </td>
                   <td class="small">{{ transport(l) }}</td>
                   <td class="num">{{ count(l.stanzas_in) }} / {{ count(l.stanzas_out) }}</td>
                   <td class="when">
                     <div [title]="l.since">{{ ago(l.since) }}</div>
-                    <div class="ds-muted small" [title]="l.last_active">active {{ ago(l.last_active) }}</div>
+                    <div class="ds-muted small" [title]="l.last_active">
+                      active {{ ago(l.last_active) }}
+                    </div>
                   </td>
                   @if (canDisconnect()) {
-                    <td><button mat-button (click)="disconnect(l)" [disabled]="busy() === l.id">Disconnect</button></td>
+                    <td>
+                      <button mat-button (click)="disconnect(l)" [disabled]="busy() === l.id">
+                        Disconnect
+                      </button>
+                    </td>
                   }
                 </tr>
               } @empty {
-                <tr><td [attr.colspan]="canDisconnect() ? 7 : 6" class="ds-muted">
-                  No connections. One opens when a user here talks to someone on another server, or another server connects.
-                </td></tr>
+                <tr>
+                  <td [attr.colspan]="canDisconnect() ? 7 : 6" class="ds-muted">
+                    No connections. One opens when a user here talks to someone on another server,
+                    or another server connects.
+                  </td>
+                </tr>
               }
             </tbody>
           </table>
@@ -112,27 +204,94 @@ const REFRESH_MS = 5000;
     }
   `,
   styles: `
-    .head { display: flex; align-items: center; gap: 16px; margin: 8px 0 20px; }
-    .spacer { flex: 1; }
-    h1 { font: var(--mat-sys-headline-small); margin: 0; }
-    h2 { font: var(--mat-sys-title-medium); margin: 0 0 8px; }
-    .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; margin-bottom: 16px; }
-    .policy { margin-bottom: 16px; }
-    .policy p { margin: 0 0 12px; }
-    .facts { display: grid; grid-template-columns: max-content 1fr; gap: 8px 24px; margin: 0; }
-    .facts dt { color: var(--ds-text-2); }
-    .facts dd { margin: 0; }
-    .links { position: relative; }
-    .bar { position: absolute; top: 0; left: 16px; right: 16px; }
-    .scroll { overflow-x: auto; }
-    .domain { font-weight: 500; }
-    .small { font: var(--mat-sys-body-small); }
-    .dir { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
-    .dir .material-symbols-outlined { font-size: 18px; color: var(--ds-text-2); }
-    .when { white-space: nowrap; }
-    .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-    td { vertical-align: top; }
-    @media (max-width: 720px) { .facts { grid-template-columns: 1fr; } .facts dd { margin-bottom: 8px; } }
+    .head {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      margin: 8px 0 20px;
+    }
+    .spacer {
+      flex: 1;
+    }
+    h1 {
+      font: var(--mat-sys-headline-small);
+      margin: 0;
+    }
+    h2 {
+      font: var(--mat-sys-title-medium);
+      margin: 0 0 8px;
+    }
+    .tiles {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 16px;
+      margin-bottom: 16px;
+    }
+    .policy {
+      margin-bottom: 16px;
+    }
+    .policy p {
+      margin: 0 0 12px;
+    }
+    .facts {
+      display: grid;
+      grid-template-columns: max-content 1fr;
+      gap: 8px 24px;
+      margin: 0;
+    }
+    .facts dt {
+      color: var(--ds-text-2);
+    }
+    .facts dd {
+      margin: 0;
+    }
+    .links {
+      position: relative;
+    }
+    .bar {
+      position: absolute;
+      top: 0;
+      left: 16px;
+      right: 16px;
+    }
+    .scroll {
+      overflow-x: auto;
+    }
+    .domain {
+      font-weight: 500;
+    }
+    .small {
+      font: var(--mat-sys-body-small);
+    }
+    .dir {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      white-space: nowrap;
+    }
+    .dir .material-symbols-outlined {
+      font-size: 18px;
+      color: var(--ds-text-2);
+    }
+    .when {
+      white-space: nowrap;
+    }
+    .num {
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    td {
+      vertical-align: top;
+    }
+    @media (max-width: 720px) {
+      .facts {
+        grid-template-columns: 1fr;
+      }
+      .facts dd {
+        margin-bottom: 8px;
+      }
+    }
   `,
 })
 export class Federation {
@@ -156,13 +315,18 @@ export class Federation {
     const p = this.data()?.policy;
     if (!p) return '';
     if (!p.dialback_fallback) return 'Every server must present a valid certificate.';
-    const except = p.require_valid_certs.length ? `, except ${p.require_valid_certs.join(', ')}, which must present one` : '';
+    const except = p.require_valid_certs.length
+      ? `, except ${p.require_valid_certs.join(', ')}, which must present one`
+      : '';
     return `Servers with an invalid certificate are verified by dialback${except}.`;
   });
-  protected readonly routes = computed(() => Object.entries(this.data()?.policy.static_routes ?? {}).sort());
+  protected readonly routes = computed(() =>
+    Object.entries(this.data()?.policy.static_routes ?? {}).sort(),
+  );
 
   protected readonly count = (n: number) => formatCount(n);
-  protected readonly plural = (n: number, noun: string) => `${formatCount(n)} ${noun}${n === 1 ? '' : 's'}`;
+  protected readonly plural = (n: number, noun: string) =>
+    `${formatCount(n)} ${noun}${n === 1 ? '' : 's'}`;
   protected readonly ago = (iso: string) => formatAgo(iso);
   protected readonly domains = remoteDomains;
   protected readonly trust = trustOf;
@@ -224,8 +388,11 @@ export class Federation {
   template: `
     <h2 mat-dialog-title>Disconnect {{ data.name }}?</h2>
     <mat-dialog-content>
-      <p>Messages already queued for this server are returned to their senders as undeliverable.
-        The server can connect again; to keep it out, add it to <strong>Blocked domains</strong> in Settings.</p>
+      <p>
+        Messages already queued for this server are returned to their senders as undeliverable. The
+        server can connect again; to keep it out, add it to <strong>Blocked domains</strong> in
+        Settings.
+      </p>
     </mat-dialog-content>
     <mat-dialog-actions align="end">
       <button mat-button mat-dialog-close>Cancel</button>
