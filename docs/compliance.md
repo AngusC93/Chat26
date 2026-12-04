@@ -101,24 +101,24 @@ cannot reach one directly, the optional relay carries the session (see [relay.md
 
 | Feature | Spec | Client | Adv. Client | Status | Notes |
 |---|---|---|---|---|---|
-| Core | RFC 6120, RFC 7590 | ✓ | ✓ | todo | |
+| Core | RFC 6120, RFC 7590 | ✓ | ✓ | wip | Protocol core in `web/projects/xmpp` (C2): SASL2/Bind2, SCRAM, OAUTHBEARER, FAST, legacy SASL + bind |
 | Direct TLS | XEP-0368 | – | ✓ | n/a | Browsers cannot open raw TLS sockets; the web client uses WebSocket over HTTPS |
-| Feature discovery / broadcasts | XEP-0030, XEP-0115 | ✓ | ✓ | todo | |
-| Event publishing | XEP-0163 | – | ✓ | todo | |
-| Web connection | RFC 7395, XEP-0156 | ✓ | ✓ | todo | |
+| Feature discovery / broadcasts | XEP-0030, XEP-0115 | ✓ | ✓ | wip | Answers disco#info, computes and sends the caps `ver` hash (C2); UI use in C3 |
+| Event publishing | XEP-0163 | – | ✓ | wip | Publish with publish-options, `+notify` interest via caps, live settings pushes (C2) |
+| Web connection | RFC 7395, XEP-0156 | ✓ | ✓ | done | WebSocket framing and host-meta discovery (JSON, then XRD); tested against xmppd and, via the relay, Prosody |
 | IM core | RFC 6121, XEP-0245 | ✓ | ✓ | todo | |
 | vCard, avatars | XEP-0054, XEP-0084, XEP-0153 + XEP-0398 | ✓ | ✓ | todo | 0084/0153 Advanced only |
-| Carbons | XEP-0280 | ✓ | ✓ | todo | |
+| Carbons | XEP-0280 | ✓ | ✓ | done | Enabled inline in Bind2 (or by IQ on legacy servers); copies accepted only from the account's own address |
 | Blocking | XEP-0191 | – | ✓ | todo | |
-| Group chat | XEP-0045, XEP-0249 | ✓ | ✓ | todo | |
-| Advanced group chat | XEP-0048/0402, XEP-0313, XEP-0410, XEP-0049 fallback | – | ✓ | todo | |
-| Private PEP storage | XEP-0223 | – | ✓ | todo | |
-| Stream management | XEP-0198 | ✓ | ✓ | todo | Required by Mobile; Advanced in IM |
+| Group chat | XEP-0045, XEP-0249 | ✓ | ✓ | wip | Join (instant room on create), group messages, leave (C2); invitations in C3 |
+| Advanced group chat | XEP-0048/0402, XEP-0313, XEP-0410, XEP-0049 fallback | – | ✓ | wip | Room MAM and self-ping done (C2); bookmarks in C3 |
+| Private PEP storage | XEP-0223 | – | ✓ | done | Synced client settings (`urn:xmppd:chat:settings:0`, whitelist) |
+| Stream management | XEP-0198 | ✓ | ✓ | done | Inline enable/resume in Bind2/SASL2, acks, replay of unacknowledged stanzas; automatic reconnect with backoff (1 s to 1 min) resumes, else signs in again with FAST |
 | Receipts, chat states, corrections | XEP-0184, XEP-0085, XEP-0308 | – | ✓ | todo | |
-| History | XEP-0313 | – | ✓ | todo | |
+| History | XEP-0313 | – | ✓ | done | MAM v2 with RSM paging back from the newest; results accepted only from the queried archive |
 | File upload | XEP-0363 | ✓ | ✓ | todo | Hidden while file transfer is off |
 | Jingle file transfer | XEP-0234 + XEP-0261 | – | ✓ | todo | Refused by the server while file transfer is off |
-| Client state indication | XEP-0352 | ✓ | ✓ | todo | |
+| Client state indication | XEP-0352 | ✓ | ✓ | done | `setActive()`, offered in Bind2 or stream features; the UI ties it to page visibility (C3) |
 | Push | XEP-0357 | – | ✓ | n/a | Only for platforms without background connections; a browser tab keeps its connection |
 
 Beyond the suite, planned: SASL2/Bind2/FAST and OAUTHBEARER sign-in, multiple accounts on any server, OMEMO

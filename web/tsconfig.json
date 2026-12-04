@@ -4,7 +4,8 @@
   "compileOnSave": false,
   "compilerOptions": {
     "paths": {
-      "@xmppd/design-system": ["./projects/design-system/src/public-api.ts"]
+      "@xmppd/design-system": ["./projects/design-system/src/public-api.ts"],
+      "@xmppd/xmpp": ["./projects/xmpp/src/public-api.ts"]
     },
     "noImplicitOverride": true,
     "noPropertyAccessFromIndexSignature": true,
