@@ -33,7 +33,8 @@ const stateLabel: Record<XmppSession['state'], string> = {
     @if (data(); as d) {
       <section class="tiles" aria-label="Summary">
         <ds-stat-tile label="Users online" [value]="count(users())" />
-        <ds-stat-tile label="Sessions" [value]="count(d.length)" [detail]="count(websocket()) + ' over WebSocket'" />
+        <ds-stat-tile label="Sessions" [value]="count(d.length - relayed())" [detail]="count(websocket()) + ' over WebSocket'" />
+        @if (relayed()) {<ds-stat-tile label="Relayed" [value]="count(relayed())" detail="web client sessions to other servers" />}
         <ds-stat-tile label="In background" [value]="count(byState('inactive'))" detail="clients that said they are not in use" />
         <ds-stat-tile label="Waiting to resume" [value]="count(byState('waiting'))" detail="dropped, can reconnect where they left off" />
       </section>
@@ -62,8 +63,13 @@ const stateLabel: Record<XmppSession['state'], string> = {
               @for (s of shown(); track s.jid) {
                 <tr>
                   <td>
-                    <span class="ds-mono">{{ bare(s.jid) }}</span><span class="ds-muted ds-mono">/{{ resource(s.jid) }}</span>
-                    @if (!s.available) {<div class="ds-muted small">no presence sent</div>}
+                    <span class="ds-mono">{{ bare(s.jid) }}</span>
+                    @if (s.transport === 'relay') {
+                      <div class="small">Relayed to <span class="ds-mono">{{ s.relay }}</span></div>
+                    } @else {
+                      <span class="ds-muted ds-mono">/{{ resource(s.jid) }}</span>
+                      @if (!s.available) {<div class="ds-muted small">no presence sent</div>}
+                    }
                   </td>
                   <td class="ds-mono small">{{ s.ip }}</td>
                   <td [class.warn]="s.state === 'waiting'">{{ stateLabel[s.state] }}</td>
@@ -136,6 +142,7 @@ export class SessionsPage {
   });
   protected readonly users = computed(() => new Set((this.data() ?? []).map((s) => this.bare(s.jid))).size);
   protected readonly websocket = computed(() => (this.data() ?? []).filter((s) => s.transport === 'websocket').length);
+  protected readonly relayed = computed(() => (this.data() ?? []).filter((s) => s.transport === 'relay').length);
 
   protected readonly count = (n: number) => formatCount(n);
   protected readonly bare = (jid: string) => jid.split('/')[0];
@@ -144,6 +151,7 @@ export class SessionsPage {
     return (this.data() ?? []).filter((s) => s.state === st).length;
   }
   protected features(s: XmppSession): string {
+    if (s.transport === 'relay') return 'Relay';
     const f: string[] = [s.transport === 'websocket' ? 'WebSocket' : 'TCP'];
     if (s.resumable) f.push('resumable');
     else if (s.stream_management) f.push('acks');

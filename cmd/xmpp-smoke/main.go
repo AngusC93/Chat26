@@ -9,6 +9,11 @@
 //
 //	go run ./cmd/xmpp-smoke -ca deploy/dev/certs/ca.crt -b pat:pat-dev-pw \
 //	    -b-domain prosody.test -b-addr 127.0.0.1:5322 -b-ca deploy/dev/peer/ca.crt
+//
+// With -b-relay as well, user B signs in to that server through A's relay
+// (chat_client.relay, docs/relay.md), as the web client does for accounts
+// it cannot reach directly; -b-ca is then unused (the relay checks B's
+// server with its own ca_file).
 package main
 
 import (
@@ -35,6 +40,7 @@ func main() {
 	bDomain := flag.String("b-domain", "", "user B's domain, when B is on another server (federation)")
 	bAddr := flag.String("b-addr", "", "STARTTLS address of user B's server (with -b-domain)")
 	bCA := flag.String("b-ca", "", "CA certificate for user B's server (default: -ca)")
+	bRelay := flag.Bool("b-relay", false, "with -b-domain: user B connects through A's relay at -ws's host")
 	n := flag.Int("n", 100, "messages to send each way")
 	flag.Parse()
 
@@ -47,6 +53,12 @@ func main() {
 	ob := xmpptest.Options{Domain: *domain, RootCAs: roots, User: ub, Password: pb, Resource: "smoke"}
 	via := "WebSocket"
 	switch {
+	case *bRelay:
+		if *bDomain == "" || *bAddr == "" || *ws == "" {
+			log.Fatal("-b-relay needs -b-domain, -b-addr and -ws")
+		}
+		ob.Domain, ob.WSURL, ob.WSServerName = *bDomain, strings.Replace(*ws, "/xmpp-websocket", "/xmpp-relay", 1), *domain
+		via = "the relay to " + *bAddr
 	case *bDomain != "":
 		if *bAddr == "" {
 			log.Fatal("-b-domain needs -b-addr")
@@ -64,6 +76,15 @@ func main() {
 	ca := must(xmpptest.Connect(oa))
 	defer ca.Close()
 	fmt.Printf("A logged in over STARTTLS as %s\n", ca.JID)
+	if *bRelay {
+		host, port, _ := strings.Cut(*bAddr, ":")
+		r := must(ca.IQ("set", *domain, "relay1", "<ticket xmlns='urn:xmppd:relay:0' domain='"+*bDomain+"' host='"+host+"' port='"+port+"'/>"))
+		t := r.Child("urn:xmppd:relay:0", "ticket")
+		if t == nil {
+			log.Fatalf("no relay ticket: %s", r)
+		}
+		ob.RelayTicket = t.Attr("id")
+	}
 	cb := must(xmpptest.Connect(ob))
 	defer cb.Close()
 	fmt.Printf("B logged in over %s as %s\n", via, cb.JID)

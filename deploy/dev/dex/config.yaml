@@ -25,6 +25,13 @@ staticClients:
     secret: xmppd-admin-dev-only # also in deploy/dev/oidc-client-secret (Makefile)
     redirectURIs:
       - https://localhost:8443/auth/callback
+  # The web chat client: a public client (authorization code + PKCE, no secret).
+  - id: xmppd-chat
+    name: Chat
+    public: true
+    redirectURIs:
+      - https://localhost:5443/chat/
+      - https://localhost:5443/chat/signed-in
 
 connectors:
   - type: ldap

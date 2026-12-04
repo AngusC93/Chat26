@@ -31,14 +31,20 @@ const (
 
 // Options configure a connection.
 type Options struct {
-	Addr      string // host:port for TCP
-	WSURL     string // wss://... for WebSocket (instead of Addr)
-	DirectTLS bool   // XEP-0368 instead of STARTTLS
-	Domain    string
-	RootCAs   *x509.CertPool
-	User      string
-	Password  string
-	Resource  string
+	Addr  string // host:port for TCP
+	WSURL string // wss://... for WebSocket (instead of Addr)
+	// RelayTicket, with WSURL pointing at /xmpp-relay, is sent first
+	// (urn:xmppd:relay:0); the relay must answer <ready/>.
+	RelayTicket string
+	// WSServerName is the WebSocket server's TLS name when it differs from
+	// Domain, as for a relay serving another server's account.
+	WSServerName string
+	DirectTLS    bool // XEP-0368 instead of STARTTLS
+	Domain       string
+	RootCAs      *x509.CertPool
+	User         string
+	Password     string
+	Resource     string
 	// TLSMaxVersion, when set, caps the client's TLS version (for negative tests).
 	TLSMaxVersion uint16
 	Timeout       time.Duration
@@ -75,6 +81,11 @@ type Client struct {
 type StreamError struct{ Condition string }
 
 func (e *StreamError) Error() string { return "stream error: " + e.Condition }
+
+// RelayError is a relay's <failure/> answer to a ticket.
+type RelayError struct{ Text string }
+
+func (e *RelayError) Error() string { return "relay refused: " + e.Text }
 
 // SASLError is returned when authentication fails.
 type SASLError struct{ Condition string }
@@ -161,13 +172,31 @@ func (c *Client) tlsConfig(alpn ...string) *tls.Config {
 func (c *Client) openWS() error {
 	ctx, cancel := context.WithTimeout(context.Background(), c.o.Timeout)
 	defer cancel()
-	hc := &http.Client{Transport: &http.Transport{TLSClientConfig: c.tlsConfig()}}
+	tc := c.tlsConfig()
+	if c.o.WSServerName != "" {
+		tc.ServerName = c.o.WSServerName
+	}
+	hc := &http.Client{Transport: &http.Transport{TLSClientConfig: tc}}
 	ws, _, err := websocket.Dial(ctx, c.o.WSURL, &websocket.DialOptions{Subprotocols: []string{"xmpp"}, HTTPClient: hc})
 	if err != nil {
 		return err
 	}
 	c.ws, c.framed = ws, true
 	c.dec = xmlstream.NewDecoder(c, xmlstream.ModeFramed, xmlstream.DefaultLimits)
+	if c.o.RelayTicket != "" {
+		if err := c.Send(`<relay xmlns='urn:xmppd:relay:0' ticket='` + c.o.RelayTicket + `'/>`); err != nil {
+			return err
+		}
+		e, err := c.Next()
+		if err != nil {
+			ws.CloseNow()
+			return err
+		}
+		if e.Local != "ready" {
+			ws.CloseNow()
+			return &RelayError{Text: e.Text()}
+		}
+	}
 	c.StreamFeatures, err = c.restart()
 	return err
 }

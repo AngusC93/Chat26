@@ -14,3 +14,4 @@
 /deploy/dev/secrets.key
 /deploy/dev/oidc-client-secret
 /internal/admin/ui/dist/app/
+/internal/chat/ui/dist/app/

@@ -454,7 +454,8 @@ paths:
       summary: Client sessions
       description: |
         Role: viewer. Every bound client session, including those waiting to
-        be resumed after a dropped connection (state `waiting`).
+        be resumed after a dropped connection (state `waiting`), and web
+        client sessions relayed to other servers (transport `relay`).
       operationId: listSessions
       parameters:
         - { name: q, in: query, required: false, schema: { type: string }, description: "Filter by address or IP (substring)." }
@@ -973,7 +974,13 @@ components:
             properties:
               jid: { type: string }
               ip: { type: string }
-              transport: { type: string, enum: [tcp, websocket] }
+              transport:
+                type: string
+                enum: [tcp, websocket, relay]
+                description: |
+                  `relay`: a web client session relayed to another server
+                  (chat_client.relay). Its jid is the user's address with the
+                  resource `relay-<id>`; ending it closes the relayed connection.
               available: { type: boolean }
               priority: { type: integer }
               state: { type: string, enum: [active, inactive, waiting] }
@@ -982,6 +989,7 @@ components:
               unacked: { type: integer }
               carbons: { type: boolean }
               connected_for: { type: string, example: 1h2m3s }
+              relay: { type: string, description: "Where a relayed session goes, e.g. example.org via xmpp.example.org:5222.", example: example.org }
     Ban:
       type: object
       required: [id, kind, target, reason, by, created]

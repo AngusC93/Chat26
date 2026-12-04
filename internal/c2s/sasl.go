@@ -73,9 +73,13 @@ func (ss *session) fastMechanisms() []string {
 }
 
 // passwordMechanisms are offered in both SASL and SASL2.
+// OAUTHBEARER is added while single sign-on is configured.
 func (ss *session) passwordMechanisms() []string {
-	m := ss.scramMechanisms()
-	return append(m, "PLAIN")
+	m := append(ss.scramMechanisms(), "PLAIN")
+	if ss.srv.Config.Load().ChatClient.SSO.Configured() {
+		m = append(m, mechOAuthBearer)
+	}
+	return m
 }
 
 func (ss *session) appendAuthFeatures(b []byte) []byte {
@@ -120,6 +124,8 @@ func (ss *session) startMech(name string, sasl2 bool) (saslMech, error) {
 		return &htMech{ss: ss, name: name}, nil
 	case contains(ss.scramMechanisms(), name):
 		return newSCRAM(ss, name)
+	case name == mechOAuthBearer && contains(ss.passwordMechanisms(), name):
+		return &oauthMech{ss: ss}, nil
 	}
 	return nil, failed("invalid-mechanism", "")
 }

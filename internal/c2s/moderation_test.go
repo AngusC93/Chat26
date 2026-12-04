@@ -192,6 +192,11 @@ func TestAdminCommands(t *testing.T) {
 	if strings.Join(audited, ";") != "alice@example.com xmpp.announce ;alice@example.com xmpp.end_session bob@example.com" {
 		t.Fatalf("audit: %v", audited)
 	}
+	// The kick is asynchronous: bob's stream error is written before his
+	// session leaves the routing table.
+	for deadline := time.Now().Add(3 * time.Second); len(e.srv.Sessions()) != 1 && time.Now().Before(deadline); {
+		time.Sleep(10 * time.Millisecond)
+	}
 	if n := len(e.srv.Sessions()); n != 1 {
 		t.Fatalf("sessions after kick: %d", n)
 	}

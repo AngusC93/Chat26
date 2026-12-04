@@ -4,8 +4,10 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"net/url"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -31,6 +33,7 @@ type Runtime struct {
 	MAM          MAMConfig          `json:"mam" label:"Message archive" help:"Server-side message history (XEP-0313)."`
 	Stream       StreamConfig       `json:"stream" label:"Sessions" help:"Stream management, fast reconnects and client state indication."`
 	Web          WebConfig          `json:"web" label:"Web clients" help:"Browser clients and embedding."`
+	ChatClient   ChatClientConfig   `json:"chat_client" label:"Web chat client" help:"The browser chat client served at /chat/ on the HTTPS listener, and how its users sign in."`
 	Components   []ComponentConfig  `json:"components" label:"External components" help:"Services that connect to this server as a subdomain (XEP-0114), such as gateways and bots. Needs the component listener."`
 	MOTD         string             `json:"motd" label:"Message of the day" help:"Shown to users when they sign in. Leave empty for none." format:"multiline"`
 }
@@ -203,6 +206,75 @@ type WebConfig struct {
 	AllowedOrigins []string `json:"allowed_origins" label:"Allowed WebSocket origins" help:"Sites whose pages may connect, e.g. https://app.example.com. Same-origin is always allowed."`
 	// FrameAncestors for embedding the chat client in an iframe (CSP).
 	FrameAncestors []string `json:"frame_ancestors" label:"Allowed embedders" help:"Sites that may embed the web client in an iframe."`
+}
+
+// ChatClientConfig is the browser chat client, how its users sign in, and
+// the relay it may use to reach their accounts on other servers.
+type ChatClientConfig struct {
+	Enabled bool `json:"enabled" label:"Serve the web chat client" help:"At /chat/ on the HTTPS listener. Off: the client and its widget are not served."`
+	// SSO is the single sign-on provider. It also enables SASL OAUTHBEARER
+	// (RFC 7628) for any client.
+	SSO SSOConfig `json:"sso" label:"Single sign-on" help:"An OIDC provider for signing in to this server. Leave the issuer empty to turn it off."`
+	// SSOOnly hides the password form in the web client. The zero value
+	// keeps it, so configurations stored before the field existed do too.
+	SSOOnly bool        `json:"sso_only" label:"Single sign-on only" help:"Hide the password form in the web client. Native apps can still use the directory password."`
+	Relay   RelayConfig `json:"relay" label:"Relay to other servers" help:"Lets signed-in users reach accounts on servers their browser cannot connect to directly. This server can read relayed traffic that is not end-to-end encrypted."`
+}
+
+// SSOConfig is an OIDC provider whose tokens sign users in.
+type SSOConfig struct {
+	Label         string   `json:"label" label:"Button label" help:"e.g. Sign in with Contoso. Empty: Single sign-on."`
+	Issuer        string   `json:"issuer" label:"Issuer" help:"The provider's issuer URL (https)."`
+	ClientID      string   `json:"client_id" label:"Client ID" help:"A public client (PKCE, no secret) with this server's /chat/ as redirect URI."`
+	Audiences     []string `json:"audiences" label:"Accepted audiences" help:"Token audiences accepted. Empty: the client ID."`
+	UsernameClaim string   `json:"username_claim" label:"Username claim" help:"The claim holding the directory username. Empty: preferred_username."`
+	Scopes        []string `json:"scopes" label:"Scopes" help:"Scopes the client asks for. Empty: openid profile."`
+	CAFile        string   `json:"ca_file" label:"CA file" help:"PEM CAs for the provider. Empty: system roots."`
+}
+
+// Configured reports whether single sign-on is on.
+func (s SSOConfig) Configured() bool { return s.Issuer != "" }
+
+// RelayConfig is the WebSocket relay from the web client to other servers'
+// client ports.
+type RelayConfig struct {
+	Enabled bool `json:"enabled" label:"Enable the relay"`
+	// Allowed destinations: host names, *.domain patterns, IPs and CIDRs.
+	Allowed []string `json:"allowed" label:"Allowed destinations" help:"Host names, *.example.com, IP addresses or CIDR ranges. Private, loopback and link-local addresses need an IP or range entry."`
+	Ports   []int    `json:"ports" label:"Allowed ports" help:"Empty: 5222 and 5223."`
+	CAFile  string   `json:"ca_file" label:"CA file" help:"Extra PEM CAs trusted for relayed servers. System roots are always trusted."`
+	// MaxPerUser caps one user's relayed connections (0: 5).
+	MaxPerUser int `json:"max_per_user" label:"Connections per user" help:"Relayed connections and unused tickets per user. 0 means 5."`
+}
+
+// PortList returns the ports the relay may connect to.
+func (r RelayConfig) PortList() []int {
+	if len(r.Ports) == 0 {
+		return []int{5222, 5223}
+	}
+	return r.Ports
+}
+
+// ValidRelayDestination reports whether d is a host name, a *.domain
+// pattern, an IP address or a CIDR range.
+func ValidRelayDestination(d string) bool {
+	if _, err := netip.ParsePrefix(d); err == nil {
+		return true
+	}
+	if _, err := netip.ParseAddr(d); err == nil {
+		return true
+	}
+	return hostPattern.MatchString(strings.TrimPrefix(d, "*."))
+}
+
+var hostPattern = regexp.MustCompile(`^(?i:[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.(?i:[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?))*$`)
+
+// Limit returns the per-user connection limit.
+func (r RelayConfig) Limit() int {
+	if r.MaxPerUser <= 0 {
+		return 5
+	}
+	return r.MaxPerUser
 }
 
 // Defaults returns a working configuration for domain.
@@ -403,6 +475,30 @@ func (r *Runtime) Validate() error {
 	}
 	if r.Stream.SMResumeTimeout <= 0 || r.Stream.SMMaxQueue <= 0 || r.Stream.FASTTokenTTL <= 0 {
 		add("stream: sm_resume_timeout, sm_max_queue and fast_token_ttl must be positive")
+	}
+
+	if sso := r.ChatClient.SSO; sso.Configured() {
+		if u, err := url.Parse(sso.Issuer); err != nil || u.Scheme != "https" || u.Host == "" {
+			add("chat_client.sso.issuer: must be an https URL")
+		}
+		if sso.ClientID == "" {
+			add("chat_client.sso.client_id: required with an issuer")
+		}
+	} else if r.ChatClient.SSOOnly {
+		add("chat_client.sso_only: needs single sign-on configured")
+	}
+	for _, d := range r.ChatClient.Relay.Allowed {
+		if !ValidRelayDestination(d) {
+			add("chat_client.relay.allowed: %q is not a host name, *.domain, IP address or CIDR range", d)
+		}
+	}
+	for _, p := range r.ChatClient.Relay.Ports {
+		if p < 1 || p > 65535 {
+			add("chat_client.relay.ports: %d is not a port", p)
+		}
+	}
+	if r.ChatClient.Relay.MaxPerUser < 0 {
+		add("chat_client.relay.max_per_user: must not be negative")
 	}
 
 	for _, list := range [][]string{r.Web.AllowedOrigins, r.Web.FrameAncestors} {

@@ -20,6 +20,7 @@ func (srv *Server) Kick(local string) int {
 		if err != nil {
 			continue
 		}
+		n += srv.Relay.CloseUser(bare.String(), "account disabled")
 		for _, r := range srv.Router.Table.Resources(bare) {
 			if ss, ok := r.(*session); ok {
 				ss.log.Info("account removed or disabled in the directory; disconnecting")

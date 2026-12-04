@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -352,7 +353,7 @@ func TestSchema(t *testing.T) {
 	if err := json.Unmarshal(b, &s); err != nil {
 		t.Fatal(err)
 	}
-	if s.Order[0] != "server" || len(s.Order) != 12 {
+	if s.Order[0] != "server" || len(s.Order) != 13 {
 		t.Fatalf("order = %v", s.Order)
 	}
 	ldap := s.Properties["ldap"].Properties
@@ -410,5 +411,47 @@ func TestComponentSecrets(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("validate: want %q in %v", want, err)
 		}
+	}
+}
+
+func TestChatClientValidation(t *testing.T) {
+	ok := Defaults("example.com")
+	if err := ok.Validate(); err != nil || ok.ChatClient.SSO.Configured() || ok.ChatClient.SSOOnly {
+		t.Fatalf("defaults: %v %+v", err, ok.ChatClient)
+	}
+	ok.ChatClient.SSO = SSOConfig{Issuer: "https://id.example.com/realms/x", ClientID: "chat"}
+	ok.ChatClient.SSOOnly = true
+	ok.ChatClient.Relay = RelayConfig{Enabled: true, Ports: []int{5222}, MaxPerUser: 2,
+		Allowed: []string{"xmpp.example.org", "*.example.net", "192.0.2.7", "10.0.0.0/8", "2001:db8::/32"}}
+	if err := ok.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if !ok.ChatClient.SSO.Configured() {
+		t.Fatal("SSO not configured")
+	}
+	if d := Defaults("example.com").ChatClient.Relay; !slices.Equal(d.PortList(), []int{5222, 5223}) || d.Limit() != 5 {
+		t.Fatalf("relay defaults: %v %d", d.PortList(), d.Limit())
+	}
+
+	bad := Defaults("example.com")
+	bad.ChatClient.SSO = SSOConfig{Issuer: "http://id.example.com"}
+	bad.ChatClient.Relay = RelayConfig{Allowed: []string{"bad host", "*.", "-x.example.com"}, Ports: []int{0, 70000}, MaxPerUser: -1}
+	err := bad.Validate()
+	for _, want := range []string{
+		"chat_client.sso.issuer: must be an https URL",
+		"chat_client.sso.client_id: required",
+		`"bad host" is not a host name`, `"*." is not`, `"-x.example.com" is not`,
+		"ports: 0 is not a port", "ports: 70000 is not a port",
+		"max_per_user: must not be negative",
+	} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("want %q in %v", want, err)
+		}
+	}
+
+	only := Defaults("example.com")
+	only.ChatClient.SSOOnly = true
+	if err := only.Validate(); err == nil || !strings.Contains(err.Error(), "sso_only: needs single sign-on") {
+		t.Fatalf("sso_only without SSO: %v", err)
 	}
 }

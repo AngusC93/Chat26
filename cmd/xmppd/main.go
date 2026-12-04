@@ -28,10 +28,13 @@ import (
 	"xmppd/internal/auth"
 	"xmppd/internal/c2s"
 	"xmppd/internal/certs"
+	"xmppd/internal/chat"
+	chatui "xmppd/internal/chat/ui"
 	"xmppd/internal/component"
 	"xmppd/internal/config"
 	"xmppd/internal/directory"
 	"xmppd/internal/limits"
+	"xmppd/internal/relay"
 	"xmppd/internal/roster"
 	"xmppd/internal/s2s"
 	"xmppd/internal/storage"
@@ -139,6 +142,9 @@ func serve(ctx context.Context, boot *config.Bootstrap, pool *pgxpool.Pool, stor
 	srv.PEP = storage.NewPEPStore(pool)
 	srv.MUC.Store = storage.NewMUCStore(pool)
 	srv.MAM.Store = storage.NewMAMStore(pool)
+	if srv.Chat, err = chat.New(holder, chatui.FS()); err != nil {
+		return fmt.Errorf("web chat client: %w", err)
+	}
 	srv.FAST, srv.FASTKey = storage.NewFASTStore(pool), sealer.Derive("fast-tokens")
 	srv.Components = &component.Service{Config: holder, Sealer: sealer, Router: srv.Router,
 		Log: slog.Default().With("component", "components")}
@@ -178,6 +184,8 @@ func serve(ctx context.Context, boot *config.Bootstrap, pool *pgxpool.Pool, stor
 		return fmt.Errorf("federation: %w", err)
 	}
 	fed.Bans = srv.Bans
+	srv.Relay = &relay.Service{Config: holder, Resolver: fed.Resolver, Audit: srv.Audit,
+		Log: slog.Default().With("component", "relay")}
 
 	holder.OnChange(func(old, cur *config.Snapshot) {
 		var paths []string
@@ -211,7 +219,7 @@ func serve(ctx context.Context, boot *config.Bootstrap, pool *pgxpool.Pool, stor
 	stats := admin.NewCollector(admin.Sources{
 		Ingress: &srv.Metrics.Ingress, Egress: &srv.Metrics.Egress, Sessions: &srv.Metrics.Sessions,
 		Logins: &srv.Metrics.Logins, AuthFailures: &srv.Metrics.Failures, Dropped: &srv.Router.Dropped,
-		Resumed: &srv.Metrics.Resumed, PushSent: &srv.Metrics.PushSent, Federation: &fed.Metrics, Transfer: srv.TransferFilter, Upload: srv.Upload,
+		Resumed: &srv.Metrics.Resumed, PushSent: &srv.Metrics.PushSent, Relay: &srv.Relay.Metrics, Federation: &fed.Metrics, Transfer: srv.TransferFilter, Upload: srv.Upload,
 	}, holder, pool, admin.DefaultChecks(pool, authn, cs, holder))
 	go stats.Run(ctx)
 

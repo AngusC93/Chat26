@@ -28,10 +28,12 @@ import (
 
 	"xmppd/internal/auth"
 	"xmppd/internal/certs"
+	"xmppd/internal/chat"
 	"xmppd/internal/component"
 	"xmppd/internal/config"
 	"xmppd/internal/limits"
 	"xmppd/internal/obs"
+	"xmppd/internal/relay"
 	"xmppd/internal/roster"
 	"xmppd/internal/router"
 )
@@ -77,6 +79,11 @@ type Server struct {
 	FAST fast.Store
 	// FASTKey makes token values from stored token IDs.
 	FASTKey []byte
+	// Chat serves the web chat client and its sign-in discovery on the
+	// HTTPS listener; nil for neither.
+	Chat *chat.Handler
+	// Relay carries web client sessions to other servers; nil for none.
+	Relay *relay.Service
 	// Components are the external components (XEP-0114); nil for none.
 	Components *component.Service
 	// Bans refuses banned addresses and accounts.
@@ -110,6 +117,7 @@ type Server struct {
 	seen         seenPresence
 	avatars      sync.Map // localpart -> *avatar
 	push         pushState
+	oidc         oidcVerifiers
 	mamCache     mamCache
 	mu           sync.Mutex
 	all          map[*session]struct{} // every session with a connection, for shutdown
@@ -179,7 +187,8 @@ func (s *Server) ServeTCP(l net.Listener, directTLS bool) error {
 	}
 }
 
-// HTTPHandler serves WebSocket (/xmpp-websocket) and XEP-0156 host-meta.
+// HTTPHandler serves WebSocket (/xmpp-websocket), XEP-0156 host-meta, file
+// upload, the web chat client, and the relay to other servers.
 func (s *Server) HTTPHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /xmpp-websocket", s.serveWebSocket)
@@ -187,6 +196,18 @@ func (s *Server) HTTPHandler() http.Handler {
 	mux.HandleFunc("GET /.well-known/host-meta.json", s.serveHostMeta)
 	if s.Upload != nil {
 		mux.Handle("/upload/", s.Upload.Handler())
+	}
+	if s.Chat != nil {
+		s.Chat.Register(mux)
+	}
+	if s.Relay != nil {
+		if s.Relay.OriginAllowed == nil {
+			s.Relay.OriginAllowed = s.originAllowed
+		}
+		if s.Relay.Admit == nil {
+			s.Relay.Admit = s.relayAdmit
+		}
+		mux.Handle("GET "+relay.Path, s.Relay)
 	}
 	return mux
 }

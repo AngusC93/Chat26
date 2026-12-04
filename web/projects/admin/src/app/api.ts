@@ -77,9 +77,11 @@ export interface Room {
 
 /** JSON Schema node, with the server's x- annotations (GET /api/v1/config/schema). */
 export interface XmppSession {
-  jid: string; ip: string; transport: 'tcp' | 'websocket'; available: boolean; priority: number;
+  jid: string; ip: string; transport: 'tcp' | 'websocket' | 'relay'; available: boolean; priority: number;
   state: 'active' | 'inactive' | 'waiting'; stream_management: boolean; resumable: boolean; unacked: number;
   carbons: boolean; connected_for: string;
+  /** Where a relayed session goes (transport relay). */
+  relay?: string;
 }
 export interface Ban { id: number; kind: 'ip' | 'account'; target: string; reason: string; by: string; created: string; expires?: string; }
 export interface NewBan { kind: 'ip' | 'account'; target: string; reason: string; duration: string; }

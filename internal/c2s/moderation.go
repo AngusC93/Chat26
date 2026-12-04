@@ -150,12 +150,13 @@ func (srv *Server) AddBan(ctx context.Context, b limits.Ban) (limits.Ban, error)
 				ss.kick("policy-violation", reason)
 			}
 		}
+		srv.Relay.CloseWhere(func(_ string, ip netip.Addr) bool { return ip.IsValid() && p.Contains(ip) }, reason)
 	}
 	return saved, nil
 }
 
 func (srv *Server) kickAccount(bare jid.JID, cond, text string) int {
-	n := 0
+	n := srv.Relay.CloseUser(bare.String(), text)
 	for _, r := range srv.Router.Table.Resources(bare) {
 		if ss, ok := r.(*session); ok {
 			ss.kick(cond, text)
@@ -181,6 +182,8 @@ type SessionInfo struct {
 	Unacked      int    `json:"unacked"`
 	Carbons      bool   `json:"carbons"`
 	ConnectedFor string `json:"connected_for"`
+	// Relay is the destination of a relayed connection (transport relay).
+	Relay string `json:"relay,omitempty"`
 }
 
 // Sessions lists every bound session, sorted by JID.
@@ -209,6 +212,7 @@ func (srv *Server) Sessions() []SessionInfo {
 		ss.sm.mu.Unlock()
 		out = append(out, in)
 	}
+	out = append(out, srv.relaySessions()...)
 	sort.Slice(out, func(i, j int) bool { return out[i].JID < out[j].JID })
 	return out
 }
@@ -222,7 +226,7 @@ func (srv *Server) KickSession(full, reason string) bool {
 	}
 	ss, ok := srv.Router.Table.Lookup(j).(*session)
 	if !ok {
-		return false
+		return srv.kickRelay(j, reason)
 	}
 	ss.log.Info("session ended by an administrator", "reason", reason)
 	ss.kick("policy-violation", reason)
