@@ -1,8 +1,22 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, OnInit, computed, inject, input, signal } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  DestroyRef,
+  OnInit,
+  computed,
+  inject,
+  input,
+  signal,
+} from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import { MatButtonModule } from '@angular/material/button';
-import { MAT_DIALOG_DATA, MatDialog, MatDialogModule, MatDialogRef } from '@angular/material/dialog';
+import {
+  MAT_DIALOG_DATA,
+  MatDialog,
+  MatDialogModule,
+  MatDialogRef,
+} from '@angular/material/dialog';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
@@ -20,9 +34,13 @@ const REFRESH_MS = 5000;
   imports: [RouterLink, MatButtonModule, MatProgressBarModule],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <a mat-button routerLink="/rooms" class="back"><span class="material-symbols-outlined">arrow_back</span> All rooms</a>
+    <a mat-button routerLink="/rooms" class="back"
+      ><span class="material-symbols-outlined">arrow_back</span> All rooms</a
+    >
     @if (problem(); as p) {
-      <div class="ds-card" role="alert"><strong>{{ p.title }}</strong> {{ p.detail }}</div>
+      <div class="ds-card" role="alert">
+        <strong>{{ p.title }}</strong> {{ p.detail }}
+      </div>
     }
     @if (room(); as r) {
       <div class="head">
@@ -31,36 +49,76 @@ const REFRESH_MS = 5000;
           <div class="ds-mono ds-muted">{{ r.jid }}</div>
         </div>
         <span class="spacer"></span>
-        @if (canAct()) {<button mat-stroked-button class="danger" (click)="destroy(r)">Destroy room</button>}
+        @if (canAct()) {
+          <button mat-stroked-button class="danger" (click)="destroy(r)">Destroy room</button>
+        }
       </div>
 
       <div class="grid">
         <div class="ds-card">
           <h2>About</h2>
           <dl class="facts">
-            <dt>Subject</dt><dd>@if (r.subject) {{{ r.subject }}} @else {<span class="ds-muted">none</span>}</dd>
-            @if (r.config.description) {<dt>Description</dt><dd>{{ r.config.description }}</dd>}
-            <dt>Access</dt><dd>{{ tags(r).join(' · ') }}</dd>
-            <dt>Owners</dt><dd>@for (o of r.owners; track o) {<div class="ds-mono">{{ o }}</div>} @empty {<span class="ds-muted">none</span>}</dd>
-            <dt>Members</dt><dd>{{ count(r.members) }} members and admins, {{ count(r.banned) }} banned</dd>
-            <dt>Created</dt><dd [title]="r.created">{{ ago(r.created) }}</dd>
+            <dt>Subject</dt>
+            <dd>
+              @if (r.subject) {
+                {{ r.subject }}
+              } @else {
+                <span class="ds-muted">none</span>
+              }
+            </dd>
+            @if (r.config.description) {
+              <dt>Description</dt>
+              <dd>{{ r.config.description }}</dd>
+            }
+            <dt>Access</dt>
+            <dd>{{ tags(r).join(' · ') }}</dd>
+            <dt>Owners</dt>
+            <dd>
+              @for (o of r.owners; track o) {
+                <div class="ds-mono">{{ o }}</div>
+              } @empty {
+                <span class="ds-muted">none</span>
+              }
+            </dd>
+            <dt>Members</dt>
+            <dd>{{ count(r.members) }} members and admins, {{ count(r.banned) }} banned</dd>
+            <dt>Created</dt>
+            <dd [title]="r.created">{{ ago(r.created) }}</dd>
           </dl>
         </div>
         <div class="ds-card">
           <h2>Rules</h2>
-          <ul class="rules">@for (x of rules(); track x) {<li>{{ x }}</li>}</ul>
+          <ul class="rules">
+            @for (x of rules(); track x) {
+              <li>{{ x }}</li>
+            }
+          </ul>
           <p class="ds-muted small">Owners change these from their chat client.</p>
         </div>
       </div>
 
       <div class="ds-card list">
-        @if (loading()) {<mat-progress-bar mode="indeterminate" class="bar" />}
+        @if (loading()) {
+          <mat-progress-bar mode="indeterminate" class="bar" />
+        }
         <h2>Occupants</h2>
-        <p class="ds-card-subtitle">{{ count(r.occupants.length) }} in the room. Refreshed every {{ refreshSeconds }} seconds.</p>
+        <p class="ds-card-subtitle">
+          {{ count(r.occupants.length) }} in the room. Refreshed every {{ refreshSeconds }} seconds.
+        </p>
         <div class="scroll">
           <table class="ds-table">
-            <thead><tr><th>Nickname</th><th>Address</th><th>Role</th><th>Affiliation</th><th class="num">Sessions</th>
-              @if (canAct()) {<th><span class="cdk-visually-hidden">Actions</span></th>}</tr></thead>
+            <thead>
+              <tr>
+                <th>Nickname</th>
+                <th>Address</th>
+                <th>Role</th>
+                <th>Affiliation</th>
+                <th class="num">Sessions</th>
+                @if (canAct()) {
+                  <th><span class="cdk-visually-hidden">Actions</span></th>
+                }
+              </tr>
+            </thead>
             <tbody>
               @for (o of r.occupants; track o.nick) {
                 <tr>
@@ -69,10 +127,18 @@ const REFRESH_MS = 5000;
                   <td>{{ o.role }}</td>
                   <td>{{ o.affiliation }}</td>
                   <td class="num">{{ o.sessions }}</td>
-                  @if (canAct()) {<td><button mat-button (click)="kick(r, o)" [disabled]="busy() === o.nick">Kick</button></td>}
+                  @if (canAct()) {
+                    <td>
+                      <button mat-button (click)="kick(r, o)" [disabled]="busy() === o.nick">
+                        Kick
+                      </button>
+                    </td>
+                  }
                 </tr>
               } @empty {
-                <tr><td [attr.colspan]="canAct() ? 6 : 5" class="ds-muted">Nobody is in the room.</td></tr>
+                <tr>
+                  <td [attr.colspan]="canAct() ? 6 : 5" class="ds-muted">Nobody is in the room.</td>
+                </tr>
               }
             </tbody>
           </table>
@@ -83,27 +149,88 @@ const REFRESH_MS = 5000;
     }
   `,
   styles: `
-    .back { margin: 0 0 8px -8px; }
-    .head { display: flex; align-items: center; gap: 16px; margin: 0 0 20px; flex-wrap: wrap; }
-    .head > div { min-width: 0; overflow-wrap: anywhere; }
-    .head button { white-space: nowrap; }
-    .spacer { flex: 1; }
-    h1 { font: var(--mat-sys-headline-small); margin: 0; }
-    h2 { font: var(--mat-sys-title-medium); margin: 0 0 8px; }
-    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; margin-bottom: 16px; }
-    .facts { display: grid; grid-template-columns: max-content 1fr; gap: 8px 24px; margin: 0; }
-    .facts dt { color: var(--ds-text-2); }
-    .facts dd { margin: 0; overflow-wrap: anywhere; }
-    .rules { margin: 0 0 8px; padding-left: 20px; }
-    .rules li { margin-bottom: 4px; }
-    .small { font: var(--mat-sys-body-small); }
-    .list { position: relative; }
-    .bar { position: absolute; top: 0; left: 16px; right: 16px; }
-    .scroll { overflow-x: auto; }
-    .nick { font-weight: 500; }
-    table.ds-table td { vertical-align: middle; }
-    .num { text-align: right; font-variant-numeric: tabular-nums; }
-    .danger { color: var(--mat-sys-error); }
+    .back {
+      margin: 0 0 8px -8px;
+    }
+    .head {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      margin: 0 0 20px;
+      flex-wrap: wrap;
+    }
+    .head > div {
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+    .head button {
+      white-space: nowrap;
+    }
+    .spacer {
+      flex: 1;
+    }
+    h1 {
+      font: var(--mat-sys-headline-small);
+      margin: 0;
+    }
+    h2 {
+      font: var(--mat-sys-title-medium);
+      margin: 0 0 8px;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+      gap: 16px;
+      margin-bottom: 16px;
+    }
+    .facts {
+      display: grid;
+      grid-template-columns: max-content 1fr;
+      gap: 8px 24px;
+      margin: 0;
+    }
+    .facts dt {
+      color: var(--ds-text-2);
+    }
+    .facts dd {
+      margin: 0;
+      overflow-wrap: anywhere;
+    }
+    .rules {
+      margin: 0 0 8px;
+      padding-left: 20px;
+    }
+    .rules li {
+      margin-bottom: 4px;
+    }
+    .small {
+      font: var(--mat-sys-body-small);
+    }
+    .list {
+      position: relative;
+    }
+    .bar {
+      position: absolute;
+      top: 0;
+      left: 16px;
+      right: 16px;
+    }
+    .scroll {
+      overflow-x: auto;
+    }
+    .nick {
+      font-weight: 500;
+    }
+    table.ds-table td {
+      vertical-align: middle;
+    }
+    .num {
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+    }
+    .danger {
+      color: var(--mat-sys-error);
+    }
   `,
 })
 export class RoomDetail implements OnInit {
@@ -168,15 +295,18 @@ export class RoomDetail implements OnInit {
   }
 
   protected kick(r: Room, o: Occupant): void {
-    this.ask({ title: `Kick ${o.nick}?`, text: 'Every session of this occupant leaves the room. They can join again.', action: 'Kick' })
-      .subscribe((reason) => {
-        if (reason === undefined) return;
-        this.busy.set(o.nick);
-        this.api.kickOccupant(r.jid, o.nick, reason).subscribe({
-          next: () => this.done(`Kicked ${o.nick}`),
-          error: (e) => this.failed(e),
-        });
+    this.ask({
+      title: `Kick ${o.nick}?`,
+      text: 'Every session of this occupant leaves the room. They can join again.',
+      action: 'Kick',
+    }).subscribe((reason) => {
+      if (reason === undefined) return;
+      this.busy.set(o.nick);
+      this.api.kickOccupant(r.jid, o.nick, reason).subscribe({
+        next: () => this.done(`Kicked ${o.nick}`),
+        error: (e) => this.failed(e),
       });
+    });
   }
 
   protected destroy(r: Room): void {
@@ -215,7 +345,12 @@ export class RoomDetail implements OnInit {
   }
 }
 
-export interface ReasonData { title: string; text: string; action: string; label?: string; }
+export interface ReasonData {
+  title: string;
+  text: string;
+  action: string;
+  label?: string;
+}
 
 /** Confirms an action and asks for an optional reason; closes with the reason, or undefined. */
 @Component({
@@ -228,7 +363,12 @@ export interface ReasonData { title: string; text: string; action: string; label
       <p>{{ data.text }}</p>
       <mat-form-field appearance="outline" class="reason">
         <mat-label>{{ data.label ?? 'Reason (optional, shown to occupants)' }}</mat-label>
-        <input matInput [(ngModel)]="reason" maxlength="500" (keydown.enter)="ref.close(reason.trim())" />
+        <input
+          matInput
+          [(ngModel)]="reason"
+          maxlength="500"
+          (keydown.enter)="ref.close(reason.trim())"
+        />
       </mat-form-field>
     </mat-dialog-content>
     <mat-dialog-actions align="end">
@@ -236,7 +376,11 @@ export interface ReasonData { title: string; text: string; action: string; label
       <button mat-flat-button (click)="ref.close(reason.trim())">{{ data.action }}</button>
     </mat-dialog-actions>
   `,
-  styles: `.reason { width: 100%; }`,
+  styles: `
+    .reason {
+      width: 100%;
+    }
+  `,
 })
 export class ReasonDialog {
   protected readonly data = inject<ReasonData>(MAT_DIALOG_DATA);

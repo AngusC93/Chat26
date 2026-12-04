@@ -14,7 +14,11 @@ export function formatMicros(us: number): string {
 /** A rate or count, compact above 10,000. */
 export function formatCount(n: number): string {
   if (!isFinite(n)) return '–';
-  if (Math.abs(n) >= 10000) return new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 }).format(n);
+  if (Math.abs(n) >= 10000)
+    return new Intl.NumberFormat(undefined, {
+      notation: 'compact',
+      maximumFractionDigits: 1,
+    }).format(n);
   return n < 10 && n % 1 !== 0 ? one.format(n) : int.format(Math.round(n));
 }
 
@@ -22,7 +26,10 @@ export function formatCount(n: number): string {
 export function formatBytes(b: number): string {
   const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
   let i = 0;
-  while (Math.abs(b) >= 1024 && i < units.length - 1) { b /= 1024; i++; }
+  while (Math.abs(b) >= 1024 && i < units.length - 1) {
+    b /= 1024;
+    i++;
+  }
   return `${i ? one.format(b) : b} ${units[i]}`;
 }
 

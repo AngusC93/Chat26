@@ -5,12 +5,21 @@ import { DURATION, changedPaths, kindOf, labelFor, setAt, show } from './schema'
 const schema: SchemaNode = {
   type: 'object',
   properties: {
-    limits: { type: 'object', title: 'Limits', properties: { c2s_stanza_rate: { type: 'number', title: 'Stanza rate' } } },
+    limits: {
+      type: 'object',
+      title: 'Limits',
+      properties: { c2s_stanza_rate: { type: 'number', title: 'Stanza rate' } },
+    },
     ldap: {
-      type: 'object', title: 'LDAP',
+      type: 'object',
+      title: 'LDAP',
       properties: {
         bind_password: { type: 'object', 'x-secret': true, title: 'Password' },
-        vcard_map: { type: ['object', 'null'], additionalProperties: { type: 'string' }, title: 'vCard' },
+        vcard_map: {
+          type: ['object', 'null'],
+          additionalProperties: { type: 'string' },
+          title: 'vCard',
+        },
       },
     },
   },
@@ -59,7 +68,9 @@ describe('schema helpers', () => {
     expect(kindOf({ type: 'string', enum: ['a'] })).toBe('enum');
     expect(kindOf({ type: ['array', 'null'], items: { type: 'string' } })).toBe('strings');
     expect(kindOf({ type: ['array', 'null'], items: { type: 'object' } })).toBe('objects');
-    expect(kindOf({ type: ['object', 'null'], additionalProperties: { type: 'string' } })).toBe('map');
+    expect(kindOf({ type: ['object', 'null'], additionalProperties: { type: 'string' } })).toBe(
+      'map',
+    );
     expect(kindOf({ type: 'integer' })).toBe('number');
   });
 

@@ -1,4 +1,11 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, signal } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  DestroyRef,
+  computed,
+  inject,
+  signal,
+} from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
 import { MatDialog } from '@angular/material/dialog';
@@ -24,23 +31,56 @@ const stateLabel: Record<XmppSession['state'], string> = {
 /** Users online now, one row per session, with sign-out controls. */
 @Component({
   selector: 'adm-sessions',
-  imports: [StatTile, FormsModule, MatButtonModule, MatFormFieldModule, MatInputModule, MatMenuModule, MatProgressBarModule, MatTooltipModule],
+  imports: [
+    StatTile,
+    FormsModule,
+    MatButtonModule,
+    MatFormFieldModule,
+    MatInputModule,
+    MatMenuModule,
+    MatProgressBarModule,
+    MatTooltipModule,
+  ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="head"><h1>Sessions</h1></div>
-    @if (problem(); as p) {<div class="ds-card" role="alert"><strong>{{ p.title }}</strong> {{ p.detail }}</div>}
+    @if (problem(); as p) {
+      <div class="ds-card" role="alert">
+        <strong>{{ p.title }}</strong> {{ p.detail }}
+      </div>
+    }
 
     @if (data(); as d) {
       <section class="tiles" aria-label="Summary">
         <ds-stat-tile label="Users online" [value]="count(users())" />
-        <ds-stat-tile label="Sessions" [value]="count(d.length - relayed())" [detail]="count(websocket()) + ' over WebSocket'" />
-        @if (relayed()) {<ds-stat-tile label="Relayed" [value]="count(relayed())" detail="web client sessions to other servers" />}
-        <ds-stat-tile label="In background" [value]="count(byState('inactive'))" detail="clients that said they are not in use" />
-        <ds-stat-tile label="Waiting to resume" [value]="count(byState('waiting'))" detail="dropped, can reconnect where they left off" />
+        <ds-stat-tile
+          label="Sessions"
+          [value]="count(d.length - relayed())"
+          [detail]="count(websocket()) + ' over WebSocket'"
+        />
+        @if (relayed()) {
+          <ds-stat-tile
+            label="Relayed"
+            [value]="count(relayed())"
+            detail="web client sessions to other servers"
+          />
+        }
+        <ds-stat-tile
+          label="In background"
+          [value]="count(byState('inactive'))"
+          detail="clients that said they are not in use"
+        />
+        <ds-stat-tile
+          label="Waiting to resume"
+          [value]="count(byState('waiting'))"
+          detail="dropped, can reconnect where they left off"
+        />
       </section>
 
       <div class="ds-card list">
-        @if (loading()) {<mat-progress-bar mode="indeterminate" class="bar" />}
+        @if (loading()) {
+          <mat-progress-bar mode="indeterminate" class="bar" />
+        }
         <div class="list-head">
           <div>
             <h2>Connected clients</h2>
@@ -48,15 +88,27 @@ const stateLabel: Record<XmppSession['state'], string> = {
           </div>
           <mat-form-field appearance="outline" subscriptSizing="dynamic" class="filter">
             <mat-label>Filter</mat-label>
-            <input matInput [ngModel]="filter()" (ngModelChange)="filter.set($event)" placeholder="Address or IP" />
+            <input
+              matInput
+              [ngModel]="filter()"
+              (ngModelChange)="filter.set($event)"
+              placeholder="Address or IP"
+            />
           </mat-form-field>
         </div>
         <div class="scroll">
           <table class="ds-table">
             <thead>
               <tr>
-                <th>Session</th><th>IP address</th><th>State</th><th>Features</th><th class="num">Unacknowledged</th><th>Connected</th>
-                @if (canAct()) {<th><span class="cdk-visually-hidden">Actions</span></th>}
+                <th>Session</th>
+                <th>IP address</th>
+                <th>State</th>
+                <th>Features</th>
+                <th class="num">Unacknowledged</th>
+                <th>Connected</th>
+                @if (canAct()) {
+                  <th><span class="cdk-visually-hidden">Actions</span></th>
+                }
               </tr>
             </thead>
             <tbody>
@@ -65,10 +117,14 @@ const stateLabel: Record<XmppSession['state'], string> = {
                   <td>
                     <span class="ds-mono">{{ bare(s.jid) }}</span>
                     @if (s.transport === 'relay') {
-                      <div class="small">Relayed to <span class="ds-mono">{{ s.relay }}</span></div>
+                      <div class="small">
+                        Relayed to <span class="ds-mono">{{ s.relay }}</span>
+                      </div>
                     } @else {
                       <span class="ds-muted ds-mono">/{{ resource(s.jid) }}</span>
-                      @if (!s.available) {<div class="ds-muted small">no presence sent</div>}
+                      @if (!s.available) {
+                        <div class="ds-muted small">no presence sent</div>
+                      }
                     }
                   </td>
                   <td class="ds-mono small">{{ s.ip }}</td>
@@ -78,20 +134,33 @@ const stateLabel: Record<XmppSession['state'], string> = {
                   <td class="when">{{ s.connected_for }}</td>
                   @if (canAct()) {
                     <td class="actions">
-                      <button mat-icon-button [matMenuTriggerFor]="menu" [disabled]="busy() === s.jid" [attr.aria-label]="'Actions for ' + s.jid">
+                      <button
+                        mat-icon-button
+                        [matMenuTriggerFor]="menu"
+                        [disabled]="busy() === s.jid"
+                        [attr.aria-label]="'Actions for ' + s.jid"
+                      >
                         <span class="material-symbols-outlined">more_vert</span>
                       </button>
                       <mat-menu #menu="matMenu">
                         <button mat-menu-item (click)="kick(s)">End this session</button>
-                        <button mat-menu-item (click)="signOut(s)">Sign {{ bare(s.jid) }} out everywhere</button>
+                        <button mat-menu-item (click)="signOut(s)">
+                          Sign {{ bare(s.jid) }} out everywhere
+                        </button>
                       </mat-menu>
                     </td>
                   }
                 </tr>
               } @empty {
-                <tr><td [attr.colspan]="canAct() ? 7 : 6" class="ds-muted">
-                  @if (filter()) {No sessions match “{{ filter() }}”.} @else {No one is connected.}
-                </td></tr>
+                <tr>
+                  <td [attr.colspan]="canAct() ? 7 : 6" class="ds-muted">
+                    @if (filter()) {
+                      No sessions match “{{ filter() }}”.
+                    } @else {
+                      No one is connected.
+                    }
+                  </td>
+                </tr>
               }
             </tbody>
           </table>
@@ -102,22 +171,73 @@ const stateLabel: Record<XmppSession['state'], string> = {
     }
   `,
   styles: `
-    .head { display: flex; align-items: center; gap: 16px; margin: 8px 0 20px; }
-    h1 { font: var(--mat-sys-headline-small); margin: 0; }
-    h2 { font: var(--mat-sys-title-medium); margin: 0 0 4px; }
-    .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; margin-bottom: 16px; }
-    .list { position: relative; }
-    .bar { position: absolute; top: 0; left: 16px; right: 16px; }
-    .list-head { display: flex; align-items: flex-start; gap: 16px; flex-wrap: wrap; margin-bottom: 12px; }
-    .list-head > div { flex: 1; min-width: 240px; }
-    .filter { width: 280px; max-width: 100%; }
-    .scroll { overflow-x: auto; }
-    .small { font: var(--mat-sys-body-small); }
-    .when { white-space: nowrap; }
-    .num { text-align: right; font-variant-numeric: tabular-nums; }
-    .warn { color: var(--mat-sys-tertiary); }
-    .actions { text-align: right; width: 48px; }
-    td { vertical-align: top; }
+    .head {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      margin: 8px 0 20px;
+    }
+    h1 {
+      font: var(--mat-sys-headline-small);
+      margin: 0;
+    }
+    h2 {
+      font: var(--mat-sys-title-medium);
+      margin: 0 0 4px;
+    }
+    .tiles {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 16px;
+      margin-bottom: 16px;
+    }
+    .list {
+      position: relative;
+    }
+    .bar {
+      position: absolute;
+      top: 0;
+      left: 16px;
+      right: 16px;
+    }
+    .list-head {
+      display: flex;
+      align-items: flex-start;
+      gap: 16px;
+      flex-wrap: wrap;
+      margin-bottom: 12px;
+    }
+    .list-head > div {
+      flex: 1;
+      min-width: 240px;
+    }
+    .filter {
+      width: 280px;
+      max-width: 100%;
+    }
+    .scroll {
+      overflow-x: auto;
+    }
+    .small {
+      font: var(--mat-sys-body-small);
+    }
+    .when {
+      white-space: nowrap;
+    }
+    .num {
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+    }
+    .warn {
+      color: var(--mat-sys-tertiary);
+    }
+    .actions {
+      text-align: right;
+      width: 48px;
+    }
+    td {
+      vertical-align: top;
+    }
   `,
 })
 export class SessionsPage {
@@ -140,9 +260,15 @@ export class SessionsPage {
     const all = this.data() ?? [];
     return q ? all.filter((s) => s.jid.toLowerCase().includes(q) || s.ip.includes(q)) : all;
   });
-  protected readonly users = computed(() => new Set((this.data() ?? []).map((s) => this.bare(s.jid))).size);
-  protected readonly websocket = computed(() => (this.data() ?? []).filter((s) => s.transport === 'websocket').length);
-  protected readonly relayed = computed(() => (this.data() ?? []).filter((s) => s.transport === 'relay').length);
+  protected readonly users = computed(
+    () => new Set((this.data() ?? []).map((s) => this.bare(s.jid))).size,
+  );
+  protected readonly websocket = computed(
+    () => (this.data() ?? []).filter((s) => s.transport === 'websocket').length,
+  );
+  protected readonly relayed = computed(
+    () => (this.data() ?? []).filter((s) => s.transport === 'relay').length,
+  );
 
   protected readonly count = (n: number) => formatCount(n);
   protected readonly bare = (jid: string) => jid.split('/')[0];
@@ -190,11 +316,16 @@ export class SessionsPage {
       action: 'End session',
       label: 'Reason (optional, shown to the user)',
     };
-    this.dialog.open(ReasonDialog, { data, autoFocus: 'first-tabbable' }).afterClosed().subscribe((reason?: string) => {
-      if (reason === undefined) return;
-      this.busy.set(s.jid);
-      this.api.kickSession(s.jid, reason).subscribe({ next: () => this.done('Session ended'), error: (e) => this.failed(e) });
-    });
+    this.dialog
+      .open(ReasonDialog, { data, autoFocus: 'first-tabbable' })
+      .afterClosed()
+      .subscribe((reason?: string) => {
+        if (reason === undefined) return;
+        this.busy.set(s.jid);
+        this.api
+          .kickSession(s.jid, reason)
+          .subscribe({ next: () => this.done('Session ended'), error: (e) => this.failed(e) });
+      });
   }
 
   protected signOut(s: XmppSession): void {
@@ -205,14 +336,17 @@ export class SessionsPage {
       action: 'Sign out',
       label: 'Note for the audit log (optional)',
     };
-    this.dialog.open(ReasonDialog, { data, autoFocus: 'first-tabbable' }).afterClosed().subscribe((reason?: string) => {
-      if (reason === undefined) return;
-      this.busy.set(s.jid);
-      this.api.signOutUser(bare, reason).subscribe({
-        next: (r) => this.done(`Signed ${bare} out (${r.sessions_ended} sessions)`),
-        error: (e) => this.failed(e),
+    this.dialog
+      .open(ReasonDialog, { data, autoFocus: 'first-tabbable' })
+      .afterClosed()
+      .subscribe((reason?: string) => {
+        if (reason === undefined) return;
+        this.busy.set(s.jid);
+        this.api.signOutUser(bare, reason).subscribe({
+          next: (r) => this.done(`Signed ${bare} out (${r.sessions_ended} sessions)`),
+          error: (e) => this.failed(e),
+        });
       });
-    });
   }
 
   private done(msg: string): void {

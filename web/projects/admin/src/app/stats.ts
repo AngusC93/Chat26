@@ -24,10 +24,14 @@ export class Stats {
     this.es = es;
     es.onopen = () => this.connected.set(true);
     es.onerror = () => this.connected.set(false);
-    es.addEventListener('history', (e) => this.samples.set(JSON.parse((e as MessageEvent).data) ?? []));
+    es.addEventListener('history', (e) =>
+      this.samples.set(JSON.parse((e as MessageEvent).data) ?? []),
+    );
     es.addEventListener('sample', (e) => {
       const s = JSON.parse((e as MessageEvent).data) as Sample;
-      this.samples.update((cur) => (cur.length >= KEEP ? [...cur.slice(cur.length - KEEP + 1), s] : [...cur, s]));
+      this.samples.update((cur) =>
+        cur.length >= KEEP ? [...cur.slice(cur.length - KEEP + 1), s] : [...cur, s],
+      );
     });
     es.addEventListener('health', (e) => this.health.set(JSON.parse((e as MessageEvent).data)));
     es.addEventListener('expired', () => {

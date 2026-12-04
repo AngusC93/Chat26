@@ -25,42 +25,73 @@ const durations = [
 @Component({
   selector: 'adm-moderation',
   imports: [
-    FormsModule, MatButtonModule, MatButtonToggleModule, MatFormFieldModule, MatInputModule, MatProgressBarModule,
-    MatSelectModule, MatSlideToggleModule,
+    FormsModule,
+    MatButtonModule,
+    MatButtonToggleModule,
+    MatFormFieldModule,
+    MatInputModule,
+    MatProgressBarModule,
+    MatSelectModule,
+    MatSlideToggleModule,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="head"><h1>Moderation</h1></div>
-    @if (problem(); as p) {<div class="ds-card" role="alert"><strong>{{ p.title }}</strong> {{ p.detail }}</div>}
+    @if (problem(); as p) {
+      <div class="ds-card" role="alert">
+        <strong>{{ p.title }}</strong> {{ p.detail }}
+      </div>
+    }
 
     <section class="ds-card block" aria-labelledby="reports-h">
-      @if (loadingReports()) {<mat-progress-bar mode="indeterminate" class="bar" />}
+      @if (loadingReports()) {
+        <mat-progress-bar mode="indeterminate" class="bar" />
+      }
       <div class="list-head">
         <div>
           <h2 id="reports-h">Reports</h2>
-          <p class="ds-card-subtitle">Filed by users when they block someone, with the messages they pointed to.</p>
+          <p class="ds-card-subtitle">
+            Filed by users when they block someone, with the messages they pointed to.
+          </p>
         </div>
-        <mat-slide-toggle [ngModel]="showResolved()" (ngModelChange)="showResolved.set($event); loadReports()">Show resolved</mat-slide-toggle>
+        <mat-slide-toggle
+          [ngModel]="showResolved()"
+          (ngModelChange)="showResolved.set($event); loadReports()"
+          >Show resolved</mat-slide-toggle
+        >
       </div>
       @for (r of reports(); track r.id) {
         <article class="report" [class.resolved]="r.resolved">
           <div class="report-head">
-            <span class="tag" [class.abuse]="r.reason === 'abuse'">{{ reasonLabel(r.reason) }}</span>
-            <span><span class="ds-mono">{{ r.reported }}</span>, reported by <span class="ds-mono">{{ r.reporter }}</span></span>
+            <span class="tag" [class.abuse]="r.reason === 'abuse'">{{
+              reasonLabel(r.reason)
+            }}</span>
+            <span
+              ><span class="ds-mono">{{ r.reported }}</span
+              >, reported by <span class="ds-mono">{{ r.reporter }}</span></span
+            >
             <span class="ds-muted small" [title]="r.created">{{ ago(r.created) }}</span>
             <span class="spacer"></span>
             @if (r.resolved) {
-              <span class="ds-muted small">Resolved by {{ r.resolved_by }} {{ ago(r.resolved) }}</span>
+              <span class="ds-muted small"
+                >Resolved by {{ r.resolved_by }} {{ ago(r.resolved) }}</span
+              >
             } @else {
               <button mat-button (click)="banFrom(r)" [disabled]="busy()">Ban…</button>
               <button mat-flat-button (click)="resolve(r)" [disabled]="busy()">Resolve</button>
             }
           </div>
-          @if (r.text) {<p class="text">“{{ r.text }}”</p>}
+          @if (r.text) {
+            <p class="text">“{{ r.text }}”</p>
+          }
           @if (r.messages.length) {
             <details>
-              <summary>{{ r.messages.length }} reported message{{ r.messages.length === 1 ? '' : 's' }}</summary>
-              @for (m of r.messages; track $index) {<pre class="ds-mono stanza">{{ bodyOf(m) }}</pre>}
+              <summary>
+                {{ r.messages.length }} reported message{{ r.messages.length === 1 ? '' : 's' }}
+              </summary>
+              @for (m of r.messages; track $index) {
+                <pre class="ds-mono stanza">{{ bodyOf(m) }}</pre>
+              }
             </details>
           }
         </article>
@@ -70,18 +101,33 @@ const durations = [
     </section>
 
     <section class="ds-card block" aria-labelledby="bans-h">
-      @if (loadingBans()) {<mat-progress-bar mode="indeterminate" class="bar" />}
+      @if (loadingBans()) {
+        <mat-progress-bar mode="indeterminate" class="bar" />
+      }
       <h2 id="bans-h">Bans</h2>
-      <p class="ds-card-subtitle">An address ban refuses client and server connections from it; an account ban refuses sign-in. Sessions covered end at once.</p>
+      <p class="ds-card-subtitle">
+        An address ban refuses client and server connections from it; an account ban refuses
+        sign-in. Sessions covered end at once.
+      </p>
       <form class="ban-form" (ngSubmit)="addBan()">
-        <mat-button-toggle-group name="kind" [(ngModel)]="draft.kind" aria-label="Ban kind" hideSingleSelectionIndicator>
+        <mat-button-toggle-group
+          name="kind"
+          [(ngModel)]="draft.kind"
+          aria-label="Ban kind"
+          hideSingleSelectionIndicator
+        >
           <mat-button-toggle value="account">Account</mat-button-toggle>
           <mat-button-toggle value="ip">IP address</mat-button-toggle>
         </mat-button-toggle-group>
         <mat-form-field appearance="outline" subscriptSizing="dynamic" class="target">
           <mat-label>{{ draft.kind === 'ip' ? 'Address or range' : 'Account' }}</mat-label>
-          <input matInput name="target" [(ngModel)]="draft.target" required
-                 [placeholder]="draft.kind === 'ip' ? '203.0.113.0/24' : 'user@example.com'" />
+          <input
+            matInput
+            name="target"
+            [(ngModel)]="draft.target"
+            required
+            [placeholder]="draft.kind === 'ip' ? '203.0.113.0/24' : 'user@example.com'"
+          />
         </mat-form-field>
         <mat-form-field appearance="outline" subscriptSizing="dynamic" class="reason-field">
           <mat-label>Reason</mat-label>
@@ -90,26 +136,48 @@ const durations = [
         <mat-form-field appearance="outline" subscriptSizing="dynamic" class="duration">
           <mat-label>For</mat-label>
           <mat-select name="duration" [(ngModel)]="draft.duration">
-            @for (d of durations; track d.value) {<mat-option [value]="d.value">{{ d.label }}</mat-option>}
+            @for (d of durations; track d.value) {
+              <mat-option [value]="d.value">{{ d.label }}</mat-option>
+            }
           </mat-select>
         </mat-form-field>
-        <button mat-flat-button type="submit" [disabled]="busy() || !draft.target.trim()">Ban</button>
+        <button mat-flat-button type="submit" [disabled]="busy() || !draft.target.trim()">
+          Ban
+        </button>
       </form>
       <div class="scroll">
         <table class="ds-table">
-          <thead><tr><th>Target</th><th>Reason</th><th>By</th><th>Added</th><th>Expires</th><th><span class="cdk-visually-hidden">Actions</span></th></tr></thead>
+          <thead>
+            <tr>
+              <th>Target</th>
+              <th>Reason</th>
+              <th>By</th>
+              <th>Added</th>
+              <th>Expires</th>
+              <th><span class="cdk-visually-hidden">Actions</span></th>
+            </tr>
+          </thead>
           <tbody>
             @for (b of bans(); track b.id) {
               <tr>
-                <td><div class="ds-mono">{{ b.target }}</div><div class="ds-muted small">{{ b.kind === 'ip' ? 'address' : 'account' }}</div></td>
+                <td>
+                  <div class="ds-mono">{{ b.target }}</div>
+                  <div class="ds-muted small">{{ b.kind === 'ip' ? 'address' : 'account' }}</div>
+                </td>
                 <td>{{ b.reason }}</td>
                 <td>{{ b.by }}</td>
                 <td class="when" [title]="b.created">{{ ago(b.created) }}</td>
-                <td class="when" [title]="b.expires ?? ''">{{ b.expires ? until(b.expires) : 'Never' }}</td>
-                <td class="actions"><button mat-button (click)="lift(b)" [disabled]="busy()">Lift</button></td>
+                <td class="when" [title]="b.expires ?? ''">
+                  {{ b.expires ? until(b.expires) : 'Never' }}
+                </td>
+                <td class="actions">
+                  <button mat-button (click)="lift(b)" [disabled]="busy()">Lift</button>
+                </td>
               </tr>
             } @empty {
-              <tr><td colspan="6" class="ds-muted">No bans.</td></tr>
+              <tr>
+                <td colspan="6" class="ds-muted">No bans.</td>
+              </tr>
             }
           </tbody>
         </table>
@@ -118,41 +186,146 @@ const durations = [
 
     <section class="ds-card block" aria-labelledby="bc-h">
       <h2 id="bc-h">Announcement</h2>
-      <p class="ds-card-subtitle">Sent now, from the server, to everyone online. For a note every user sees when they next sign in, set the message of the day in Settings.</p>
+      <p class="ds-card-subtitle">
+        Sent now, from the server, to everyone online. For a note every user sees when they next
+        sign in, set the message of the day in Settings.
+      </p>
       <form class="broadcast" (ngSubmit)="broadcast()">
         <mat-form-field appearance="outline" subscriptSizing="dynamic">
           <mat-label>Message</mat-label>
-          <textarea matInput name="text" rows="3" maxlength="4000" [(ngModel)]="announcement"></textarea>
+          <textarea
+            matInput
+            name="text"
+            rows="3"
+            maxlength="4000"
+            [(ngModel)]="announcement"
+          ></textarea>
         </mat-form-field>
-        <div><button mat-flat-button type="submit" [disabled]="busy() || !announcement.trim()">Send to everyone online</button></div>
+        <div>
+          <button mat-flat-button type="submit" [disabled]="busy() || !announcement.trim()">
+            Send to everyone online
+          </button>
+        </div>
       </form>
     </section>
   `,
   styles: `
-    .head { display: flex; align-items: center; gap: 16px; margin: 8px 0 20px; }
-    h1 { font: var(--mat-sys-headline-small); margin: 0; }
-    h2 { font: var(--mat-sys-title-medium); margin: 0 0 4px; }
-    .block { position: relative; margin-bottom: 16px; }
-    .bar { position: absolute; top: 0; left: 16px; right: 16px; }
-    .list-head { display: flex; align-items: flex-start; gap: 16px; flex-wrap: wrap; margin-bottom: 12px; }
-    .list-head > div { flex: 1; min-width: 240px; }
-    .report { border-top: 1px solid var(--mat-sys-outline-variant); padding: 12px 0; }
-    .report.resolved { opacity: 0.7; }
-    .report-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-    .spacer { flex: 1; }
-    .tag { font: var(--mat-sys-label-medium); padding: 2px 8px; border-radius: 8px; background: var(--mat-sys-secondary-container); color: var(--mat-sys-on-secondary-container); }
-    .tag.abuse { background: var(--mat-sys-error-container); color: var(--mat-sys-on-error-container); }
-    .text { margin: 8px 0 0; }
-    details { margin-top: 8px; }
-    summary { cursor: pointer; font: var(--mat-sys-body-small); }
-    .stanza { white-space: pre-wrap; word-break: break-word; background: var(--mat-sys-surface-container); padding: 8px; border-radius: 8px; margin: 6px 0 0; font-size: 12px; }
-    .ban-form { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin: 16px 0; }
-    .target { width: 240px; } .reason-field { width: 240px; } .duration { width: 140px; }
-    .scroll { overflow-x: auto; }
-    .small { font: var(--mat-sys-body-small); }
-    .when { white-space: nowrap; }
-    .actions { text-align: right; }
-    .broadcast { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; max-width: 720px; }
+    .head {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      margin: 8px 0 20px;
+    }
+    h1 {
+      font: var(--mat-sys-headline-small);
+      margin: 0;
+    }
+    h2 {
+      font: var(--mat-sys-title-medium);
+      margin: 0 0 4px;
+    }
+    .block {
+      position: relative;
+      margin-bottom: 16px;
+    }
+    .bar {
+      position: absolute;
+      top: 0;
+      left: 16px;
+      right: 16px;
+    }
+    .list-head {
+      display: flex;
+      align-items: flex-start;
+      gap: 16px;
+      flex-wrap: wrap;
+      margin-bottom: 12px;
+    }
+    .list-head > div {
+      flex: 1;
+      min-width: 240px;
+    }
+    .report {
+      border-top: 1px solid var(--mat-sys-outline-variant);
+      padding: 12px 0;
+    }
+    .report.resolved {
+      opacity: 0.7;
+    }
+    .report-head {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .spacer {
+      flex: 1;
+    }
+    .tag {
+      font: var(--mat-sys-label-medium);
+      padding: 2px 8px;
+      border-radius: 8px;
+      background: var(--mat-sys-secondary-container);
+      color: var(--mat-sys-on-secondary-container);
+    }
+    .tag.abuse {
+      background: var(--mat-sys-error-container);
+      color: var(--mat-sys-on-error-container);
+    }
+    .text {
+      margin: 8px 0 0;
+    }
+    details {
+      margin-top: 8px;
+    }
+    summary {
+      cursor: pointer;
+      font: var(--mat-sys-body-small);
+    }
+    .stanza {
+      white-space: pre-wrap;
+      word-break: break-word;
+      background: var(--mat-sys-surface-container);
+      padding: 8px;
+      border-radius: 8px;
+      margin: 6px 0 0;
+      font-size: 12px;
+    }
+    .ban-form {
+      display: flex;
+      gap: 12px;
+      align-items: center;
+      flex-wrap: wrap;
+      margin: 16px 0;
+    }
+    .target {
+      width: 240px;
+    }
+    .reason-field {
+      width: 240px;
+    }
+    .duration {
+      width: 140px;
+    }
+    .scroll {
+      overflow-x: auto;
+    }
+    .small {
+      font: var(--mat-sys-body-small);
+    }
+    .when {
+      white-space: nowrap;
+    }
+    .actions {
+      text-align: right;
+    }
+    .broadcast {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      margin-top: 12px;
+      max-width: 720px;
+    }
   `,
 })
 export class ModerationPage {
@@ -236,8 +409,15 @@ export class ModerationPage {
   }
 
   protected banFrom(r: Report): void {
-    this.draft = { kind: 'account', target: r.reported, reason: r.text ? `Reported: ${r.text}`.slice(0, 500) : `Reported for ${r.reason}`, duration: '24h' };
-    this.snack.open('Ban details filled in below; check them and press Ban', undefined, { duration: 4000 });
+    this.draft = {
+      kind: 'account',
+      target: r.reported,
+      reason: r.text ? `Reported: ${r.text}`.slice(0, 500) : `Reported for ${r.reason}`,
+      duration: '24h',
+    };
+    this.snack.open('Ban details filled in below; check them and press Ban', undefined, {
+      duration: 4000,
+    });
     document.getElementById('bans-h')?.scrollIntoView({ behavior: 'smooth' });
   }
 
@@ -254,18 +434,26 @@ export class ModerationPage {
   }
 
   protected lift(b: Ban): void {
-    const data: ReasonData = { title: `Lift the ban on ${b.target}?`, text: 'Connections and sign-ins it refused are allowed again.', action: 'Lift', label: 'Note (optional)' };
-    this.dialog.open(ReasonDialog, { data, autoFocus: 'first-tabbable' }).afterClosed().subscribe((reason?: string) => {
-      if (reason === undefined) return;
-      this.busy.set(true);
-      this.api.removeBan(b.id, reason).subscribe({
-        next: () => {
-          this.done('Ban lifted');
-          this.loadBans();
-        },
-        error: (e) => this.failed(e),
+    const data: ReasonData = {
+      title: `Lift the ban on ${b.target}?`,
+      text: 'Connections and sign-ins it refused are allowed again.',
+      action: 'Lift',
+      label: 'Note (optional)',
+    };
+    this.dialog
+      .open(ReasonDialog, { data, autoFocus: 'first-tabbable' })
+      .afterClosed()
+      .subscribe((reason?: string) => {
+        if (reason === undefined) return;
+        this.busy.set(true);
+        this.api.removeBan(b.id, reason).subscribe({
+          next: () => {
+            this.done('Ban lifted');
+            this.loadBans();
+          },
+          error: (e) => this.failed(e),
+        });
       });
-    });
   }
 
   protected broadcast(): void {

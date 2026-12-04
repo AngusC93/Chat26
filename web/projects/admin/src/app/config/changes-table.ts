@@ -11,13 +11,25 @@ import { labelFor, show } from './schema';
   template: `
     @if (changes().length) {
       <table class="ds-table">
-        <thead><tr><th>Setting</th><th>Before</th><th>After</th></tr></thead>
+        <thead>
+          <tr>
+            <th>Setting</th>
+            <th>Before</th>
+            <th>After</th>
+          </tr>
+        </thead>
         <tbody>
           @for (c of changes(); track c.path) {
             <tr>
               <td>
-                <div class="label">{{ schema() ? labelOf(c.path) : c.path }}
-                  @if (c.restart) {<span class="restart" matTooltip="Takes effect after a restart"><span class="material-symbols-outlined" aria-hidden="true">restart_alt</span><span class="ds-sr-only">needs a restart</span></span>}
+                <div class="label">
+                  {{ schema() ? labelOf(c.path) : c.path }}
+                  @if (c.restart) {
+                    <span class="restart" matTooltip="Takes effect after a restart"
+                      ><span class="material-symbols-outlined" aria-hidden="true">restart_alt</span
+                      ><span class="ds-sr-only">needs a restart</span></span
+                    >
+                  }
                 </div>
                 <div class="path">{{ c.path }}</div>
               </td>
@@ -32,13 +44,36 @@ import { labelFor, show } from './schema';
     }
   `,
   styles: `
-    .label { display: inline-flex; align-items: center; gap: 6px; }
-    .path { font-family: var(--ds-font-mono); font-size: 11px; color: var(--ds-text-2); }
-    .old { color: var(--ds-text-2); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--ds-text-2) 50%, transparent); }
-    .old, .new { overflow-wrap: anywhere; max-width: 280px; }
-    .new { font-weight: 500; }
-    .restart { color: var(--mat-sys-tertiary); display: inline-flex; }
-    .restart .material-symbols-outlined { font-size: 16px; }
+    .label {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .path {
+      font-family: var(--ds-font-mono);
+      font-size: 11px;
+      color: var(--ds-text-2);
+    }
+    .old {
+      color: var(--ds-text-2);
+      text-decoration: line-through;
+      text-decoration-color: color-mix(in srgb, var(--ds-text-2) 50%, transparent);
+    }
+    .old,
+    .new {
+      overflow-wrap: anywhere;
+      max-width: 280px;
+    }
+    .new {
+      font-weight: 500;
+    }
+    .restart {
+      color: var(--mat-sys-tertiary);
+      display: inline-flex;
+    }
+    .restart .material-symbols-outlined {
+      font-size: 16px;
+    }
   `,
 })
 export class ChangesTable {

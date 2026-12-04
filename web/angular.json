@@ -62,13 +62,9 @@
                 "output": "fonts"
               }
             ],
-            "styles": [
-              "projects/admin/src/styles.scss"
-            ],
+            "styles": ["projects/admin/src/styles.scss"],
             "stylePreprocessorOptions": {
-              "includePaths": [
-                "projects/design-system/styles"
-              ]
+              "includePaths": ["projects/design-system/styles"]
             },
             "outputPath": {
               "base": "dist/admin"
