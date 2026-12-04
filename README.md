@@ -89,5 +89,6 @@ make test              # unit tests
 make race              # with the race detector
 make test-integration  # against the dev Postgres and LDAP
 make ui-test           # admin UI and design system unit tests (Vitest)
-make fuzz              # tokenizer and JID fuzzing
+make e2e               # console end-to-end tests (Playwright) against make ui dev-run
+make fuzz              # tokenizer, JID and SASL fuzzing
 ```

@@ -165,8 +165,25 @@ func (r *Runtime) ResolveSecrets(prev *Runtime, s *Sealer) error {
 	return err
 }
 
+// Redacted returns a deep copy of r with its secrets redacted, leaving r
+// untouched. Use it on a live snapshot: a shallow copy shares lists (such as
+// components) with the snapshot, and redacting those would wipe its secrets.
+func (r *Runtime) Redacted() *Runtime {
+	b, err := json.Marshal(r)
+	if err != nil {
+		panic("config: marshalling runtime: " + err.Error())
+	}
+	var c Runtime
+	if err := json.Unmarshal(b, &c); err != nil {
+		panic("config: copying runtime: " + err.Error())
+	}
+	c.RedactSecrets()
+	return &c
+}
+
 // RedactSecrets replaces every secret with {"set": true} or {}, for API
-// responses and exports shown to people.
+// responses and exports shown to people. It changes r in place, lists
+// included; see Redacted for a live snapshot.
 func (r *Runtime) RedactSecrets() {
 	walkSecrets(reflect.ValueOf(r).Elem(), "", func(_ string, sec *Secret) {
 		*sec = Secret{Set: sec.IsSet() || sec.Plain != ""}
