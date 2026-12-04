@@ -61,6 +61,7 @@ type Server struct {
 
 	loginLimiter limits.PerIP
 	locks        ownerLocks
+	blockLists   blockCache
 	mu           sync.Mutex
 	all          map[*session]struct{} // every live session, for shutdown
 	wg           sync.WaitGroup
@@ -73,7 +74,7 @@ func New(cfg *config.Holder, cs *certs.Store, a auth.Authenticator, rs roster.St
 	s := &Server{Config: cfg, Certs: cs, Auth: a, Roster: rs, Log: log, UserData: userdata.NewMemory(), OfflineStore: offline.NewMemory(), NegotiationTimeout: 60 * time.Second,
 		all: map[*session]struct{}{}}
 	s.locks.seed = maphash.MakeSeed()
-	s.Router = &router.Router{Table: router.NewTable(), Local: s, IsLocal: s.isLocal}
+	s.Router = &router.Router{Table: router.NewTable(), Local: s, IsLocal: s.isLocal, OnMessage: s.onMessageDelivered}
 	return s
 }
 

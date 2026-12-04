@@ -183,6 +183,11 @@ func TestOwnPresenceShared(t *testing.T) {
 		t.Fatalf("a1 unavailable echo: %v %v", p, err)
 	}
 	a1.Send(`<presence/>`) // available again: a1 is re-told that a2 is available
+	if _, err = a1.Expect(func(e *xmlstream.Element) bool {
+		return e.Local == "presence" && e.Attr("from") == "alice@example.com/one" && e.Attr("type") == ""
+	}); err != nil {
+		t.Fatalf("a1 available again: %v", err)
+	}
 	a2.Close()
 	p, err = a1.Expect(func(e *xmlstream.Element) bool {
 		return e.Local == "presence" && e.Attr("from") == "alice@example.com/two" && e.Attr("type") == "unavailable"

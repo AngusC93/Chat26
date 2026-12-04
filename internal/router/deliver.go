@@ -16,6 +16,10 @@ type Local interface {
 	// Offline handles a chat or normal message for a local user with no
 	// available resource: it stores it or bounces it (XEP-0160).
 	Offline(s *stanza.Stanza)
+	// Allow is asked before anything is delivered to a local account. It
+	// returns false, after bouncing s if appropriate, when the recipient
+	// blocks the sender (XEP-0191).
+	Allow(s *stanza.Stanza) bool
 }
 
 // Remote sends stanzas to other domains (s2s). A nil Remote makes every
@@ -38,6 +42,9 @@ type Router struct {
 	IsLocal func(domain string) bool
 	// Dropped counts delivery failures caused by full queues.
 	Dropped obs.Counter
+	// OnMessage, if set, is called after a message is delivered to local
+	// sessions (for carbons, XEP-0280).
+	OnMessage func(s *stanza.Stanza)
 }
 
 // Route delivers s. s.To must be set; stanzas without 'to' are handled by the
@@ -52,6 +59,9 @@ func (r *Router) Route(s *stanza.Stanza) {
 		if cond != "" {
 			r.Bounce(s, cond)
 		}
+		return
+	}
+	if to.Local() != "" && !r.Local.Allow(s) {
 		return
 	}
 	switch {
@@ -76,7 +86,9 @@ func (r *Router) toBare(s *stanza.Stanza) {
 			r.deliverAvailable(s) // silently dropped if nobody is online
 			return
 		}
-		if !r.deliverAvailable(s) && s.Type != "headline" {
+		if r.deliverAvailable(s) {
+			r.messageDelivered(s)
+		} else if s.Type != "headline" {
 			r.Local.Offline(s)
 		}
 	case "presence":
@@ -98,7 +110,9 @@ func (r *Router) toFull(s *stanza.Stanza) {
 			r.Local.Account(s) // subscription states are bare-JID business
 			return
 		}
-		r.deliver(sess, s)
+		if r.deliver(sess, s) && s.Name == "message" {
+			r.messageDelivered(s)
+		}
 		return
 	}
 	switch s.Name {
@@ -116,6 +130,12 @@ func (r *Router) toFull(s *stanza.Stanza) {
 		}
 	case "iq":
 		r.Bounce(s, stanza.ServiceUnavailable)
+	}
+}
+
+func (r *Router) messageDelivered(s *stanza.Stanza) {
+	if r.OnMessage != nil {
+		r.OnMessage(s)
 	}
 }
 

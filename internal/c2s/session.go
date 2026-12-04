@@ -92,7 +92,9 @@ type session struct {
 	rosterRequested atomic.Bool
 	lastPresence    atomic.Pointer[stanza.Stanza]
 
-	offlineDone atomic.Bool // stored messages were delivered to this session
+	carbons            atomic.Bool // XEP-0280 enabled
+	blocklistRequested atomic.Bool // XEP-0191: gets block/unblock pushes
+	offlineDone        atomic.Bool // stored messages were delivered to this session
 
 	directedMu sync.Mutex
 	directed   map[string]jid.JID // directed presence targets (RFC 6121 §4.6)
@@ -557,7 +559,15 @@ func (ss *session) onStanza(tok *xmlstream.Token, start time.Time) error {
 		}
 		ss.noteDirected(st)
 	}
+	if !st.To.Bare().Equal(ss.jid.Bare()) && srv.blocks(ss.jid.Bare(), st.To) {
+		ss.refuseBlocked(st)
+		srv.Metrics.Ingress.Since(start)
+		return nil
+	}
 	srv.Router.Route(st)
+	if st.Name == "message" {
+		ss.sentCarbons(st)
+	}
 	srv.Metrics.Ingress.Since(start)
 	return nil
 }
