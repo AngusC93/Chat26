@@ -18,6 +18,7 @@ import (
 	"xmppd/internal/certs"
 	"xmppd/internal/config"
 	"xmppd/internal/roster"
+	"xmppd/internal/upload"
 	"xmppd/internal/xmlstream"
 	"xmppd/internal/xmpptest"
 )
@@ -44,6 +45,7 @@ func newEnv(t *testing.T) *env {
 	}
 	rt := config.Defaults("example.com")
 	rt.Limits.LoginRatePerIP = 1000
+	rt.FileTransfer.StoragePath = t.TempDir()
 	holder, err := config.NewHolder(1, rt)
 	if err != nil {
 		t.Fatal(err)
@@ -55,6 +57,7 @@ func newEnv(t *testing.T) *env {
 	a := auth.NewStatic("alice", "alice-pw", "bob", "bob-pw")
 	srv := c2s.New(holder, store, a, roster.NewMemory(), log)
 	srv.NegotiationTimeout = 3 * time.Second
+	srv.Upload = upload.New(holder, upload.NewMemory(), "", log)
 
 	e := &env{srv: srv, ca: ca}
 	listen := func(direct bool) string {
@@ -75,6 +78,7 @@ func newEnv(t *testing.T) *env {
 	hs := &http.Server{Handler: srv.HTTPHandler(), ErrorLog: slog.NewLogLogger(log.Handler(), slog.LevelDebug)}
 	go hs.Serve(tls.NewListener(hl, store.ServerConfig("http/1.1")))
 	e.wsURL = "wss://" + hl.Addr().String() + "/xmpp-websocket"
+	srv.Upload.BaseURL = "https://" + hl.Addr().String()
 	t.Cleanup(func() {
 		hs.Close()
 		srv.Shutdown(2 * time.Second)

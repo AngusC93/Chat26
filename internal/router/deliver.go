@@ -48,11 +48,19 @@ type Router struct {
 	// OnPresence, if set, sees every available and unavailable presence
 	// addressed to a local account, delivered or not (for PEP, XEP-0163).
 	OnPresence func(s *stanza.Stanza)
+	// Filter, if set, refuses stanzas before routing: they are bounced
+	// with not-allowed and FilterText (the file-transfer switch).
+	Filter     func(s *stanza.Stanza) bool
+	FilterText string
 }
 
 // Route delivers s. s.To must be set; stanzas without 'to' are handled by the
 // sender's session first (RFC 6120 §10.3).
 func (r *Router) Route(s *stanza.Stanza) {
+	if r.Filter != nil && r.Filter(s) {
+		r.BounceText(s, stanza.NotAllowed, r.FilterText)
+		return
+	}
 	to := s.To
 	if !r.IsLocal(to.Domain()) {
 		cond := stanza.RemoteServerNotFound
@@ -175,8 +183,11 @@ func (r *Router) deliver(sess Session, s *stanza.Stanza) bool {
 }
 
 // Bounce returns an error to the sender, unless that would loop.
-func (r *Router) Bounce(s *stanza.Stanza, condition string) {
-	e := s.ErrorReply(s.To, stanza.ErrorType(condition), condition, "")
+func (r *Router) Bounce(s *stanza.Stanza, condition string) { r.BounceText(s, condition, "") }
+
+// BounceText is Bounce with an explanation.
+func (r *Router) BounceText(s *stanza.Stanza, condition, text string) {
+	e := s.ErrorReply(s.To, stanza.ErrorType(condition), condition, text)
 	if e == nil || s.From.IsZero() {
 		return
 	}

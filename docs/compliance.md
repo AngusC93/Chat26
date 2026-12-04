@@ -14,9 +14,9 @@ Status key: `todo` · `wip` · `done` (meaning a test or compliance-tester resul
 | TLS | RFC 7590 | ✓ | ✓ | done | TLS 1.3 only on every port, c2s and s2s, tested (TLS 1.2 refused). Peer names checked per RFC 9525 / RFC 6120 §13.7.2: DNS-ID, SRV-ID, XmppAddr. Certificates with only the serverAuth usage are accepted from connecting servers |
 | Direct TLS | XEP-0368 | – | ✓ | done | c2s (ALPN `xmpp-client`) and s2s (ALPN `xmpp-server`, `_xmpps-server` SRV records preferred at equal priority) |
 | Feature discovery | XEP-0030 | ✓ | ✓ | wip | Server and account disco#info/#items. Features are added as modules land |
-| Feature broadcasts | XEP-0115 | – | ✓ | todo | The server caches caps for +notify |
+| Feature broadcasts | XEP-0115 | – | ✓ | done | The server asks one client per caps hash, verifies the sha-1 hash (XEP-0115 §5.1, checked against the spec's examples) and caches the features; queried over s2s for remote contacts |
 | Server extensibility | XEP-0114 | ✓ | ✓ | todo | |
-| Event publishing | XEP-0163 | – | ✓ | todo | Full PubSub on user JIDs is desirable |
+| Event publishing | XEP-0163 | – | ✓ | done | Auto-create, publish-options (precondition-not-met), items, retract, create, owner configure/delete/purge; presence/open/roster/whitelist access; +notify filtering and last-item on presence; tested locally, across two servers and with Prosody in both directions. Explicit subscriptions are not supported |
 
 ## Web
 
@@ -29,18 +29,18 @@ Status key: `todo` · `wip` · `done` (meaning a test or compliance-tester resul
 
 | Feature | Spec | Server | Adv. Server | Status | Notes |
 |---|---|---|---|---|---|
-| Core features | RFC 6121 | ✓ | ✓ | wip | Done: §8 delivery rules, roster get/set/push, and presence between the user's own resources, including the echo to the sending resource (§4.2.2, §4.5.2). To do: subscriptions, contact presence, probes, offline storage (phase 5) |
-| User avatar compatibility | XEP-0398, XEP-0153 | – | ✓ | todo | Interacts with the LDAP `jpegPhoto` mapping |
-| vcard-temp | XEP-0054 | ✓ | ✓ | todo | LDAP-backed; mapped fields are read-only |
-| Outbound message sync | XEP-0280 | ✓ | ✓ | todo | |
-| User blocking | XEP-0191 | – | ✓ | todo | |
+| Core features | RFC 6121 | ✓ | ✓ | done | §8 delivery rules; roster get/set/push; subscription state machine with stored pending requests; probes; contact and directed presence; roster removal cancels both directions. Tested locally, across two servers and with Prosody. Pre-approval (§3.4) is not offered |
+| User avatar compatibility | XEP-0398, XEP-0153 | – | ✓ | wip | Directory photos are served as XEP-0084 avatars and in the vCard, with the XEP-0153 hash added to presence. To do: converting a user-published PEP avatar into the vCard when the directory has no photo |
+| vcard-temp | XEP-0054 | ✓ | ✓ | done | User vCards merged with fields mapped from LDAP, which are read-only |
+| Outbound message sync | XEP-0280 | ✓ | ✓ | done | Sent and received carbons; private, no-copy and chat-state-only messages excluded; tested with Prosody |
+| User blocking | XEP-0191 | – | ✓ | done | JID, bare, domain and domain/resource items; pushes; presence on block/unblock; tested over federation |
 | Group chat | XEP-0045, XEP-0249 | ✓ | ✓ | todo | XEP-0249 invites pass through unchanged |
 | Advanced group chat | XEP-0048, XEP-0313 (MUC), XEP-0402 (+`#compat`), XEP-0410 | – | ✓ | todo | Advertise `urn:xmpp:bookmarks:1#compat` and convert legacy bookmarks |
-| Private data via PubSub | XEP-0223 | – | ✓ | todo | |
-| Private XML storage | XEP-0049 | – | ✓ | todo | Legacy bookmarks only |
+| Private data via PubSub | XEP-0223 | – | ✓ | done | Whitelist access with publish-options |
+| Private XML storage | XEP-0049 | – | ✓ | done | Any non-reserved namespace; not yet synchronised with XEP-0402 bookmarks |
 | Stream management | XEP-0198 | – | ✓ | todo | Also required by the Mobile category |
 | History storage / retrieval | XEP-0313 | – | ✓ | todo | |
-| File upload | XEP-0363 | ✓ | ✓ | todo | **Exception:** while `file_transfer.enabled = false` the server is knowingly not IM-compliant |
+| File upload | XEP-0363 | ✓ | ✓ | done | `upload.<domain>`; HMAC-signed, expiring slot URLs; size and quota limits. **Exception:** while `file_transfer.enabled = false` the server is knowingly not IM-compliant |
 
 Direct file transfer (XEP-0234/0261) is **client-only**. Blocking it server-side when file transfer is
 disabled does not affect server compliance.

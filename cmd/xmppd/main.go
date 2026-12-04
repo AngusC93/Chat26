@@ -14,6 +14,7 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"net"
 	"os"
 	"os/signal"
 	"strings"
@@ -31,6 +32,7 @@ import (
 	"xmppd/internal/roster"
 	"xmppd/internal/s2s"
 	"xmppd/internal/storage"
+	"xmppd/internal/upload"
 )
 
 func main() {
@@ -130,6 +132,7 @@ func serve(ctx context.Context, boot *config.Bootstrap, pool *pgxpool.Pool, stor
 	srv := c2s.New(holder, cs, authn, roster.Merged{Store: storage.NewRosterStore(pool), Shared: dir}, slog.Default())
 	srv.UserData, srv.Directory, srv.OfflineStore = storage.NewUserDataStore(pool), dir, storage.NewOfflineStore(pool)
 	srv.PEP = storage.NewPEPStore(pool)
+	srv.Upload = upload.New(holder, storage.NewUploadStore(pool), uploadBaseURL(holder), slog.Default().With("component", "upload"))
 	syncer := &directory.Syncer{Dir: dir, Source: authn, Config: holder, Log: slog.Default().With("component", "directory"),
 		OnChange: func(ch directory.Changes) {
 			for _, l := range ch.Removed {
@@ -182,7 +185,7 @@ func serve(ctx context.Context, boot *config.Bootstrap, pool *pgxpool.Pool, stor
 	stats := admin.NewCollector(admin.Sources{
 		Ingress: &srv.Metrics.Ingress, Egress: &srv.Metrics.Egress, Sessions: &srv.Metrics.Sessions,
 		Logins: &srv.Metrics.Logins, AuthFailures: &srv.Metrics.Failures, Dropped: &srv.Router.Dropped,
-		Federation: &fed.Metrics,
+		Federation: &fed.Metrics, Transfer: srv.TransferFilter, Upload: srv.Upload,
 	}, holder, pool, admin.DefaultChecks(pool, authn, cs, holder))
 	go stats.Run(ctx)
 
@@ -350,4 +353,20 @@ func newLogger(l config.LogBootstrap) *slog.Logger {
 		return slog.New(slog.NewTextHandler(os.Stderr, opts))
 	}
 	return slog.New(slog.NewJSONHandler(os.Stderr, opts))
+}
+
+// uploadBaseURL is file_transfer.public_url, or https://<first domain>:<HTTPS port>.
+func uploadBaseURL(h *config.Holder) string {
+	rt := h.Load()
+	if rt.FileTransfer.PublicURL != "" {
+		return rt.FileTransfer.PublicURL
+	}
+	host := "localhost"
+	if len(rt.Server.Domains) > 0 {
+		host = rt.Server.Domains[0]
+	}
+	if _, port, err := net.SplitHostPort(h.Started().Server.Listeners.HTTPS); err == nil && port != "443" && port != "" {
+		host = net.JoinHostPort(host, port)
+	}
+	return "https://" + host
 }

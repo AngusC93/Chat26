@@ -100,6 +100,7 @@ type FileTransferConfig struct {
 	QuotaBytes   int64    `json:"quota_bytes" label:"Quota per user" unit:"bytes" help:"0 for unlimited."`
 	SlotTTL      Duration `json:"slot_ttl" label:"Upload slot lifetime"`
 	StoragePath  string   `json:"storage_path" reload:"restart" label:"Storage directory"`
+	PublicURL    string   `json:"public_url" label:"Public URL" help:"https:// address clients use for uploads and downloads, e.g. https://chat.example.com. Empty: the first domain and the HTTPS listener's port."`
 }
 
 type LDAPConfig struct {

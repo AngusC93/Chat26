@@ -16,6 +16,7 @@ import (
 	"xmppd/internal/directory"
 	"xmppd/internal/offline"
 	"xmppd/internal/pep"
+	"xmppd/internal/upload"
 	"xmppd/internal/userdata"
 
 	"xmppd/internal/auth"
@@ -52,6 +53,10 @@ type Server struct {
 	OfflineStore offline.Store
 	// PEP stores personal eventing nodes (XEP-0163).
 	PEP pep.Store
+	// Upload is the HTTP upload service; nil disables it.
+	Upload *upload.Service
+	// TransferFilter blocks peer-to-peer file transfer while transfer is off.
+	TransferFilter *upload.Filter
 	// Directory is the synced LDAP data; nil without one (tests).
 	Directory *directory.Directory
 	Router    *router.Router
@@ -83,10 +88,17 @@ func New(cfg *config.Holder, cs *certs.Store, a auth.Authenticator, rs roster.St
 	s.locks.seed = maphash.MakeSeed()
 	s.Router = &router.Router{Table: router.NewTable(), Local: s, IsLocal: s.isLocal, OnMessage: s.onMessageDelivered,
 		OnPresence: s.onPresenceSeen}
+	s.TransferFilter = &upload.Filter{Config: cfg}
+	s.Router.Filter, s.Router.FilterText = s.TransferFilter.Block, upload.Disabled
 	return s
 }
 
 func (s *Server) isLocal(domain string) bool {
+	return s.servesDomain(domain) || s.uploadHost(domain)
+}
+
+// servesDomain reports whether domain is one of the XMPP domains.
+func (s *Server) servesDomain(domain string) bool {
 	return slices.Contains(s.Config.Load().Server.Domains, domain)
 }
 
@@ -116,6 +128,9 @@ func (s *Server) HTTPHandler() http.Handler {
 	mux.HandleFunc("GET /xmpp-websocket", s.serveWebSocket)
 	mux.HandleFunc("GET /.well-known/host-meta", s.serveHostMeta)
 	mux.HandleFunc("GET /.well-known/host-meta.json", s.serveHostMeta)
+	if s.Upload != nil {
+		mux.Handle("/upload/", s.Upload.Handler())
+	}
 	return mux
 }
 

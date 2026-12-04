@@ -820,3 +820,28 @@ func TestFederatedPEP(t *testing.T) {
 		t.Fatal("alice's server never asked for bob's caps")
 	}
 }
+
+// TestFileTransferBlockedOverFederation: with transfer off on b only,
+// peer-to-peer transfer arriving over s2s is bounced by b; a call passes.
+func TestFileTransferBlockedOverFederation(t *testing.T) {
+	f := newFixture(t)
+	a := f.newNode(t, "a.example", nil, nil)
+	b := f.newNode(t, "b.example", nil, nil)
+	a.route(t, b, false)
+	b.route(t, a, false)
+	b.update(t, func(rt *config.Runtime) { rt.FileTransfer.Enabled = false })
+	alice := a.connect(t, "alice", "laptop")
+	bob := b.connect(t, "bob", "phone")
+	alice.Send(`<presence/>`)
+	bob.Send(`<presence/>`)
+
+	alice.Send(`<iq type='set' to='bob@b.example/phone' id='s5'><query xmlns='http://jabber.org/protocol/bytestreams' sid='x'/></iq>`)
+	r, err := alice.Expect(errorReply("s5"))
+	if err != nil || errorCondition(r) != "not-allowed" || !strings.Contains(r.String(), "disabled by the administrator") {
+		t.Fatalf("bytestreams: %v %v", r, err)
+	}
+	alice.Send(`<iq type='set' to='bob@b.example/phone' id='call'><jingle xmlns='urn:xmpp:jingle:1' action='session-initiate' sid='c'><content creator='initiator' name='v'><description xmlns='urn:xmpp:jingle:apps:rtp:1' media='audio'/></content></jingle></iq>`)
+	if _, err := bob.Expect(func(e *xmlstream.Element) bool { return e.Attr("id") == "call" }); err != nil {
+		t.Fatalf("call: %v", err)
+	}
+}
