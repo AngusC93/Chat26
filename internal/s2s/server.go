@@ -15,6 +15,7 @@ import (
 	"errors"
 	"log/slog"
 	"net"
+	"net/netip"
 	"slices"
 	"sort"
 	"strings"
@@ -23,6 +24,7 @@ import (
 
 	"xmppd/internal/certs"
 	"xmppd/internal/config"
+	"xmppd/internal/limits"
 	"xmppd/internal/obs"
 	"xmppd/internal/router"
 	"xmppd/internal/stanza"
@@ -71,6 +73,8 @@ type Server struct {
 	Log      *slog.Logger
 	Resolver *Resolver
 	Verifier *Verifier
+	// Bans, if set, refuses connections from banned addresses.
+	Bans *limits.Bans
 	// Dial opens TCP connections; tests replace it.
 	Dial func(ctx context.Context, network, addr string) (net.Conn, error)
 
@@ -355,6 +359,12 @@ func (s *Server) ServeTCP(l net.Listener, directTLS bool) error {
 				continue
 			}
 			return err
+		}
+		if s.Bans != nil {
+			if ap, err := netip.ParseAddrPort(c.RemoteAddr().String()); err == nil && s.Bans.IP(ap.Addr()) != nil {
+				c.Close()
+				continue
+			}
 		}
 		go s.handleIn(c, directTLS)
 	}

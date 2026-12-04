@@ -26,7 +26,7 @@ viewer   = ["engineering"]     # carol
 key_file = "@DIR@/deploy/dev/secrets.key"
 
 [break_glass]
-socket = "/tmp/xmppd-dev-admin.sock"
+enabled = false
 
 [log]
 level  = "info"

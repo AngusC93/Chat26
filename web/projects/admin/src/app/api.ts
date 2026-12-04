@@ -76,6 +76,17 @@ export interface Room {
 }
 
 /** JSON Schema node, with the server's x- annotations (GET /api/v1/config/schema). */
+export interface XmppSession {
+  jid: string; ip: string; transport: 'tcp' | 'websocket'; available: boolean; priority: number;
+  state: 'active' | 'inactive' | 'waiting'; stream_management: boolean; resumable: boolean; unacked: number;
+  carbons: boolean; connected_for: string;
+}
+export interface Ban { id: number; kind: 'ip' | 'account'; target: string; reason: string; by: string; created: string; expires?: string; }
+export interface NewBan { kind: 'ip' | 'account'; target: string; reason: string; duration: string; }
+export interface Report {
+  id: number; reporter: string; reported: string; reason: 'spam' | 'abuse' | 'other'; text?: string; messages: string[];
+  created: string; resolved?: string; resolved_by?: string;
+}
 export interface SchemaNode {
   type?: string | string[];
   title?: string;
@@ -174,6 +185,25 @@ export class Api {
   }
   kickOccupant(jid: string, nick: string, reason: string): Observable<void> {
     return this.http.post<void>(`${this.base}/rooms/${encodeURIComponent(jid)}/occupants/${encodeURIComponent(nick)}/kick`, { reason });
+  }
+  sessions(): Observable<XmppSession[]> {
+    return this.http.get<{ sessions: XmppSession[] }>(`${this.base}/sessions`).pipe(map((r) => r.sessions));
+  }
+  kickSession(jid: string, reason: string): Observable<void> {
+    return this.http.delete<void>(`${this.base}/sessions/${encodeURIComponent(jid)}`, { body: { reason } });
+  }
+  signOutUser(bare: string, reason: string): Observable<{ sessions_ended: number }> {
+    return this.http.post<{ sessions_ended: number }>(`${this.base}/users/${encodeURIComponent(bare)}/sign-out`, { reason });
+  }
+  bans(): Observable<Ban[]> { return this.http.get<{ bans: Ban[] }>(`${this.base}/bans`).pipe(map((r) => r.bans)); }
+  addBan(b: NewBan): Observable<Ban> { return this.http.post<Ban>(`${this.base}/bans`, b); }
+  removeBan(id: number, reason: string): Observable<void> { return this.http.delete<void>(`${this.base}/bans/${id}`, { body: { reason } }); }
+  reports(all: boolean): Observable<Report[]> {
+    return this.http.get<{ reports: Report[] }>(`${this.base}/reports`, { params: { state: all ? 'all' : 'open' } }).pipe(map((r) => r.reports));
+  }
+  resolveReport(id: number): Observable<void> { return this.http.post<void>(`${this.base}/reports/${id}/resolve`, null); }
+  broadcast(text: string): Observable<{ recipients: number }> {
+    return this.http.post<{ recipients: number }>(`${this.base}/broadcast`, { text });
   }
   logout(): Observable<{ logout_url: string }> { return this.http.post<{ logout_url: string }>('/auth/logout', null); }
 }

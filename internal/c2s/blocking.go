@@ -138,6 +138,7 @@ func (srv *Server) blockingIQ(st *stanza.Stanza, child *xmlstream.Element) {
 		return
 	}
 	var items []jid.JID
+	var reports []pendingReport
 	for _, it := range child.Elements() {
 		if it.Local != "item" || it.Space != nsBlocking {
 			continue
@@ -148,6 +149,11 @@ func (srv *Server) blockingIQ(st *stanza.Stanza, child *xmlstream.Element) {
 			return
 		}
 		items = append(items, j)
+		if child.Local == "block" {
+			if r, ok := parseReport(j, it); ok {
+				reports = append(reports, r)
+			}
+		}
 	}
 	if child.Local == "block" && len(items) == 0 {
 		srv.replyError(st, stanza.BadRequest) // §3.3: block needs at least one item
@@ -221,6 +227,9 @@ func (srv *Server) blockingIQ(st *stanza.Stanza, child *xmlstream.Element) {
 			"id", "push-"+newID()[:10], "to", ss.jid.String()).Add(push)))
 	}
 
+	if len(reports) > 0 {
+		go srv.fileReports(user, reports)
+	}
 	// Presence: a newly blocked contact sees the user go offline; an
 	// unblocked one gets current presence back.
 	for _, j := range changed {

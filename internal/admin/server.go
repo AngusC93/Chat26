@@ -23,6 +23,8 @@ import (
 
 	"xmppd/internal/certs"
 	"xmppd/internal/config"
+	"xmppd/internal/limits"
+	"xmppd/internal/reports"
 	"xmppd/internal/storage"
 )
 
@@ -49,8 +51,13 @@ type Options struct {
 	DirectoryData *directory.Directory
 	// Rooms is the group chat service; nil in tests.
 	Rooms Rooms
-	Stats *Collector
-	Log   *slog.Logger
+	// XMPP is the client service, Bans its ban list and Reports the abuse
+	// reports users file; nil when not running.
+	XMPP    XMPP
+	Bans    *limits.Bans
+	Reports reports.Store
+	Stats   *Collector
+	Log     *slog.Logger
 	// UI is the built admin UI. Nil serves a page explaining how to build it.
 	UI fs.FS
 }
@@ -85,6 +92,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /auth/login", s.handleLogin)
 	mux.HandleFunc("GET /auth/callback", s.handleCallback)
 	mux.HandleFunc("POST /auth/logout", s.handleLogout)
+	if s.Boot.BreakGlass.Enabled {
+		mux.HandleFunc("GET /auth/break-glass", s.handleBreakGlassPage)
+		mux.HandleFunc("POST /auth/break-glass", s.handleBreakGlass)
+	} else {
+		mux.HandleFunc("/auth/break-glass", http.NotFound) // not the UI's fallback page
+	}
 
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok\n")) })
 	mux.HandleFunc("GET /readyz", s.handleReady)
@@ -136,6 +149,15 @@ func (s *Server) routes() []route {
 		{"GET", "/api/v1/rooms/{jid}", RoleViewer, s.getRoom},
 		{"DELETE", "/api/v1/rooms/{jid}", RoleOperator, s.destroyRoom},
 		{"POST", "/api/v1/rooms/{jid}/occupants/{nick}/kick", RoleOperator, s.kickOccupant},
+		{"GET", "/api/v1/sessions", RoleViewer, s.listSessions},
+		{"DELETE", "/api/v1/sessions/{jid}", RoleOperator, s.kickSession},
+		{"POST", "/api/v1/users/{jid}/sign-out", RoleOperator, s.signOutUser},
+		{"GET", "/api/v1/bans", RoleViewer, s.listBans},
+		{"POST", "/api/v1/bans", RoleOperator, s.addBan},
+		{"DELETE", "/api/v1/bans/{id}", RoleOperator, s.removeBan},
+		{"GET", "/api/v1/reports", RoleOperator, s.listReports},
+		{"POST", "/api/v1/reports/{id}/resolve", RoleOperator, s.resolveReport},
+		{"POST", "/api/v1/broadcast", RoleOperator, s.broadcast},
 	}
 }
 

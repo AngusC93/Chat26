@@ -31,12 +31,31 @@ type Runtime struct {
 	MAM          MAMConfig          `json:"mam" label:"Message archive" help:"Server-side message history (XEP-0313)."`
 	Stream       StreamConfig       `json:"stream" label:"Sessions" help:"Stream management, fast reconnects and client state indication."`
 	Web          WebConfig          `json:"web" label:"Web clients" help:"Browser clients and embedding."`
+	Components   []ComponentConfig  `json:"components" label:"External components" help:"Services that connect to this server as a subdomain (XEP-0114), such as gateways and bots. Needs the component listener."`
 	MOTD         string             `json:"motd" label:"Message of the day" help:"Shown to users when they sign in. Leave empty for none." format:"multiline"`
 }
 
 type ServerConfig struct {
 	Domains   []string        `json:"domains" reload:"restart" label:"Domains" help:"XMPP domains this server hosts, e.g. chat.example.com. The first is the default."`
 	Listeners ListenersConfig `json:"listeners" reload:"restart" label:"Listeners" help:"host:port addresses. Leave empty to disable a listener."`
+	// Admins may run admin commands from an XMPP client (XEP-0133).
+	Admins   []string      `json:"admins" label:"XMPP administrators" help:"Accounts (bare JIDs) that may run admin commands from a chat client, such as announcements and ending sessions. Everything they do is in the audit log."`
+	Contacts ContactConfig `json:"contacts" label:"Contact addresses" help:"Published to clients and other servers (XEP-0157). Use mailto:, xmpp: or https: addresses."`
+}
+
+// ContactConfig lists the addresses published with XEP-0157.
+type ContactConfig struct {
+	Abuse    []string `json:"abuse" label:"Abuse"`
+	Admin    []string `json:"admin" label:"Administrators"`
+	Feedback []string `json:"feedback" label:"Feedback"`
+	Security []string `json:"security" label:"Security"`
+	Support  []string `json:"support" label:"Support"`
+}
+
+// Fields returns the XEP-0157 form fields with their addresses.
+func (c ContactConfig) Fields() [][2]any {
+	return [][2]any{{"abuse-addresses", c.Abuse}, {"admin-addresses", c.Admin}, {"feedback-addresses", c.Feedback},
+		{"security-addresses", c.Security}, {"support-addresses", c.Support}}
 }
 
 // ListenersConfig holds listen addresses; an empty string disables a listener.
@@ -46,6 +65,16 @@ type ListenersConfig struct {
 	S2S          string `json:"s2s" label:"Servers (STARTTLS)" help:"Usually :5269."`
 	S2SDirectTLS string `json:"s2s_direct_tls" label:"Servers (Direct TLS)" help:"Usually :5270."`
 	HTTPS        string `json:"https" label:"HTTPS" help:"WebSocket, file upload and host-meta, usually :5443 or :443."`
+	// Component is the external component listener (XEP-0114). Its streams
+	// are not encrypted, so it should listen on loopback.
+	Component string `json:"component" label:"External components" help:"XEP-0114, usually 127.0.0.1:5347. Not encrypted: keep it on loopback or a private network."`
+}
+
+// ComponentConfig is an external component (XEP-0114): a service that
+// connects in, authenticates with a shared secret, and serves a domain.
+type ComponentConfig struct {
+	Domain string `json:"domain" key:"true" label:"Domain" help:"The component's address, usually a subdomain such as gateway.example.com."`
+	Secret Secret `json:"secret" label:"Shared secret" help:"The component authenticates with this. Use a long random value."`
 }
 
 type TLSConfig struct {
@@ -226,8 +255,21 @@ func (r *Runtime) Validate() error {
 			add("server.domains: %q is not a normalised domain", d)
 		}
 	}
+	for _, a := range r.Server.Admins {
+		if j, err := jid.Parse(a); err != nil || !j.IsBare() || j.Local() == "" {
+			add("server.admins: %q is not a bare JID", a)
+		}
+	}
+	for _, f := range r.Server.Contacts.Fields() {
+		for _, u := range f[1].([]string) {
+			p, err := url.Parse(u)
+			if err != nil || (p.Scheme != "mailto" && p.Scheme != "xmpp" && p.Scheme != "https" && p.Scheme != "http") {
+				add("server.contacts: %q must be a mailto:, xmpp: or https: address", u)
+			}
+		}
+	}
 	l := r.Server.Listeners
-	for name, addr := range map[string]string{"c2s": l.C2S, "c2s_direct_tls": l.C2SDirectTLS, "s2s": l.S2S, "s2s_direct_tls": l.S2SDirectTLS, "https": l.HTTPS} {
+	for name, addr := range map[string]string{"c2s": l.C2S, "c2s_direct_tls": l.C2SDirectTLS, "s2s": l.S2S, "s2s_direct_tls": l.S2SDirectTLS, "https": l.HTTPS, "component": l.Component} {
 		if addr == "" {
 			continue
 		}
@@ -237,6 +279,21 @@ func (r *Runtime) Validate() error {
 	}
 	if l.C2S == "" && l.C2SDirectTLS == "" && l.HTTPS == "" {
 		add("server.listeners: no client listener is enabled")
+	}
+	seenComp := map[string]bool{}
+	for _, c := range r.Components {
+		j, err := jid.Parse(c.Domain)
+		switch {
+		case err != nil || !j.IsDomain() || j.String() != c.Domain:
+			add("components: %q is not a normalised domain", c.Domain)
+		case slices.Contains(r.Server.Domains, c.Domain) || slices.ContainsFunc(r.Server.Domains, func(d string) bool { return r.MUC.Host(d) == c.Domain }):
+			add("components: %q is already served by this server (a domain or the group chat service)", c.Domain)
+		case seenComp[c.Domain]:
+			add("components: %q is listed twice", c.Domain)
+		case !c.Secret.IsSet():
+			add("components[%s].secret: a shared secret is required", c.Domain)
+		}
+		seenComp[c.Domain] = true
 	}
 	for i, c := range r.TLS.Certificates {
 		if c.CertFile == "" || c.KeyFile == "" {

@@ -77,7 +77,7 @@ func flatten(r *Runtime) map[string]any {
 		case nil:
 		case []any:
 			if len(x) > 0 {
-				out[path] = x
+				out[path] = hideSecrets(x)
 			}
 		case map[string]any:
 			if slices.Contains(secrets, path) {
@@ -131,4 +131,31 @@ func isRestartPath(p string) bool {
 		}
 	}
 	return false
+}
+
+// hideSecrets replaces sealed secrets inside list values (which diffs show
+// whole) with the set/unset labels, so ciphertext never appears in a diff.
+func hideSecrets(v any) any {
+	switch x := v.(type) {
+	case []any:
+		out := make([]any, len(x))
+		for i, e := range x {
+			out[i] = hideSecrets(e)
+		}
+		return out
+	case map[string]any:
+		if _, ok := x["enc"]; ok {
+			return secretLabel(x)
+		}
+		out := make(map[string]any, len(x))
+		for k, e := range x {
+			if m, ok := e.(map[string]any); ok && len(m) == 0 && k == "secret" {
+				out[k] = SecretUnset
+				continue
+			}
+			out[k] = hideSecrets(e)
+		}
+		return out
+	}
+	return v
 }

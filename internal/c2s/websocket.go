@@ -88,6 +88,11 @@ func (srv *Server) serveWebSocket(w http.ResponseWriter, r *http.Request) {
 		addr = &net.TCPAddr{}
 	}
 	ss := srv.newSession(addr)
+	if !srv.admit(ss.ip) {
+		c.Close(websocket.StatusPolicyViolation, "connection refused")
+		return
+	}
+	defer srv.conns.Release(ss.ip)
 	if !srv.track(ss) {
 		c.Close(websocket.StatusGoingAway, "shutting down")
 		return

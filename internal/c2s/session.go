@@ -107,10 +107,11 @@ func (l *link) write(b []byte) error {
 }
 
 type session struct {
-	srv *Server
-	id  string
-	log *slog.Logger
-	ip  netip.Addr
+	srv     *Server
+	id      string
+	log     *slog.Logger
+	ip      netip.Addr
+	started time.Time
 
 	// ln is the current connection; it changes only on resumption.
 	ln     atomic.Pointer[link]
@@ -158,7 +159,7 @@ func newID() string {
 }
 
 func (srv *Server) newSession(remote net.Addr) *session {
-	ss := &session{srv: srv, id: newID(), lang: "en"}
+	ss := &session{srv: srv, id: newID(), lang: "en", started: time.Now()}
 	ss.ln.Store(newLink())
 	if ap, err := netip.ParseAddrPort(remote.String()); err == nil {
 		ss.ip = ap.Addr().Unmap()
@@ -169,6 +170,11 @@ func (srv *Server) newSession(remote net.Addr) *session {
 
 func (srv *Server) handleTCP(c net.Conn, directTLS bool) {
 	ss := srv.newSession(c.RemoteAddr())
+	if !srv.admit(ss.ip) {
+		c.Close()
+		return
+	}
+	defer srv.conns.Release(ss.ip)
 	if !srv.track(ss) {
 		c.Close()
 		return

@@ -349,7 +349,7 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Path: "/", MaxAge: -1, Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode})
 	var logoutURL string
 	if c, err := r.Cookie(sessionCookie); err == nil {
-		if a, err := s.sessions.Delete(r.Context(), c.Value); err == nil && s.oidc != nil {
+		if a, err := s.sessions.Delete(r.Context(), c.Value); err == nil && s.oidc != nil && a.IDToken != "" {
 			logoutURL = s.oidc.endSessionURL(a.IDToken)
 		}
 	}

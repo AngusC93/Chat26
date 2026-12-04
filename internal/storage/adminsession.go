@@ -109,3 +109,45 @@ func (s *AdminSessionStore) DeleteExpired(ctx context.Context, idle time.Duratio
 	tag, err := s.pool.Exec(ctx, `DELETE FROM admin_sessions WHERE expires_at <= now() OR last_seen_at <= now() - $1::interval`, idle)
 	return tag.RowsAffected(), err
 }
+
+// BreakGlassCode is a one-time admin console sign-in issued from the
+// command line, for when the identity provider is down or misconfigured.
+type BreakGlassCode struct {
+	Role       string
+	Reason     string
+	IssuedBy   string // the local user who ran the command
+	SessionTTL time.Duration
+	Expires    time.Time
+}
+
+// IssueBreakGlass stores a code, audited as admin.break_glass_issued.
+func (s *AdminSessionStore) IssueBreakGlass(ctx context.Context, code string, c BreakGlassCode) error {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO break_glass_codes (code_hash, role, reason, issued_by, session_ttl, expires_at)
+			VALUES ($1, $2, $3, $4, $5, $6)`, hashToken(code), c.Role, c.Reason, c.IssuedBy, c.SessionTTL, c.Expires); err != nil {
+			return err
+		}
+		details, _ := json.Marshal(map[string]any{"role": c.Role, "reason": c.Reason,
+			"expires": c.Expires.UTC(), "session_ttl": c.SessionTTL.String()})
+		return audit(ctx, tx, Actor{Subject: "break-glass", Name: c.IssuedBy}, "admin.break_glass_issued", "", nil, details)
+	})
+}
+
+// RedeemBreakGlass uses up a code. It returns ErrNotFound for an unknown,
+// used or expired code.
+func (s *AdminSessionStore) RedeemBreakGlass(ctx context.Context, code string) (*BreakGlassCode, error) {
+	var c BreakGlassCode
+	err := s.pool.QueryRow(ctx, `
+		DELETE FROM break_glass_codes WHERE code_hash = $1
+		RETURNING role, reason, issued_by, session_ttl, expires_at`, hashToken(code)).
+		Scan(&c.Role, &c.Reason, &c.IssuedBy, &c.SessionTTL, &c.Expires)
+	_, _ = s.pool.Exec(ctx, `DELETE FROM break_glass_codes WHERE expires_at <= now()`)
+	if errors.Is(err, pgx.ErrNoRows) || err == nil && !time.Now().Before(c.Expires) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &c, nil
+}
