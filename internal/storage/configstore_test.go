@@ -7,7 +7,9 @@ import (
 	"errors"
 	"net/netip"
 	"os"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -127,5 +129,82 @@ func TestConfigStore(t *testing.T) {
 	}
 	if n != 3 || actions[2] != "config.rollback" {
 		t.Fatalf("audit = %v", actions)
+	}
+}
+
+func TestWatchSeesChanges(t *testing.T) {
+	pool := testPool(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s := NewConfigStore(pool)
+	s.Channel = "xmppd_config_test_" + randHex(t) // tests share the database
+	got := make(chan int64, 4)
+	go s.Watch(ctx, func(id int64) { got <- id }, func(err error) { t.Log(err) })
+	time.Sleep(200 * time.Millisecond) // let LISTEN start
+
+	v1, err := s.Put(ctx, config.Defaults("example.com"), 0, Actor{Subject: "test"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case id := <-got:
+		if id != v1 {
+			t.Fatalf("notified %d, want %d", id, v1)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no notification")
+	}
+}
+
+func TestAuditAndAdminSessions(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	sessions := NewAdminSessionStore(pool)
+	ip := netip.MustParseAddr("192.0.2.7")
+	err := sessions.Create(ctx, "tok", AdminSession{Subject: "sub-1", Name: `Al "Admin"`, Role: "admin", IP: ip,
+		ExpiresAt: time.Now().Add(time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := sessions.Get(ctx, "tok", time.Hour)
+	if err != nil || a.Subject != "sub-1" || a.Role != "admin" || a.IP != ip {
+		t.Fatalf("get = %+v %v", a, err)
+	}
+	if _, err := sessions.Get(ctx, "other", time.Hour); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unknown token: %v", err)
+	}
+	if _, err := sessions.Delete(ctx, "tok"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sessions.Get(ctx, "tok", time.Hour); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("after logout: %v", err)
+	}
+	_ = sessions.Create(ctx, "old", AdminSession{Subject: "sub-2", Role: "viewer", ExpiresAt: time.Now().Add(-time.Second)})
+	if _, err := sessions.Get(ctx, "old", time.Hour); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("expired session: %v", err)
+	}
+	if n, _ := sessions.DeleteExpired(ctx, time.Hour); n != 1 {
+		t.Fatalf("expired deleted = %d", n)
+	}
+
+	audit := NewAuditStore(pool)
+	if err := audit.Record(ctx, Actor{Subject: "sub-1"}, "certs.reload", "", map[string]int{"n": 1}); err != nil {
+		t.Fatal(err)
+	}
+	all, err := audit.List(ctx, AuditFilter{})
+	if err != nil || len(all) != 4 { // login, logout, login (expired), reload
+		t.Fatalf("list = %d %v", len(all), err)
+	}
+	if all[0].Action != "certs.reload" || string(all[0].After) != `{"n": 1}` {
+		t.Fatalf("newest = %+v %s", all[0], all[0].After)
+	}
+	admin, _ := audit.List(ctx, AuditFilter{Action: "admin."})
+	logins, _ := audit.List(ctx, AuditFilter{Action: "admin.login", Actor: "sub-1"})
+	page, _ := audit.List(ctx, AuditFilter{Before: all[1].ID, Limit: 1})
+	if len(admin) != 3 || len(logins) != 1 || len(page) != 1 || page[0].ID != all[2].ID {
+		t.Fatalf("filters: %d %d %+v", len(admin), len(logins), page)
+	}
+	if logins[0].IP != ip || !strings.Contains(string(logins[0].After), `Al \"Admin\"`) {
+		t.Fatalf("login entry = %+v %s", logins[0], logins[0].After)
 	}
 }

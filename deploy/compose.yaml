@@ -1,6 +1,5 @@
-# Development stack. Services are added as the phases that need them land:
-#   phase 3: dex (OIDC for the admin UI)
-#   phase 4: prosody (federation peer)
+# Development stack. `make dev-up` starts Postgres, OpenLDAP and Dex;
+# `make dev-federation` also starts the Prosody federation peer.
 name: xmppd-dev
 
 services:
@@ -29,11 +28,49 @@ services:
       - "127.0.0.1:1636:636"
     volumes:
       - ./dev/certs:/certs:ro
+    networks:
+      default:
+        aliases: [ldap] # the name in ldap.crt
     healthcheck:
       test: ["CMD-SHELL", "ldapsearch -x -H ldap://localhost -b dc=example,dc=com -D cn=readonly,dc=example,dc=com -w readonly-dev-only uid=alice uid | grep -q 'uid: alice'"]
       interval: 2s
       timeout: 3s
       retries: 60
+
+  # OpenID provider for the admin console, backed by the directory above.
+  # https://localhost:5556/dex (TLS 1.3 only, dev CA).
+  dex:
+    image: ghcr.io/dexidp/dex:v2.46.1
+    command: ["dex", "serve", "/etc/dex/config.yaml"]
+    ports:
+      - "127.0.0.1:5556:5556"
+    volumes:
+      - ./dev/dex/config.yaml:/etc/dex/config.yaml:ro
+      - ./dev/certs:/certs:ro
+    depends_on:
+      openldap:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --no-check-certificate -O /dev/null https://localhost:5556/dex/.well-known/openid-configuration"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # Federation peer: Prosody serving prosody.test, TLS 1.3 only (profile "federation").
+  # Certificates come from `make dev-certs` (deploy/dev/peer, under their own CA).
+  # Ports: 5322 (clients, STARTTLS), 5369 (servers). User: pat / pat-dev-pw.
+  prosody:
+    image: prosodyim/prosody:13.0
+    profiles: [federation]
+    user: prosody
+    entrypoint: ["sh", "-c", "prosodyctl register pat prosody.test pat-dev-pw && exec prosody -F"]
+    ports:
+      - "127.0.0.1:5322:5222"
+      - "127.0.0.1:5369:5269"
+    volumes:
+      - ./dev/prosody/prosody.cfg.lua:/etc/prosody/prosody.cfg.lua:ro
+      - ./dev/peer:/etc/prosody/certs:ro
+      - ./dev/certs/ca.crt:/etc/prosody/xmppd-ca.crt:ro
 
 volumes:
   pgdata:

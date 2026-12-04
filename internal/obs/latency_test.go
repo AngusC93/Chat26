@@ -87,3 +87,21 @@ func BenchmarkRecord(b *testing.B) {
 		}
 	})
 }
+
+func TestCountsSub(t *testing.T) {
+	var h Histogram
+	for i := 0; i < 1000; i++ {
+		h.Record(time.Millisecond)
+	}
+	var a, b, d Counts
+	h.Counts(&a)
+	for i := 0; i < 100; i++ {
+		h.Record(10 * time.Microsecond)
+	}
+	h.Counts(&b)
+	d.Sub(&b, &a)
+	s := d.Summary()
+	if s.Count != 100 || s.Max > 11*time.Microsecond || s.Mean != 10*time.Microsecond {
+		t.Fatalf("window summary = %+v", s)
+	}
+}

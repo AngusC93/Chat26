@@ -60,24 +60,11 @@ func (l *LDAP) Authenticate(ctx context.Context, username, password string) (str
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	conn, err := l.dial(ctx, cfg)
+	conn, err := l.serviceConn(ctx, cfg)
 	if err != nil {
 		return "", fmt.Errorf("%w: %v", ErrTemporary, err)
 	}
 	defer conn.Close()
-	if dl, ok := ctx.Deadline(); ok {
-		conn.SetTimeout(time.Until(dl))
-	}
-
-	if cfg.BindDN != "" {
-		pw, err := l.Secrets.Open(cfg.BindPassword, "ldap.bind_password")
-		if err != nil {
-			return "", fmt.Errorf("%w: service bind password: %v", ErrTemporary, err)
-		}
-		if err := conn.Bind(cfg.BindDN, pw); err != nil {
-			return "", fmt.Errorf("%w: service bind: %v", ErrTemporary, err)
-		}
-	}
 
 	filter := cfg.UserFilter
 	if filter == "" {
@@ -114,9 +101,16 @@ func (l *LDAP) Authenticate(ctx context.Context, username, password string) (str
 	return local, nil
 }
 
-// Test checks connectivity and the service bind, for the admin UI.
-func (l *LDAP) Test(ctx context.Context) error {
-	cfg := l.Config.Load().LDAP
+// Test checks connectivity and the service bind with the active configuration.
+func (l *LDAP) Test(ctx context.Context) error { return l.TestConfig(ctx, l.Config.Load().LDAP) }
+
+// TestConfig checks connectivity and the service bind with cfg, which need
+// not be active yet: the admin UI tests settings before saving them. The bind
+// password must already be sealed.
+func (l *LDAP) TestConfig(ctx context.Context, cfg config.LDAPConfig) error {
+	if len(cfg.URLs) == 0 {
+		return errors.New("no LDAP server URLs are configured")
+	}
 	conn, err := l.dial(ctx, cfg)
 	if err != nil {
 		return err

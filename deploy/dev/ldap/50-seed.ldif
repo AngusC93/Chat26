@@ -1,6 +1,8 @@
 # Development directory: dc=example,dc=com
 # Users: alice, bob, carol (password = <name>-dev-pw); dave is locked.
 # Groups: staff (alice, bob), engineering (bob, carol).
+# Admin console roles (deploy/dev/xmppd.toml.in): xmpp-admins (alice) -> admin,
+# xmpp-operators (bob) -> operator, engineering (bob, carol) -> viewer.
 
 dn: ou=people,dc=example,dc=com
 objectClass: organizationalUnit
@@ -54,3 +56,13 @@ objectClass: groupOfNames
 cn: engineering
 member: uid=bob,ou=people,dc=example,dc=com
 member: uid=carol,ou=people,dc=example,dc=com
+
+dn: cn=xmpp-admins,ou=groups,dc=example,dc=com
+objectClass: groupOfNames
+cn: xmpp-admins
+member: uid=alice,ou=people,dc=example,dc=com
+
+dn: cn=xmpp-operators,ou=groups,dc=example,dc=com
+objectClass: groupOfNames
+cn: xmpp-operators
+member: uid=bob,ou=people,dc=example,dc=com

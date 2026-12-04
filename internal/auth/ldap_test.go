@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"testing"
+	"time"
 
 	"xmppd/internal/config"
 )
@@ -29,7 +30,7 @@ func ldapEnv(t *testing.T, mutate func(*config.LDAPConfig)) *LDAP {
 	if mutate != nil {
 		mutate(&rt.LDAP)
 	}
-	if err := rt.SealSecrets(sealer); err != nil {
+	if err := rt.ResolveSecrets(nil, sealer); err != nil {
 		t.Fatal(err)
 	}
 	h, err := config.NewHolder(1, rt)
@@ -88,5 +89,38 @@ func TestLDAPWrongServiceCredentialsIsTemporary(t *testing.T) {
 	l := ldapEnv(t, func(c *config.LDAPConfig) { c.BindPassword = config.Secret{Plain: "wrong"} })
 	if _, err := l.Authenticate(context.Background(), "alice", "alice-dev-pw"); !errors.Is(err, ErrTemporary) {
 		t.Fatalf("err = %v, want ErrTemporary (misconfiguration must not look like a bad password)", err)
+	}
+}
+
+func TestLDAPSyncSource(t *testing.T) {
+	l := ldapEnv(t, func(c *config.LDAPConfig) {
+		c.GroupBaseDN = "ou=groups,dc=example,dc=com"
+		c.GroupFilter = "(objectClass=groupOfNames)"
+		c.VCardMap = map[string]string{"EMAIL": "mail"}
+	})
+	ctx := context.Background()
+	cfg := l.Config.Load().LDAP
+	users, _, err := l.Users(ctx, cfg, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := map[string]string{}
+	for _, u := range users {
+		names[u.Local] = u.Name
+	}
+	if len(users) != 3 || names["alice"] != "Alice Liddell" || names["dave"] != "" {
+		t.Fatalf("users: %v", names)
+	}
+	groups, err := l.Groups(ctx, cfg)
+	if err != nil || len(groups) != 4 {
+		t.Fatalf("groups: %+v %v", groups, err)
+	}
+	// Nothing changed in the future; dave (disabled) shows as inactive if changed since the seed.
+	if u, _, err := l.Users(ctx, cfg, time.Now().Add(time.Hour)); err != nil || len(u) != 0 {
+		t.Fatalf("incremental: %v %v", u, err)
+	}
+	_, inactive, err := l.Users(ctx, cfg, time.Unix(0, 0))
+	if err != nil || len(inactive) != 1 || inactive[0] != "dave" {
+		t.Fatalf("inactive: %v %v", inactive, err)
 	}
 }

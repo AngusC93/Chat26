@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -23,26 +24,45 @@ var (
 	ErrNotFound = errors.New("storage: not found")
 )
 
+// InvalidConfigError wraps the validation errors of a configuration the
+// store refused.
+type InvalidConfigError struct{ Err error }
+
+func (e *InvalidConfigError) Error() string { return "invalid configuration: " + e.Err.Error() }
+func (e *InvalidConfigError) Unwrap() error { return e.Err }
+
 // Actor identifies who made a change, for the audit log.
 type Actor struct {
-	Subject string     // OIDC subject, "break-glass" or "bootstrap"
+	Subject string     // OIDC subject, "cli", "break-glass" or "bootstrap"
+	Name    string     // display name, if known
 	IP      netip.Addr // zero if unknown
 }
 
 // VersionInfo describes a stored configuration version.
 type VersionInfo struct {
-	ID        int64
-	Author    string
-	Comment   string
-	BasedOn   *int64
-	CreatedAt time.Time
-	Active    bool
+	ID         int64
+	Author     string
+	AuthorName string
+	Comment    string
+	BasedOn    *int64
+	CreatedAt  time.Time
+	Active     bool
 }
 
 // ConfigStore persists versioned runtime configuration.
-type ConfigStore struct{ pool *pgxpool.Pool }
+type ConfigStore struct {
+	pool *pgxpool.Pool
+	// Channel is the Postgres NOTIFY channel announcing each newly activated
+	// version, so every process (and the CLI) sees changes immediately.
+	Channel string
+}
 
-func NewConfigStore(pool *pgxpool.Pool) *ConfigStore { return &ConfigStore{pool: pool} }
+// DefaultChannel is the NOTIFY channel for configuration changes.
+const DefaultChannel = "xmppd_config"
+
+func NewConfigStore(pool *pgxpool.Pool) *ConfigStore {
+	return &ConfigStore{pool: pool, Channel: DefaultChannel}
+}
 
 // Active returns the active version and its document.
 func (s *ConfigStore) Active(ctx context.Context) (int64, *config.Runtime, error) {
@@ -58,6 +78,24 @@ func (s *ConfigStore) Active(ctx context.Context) (int64, *config.Runtime, error
 	}
 	r, err := decode(doc)
 	return id, r, err
+}
+
+// Version returns one version's metadata and document.
+func (s *ConfigStore) Version(ctx context.Context, id int64) (*VersionInfo, *config.Runtime, error) {
+	var v VersionInfo
+	var doc []byte
+	err := s.pool.QueryRow(ctx, `
+		SELECT v.id, v.author, v.author_name, v.comment, v.based_on, v.created_at,
+		       coalesce(v.id = (SELECT version_id FROM config_active), false), v.doc
+		FROM config_versions v WHERE v.id = $1`, id).Scan(&v.ID, &v.Author, &v.AuthorName, &v.Comment, &v.BasedOn, &v.CreatedAt, &v.Active, &doc)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	r, err := decode(doc)
+	return &v, r, err
 }
 
 // Get returns a specific version's document.
@@ -91,7 +129,7 @@ func (s *ConfigStore) Rollback(ctx context.Context, to, ifMatch int64, by Actor)
 
 func (s *ConfigStore) put(ctx context.Context, r *config.Runtime, ifMatch int64, by Actor, comment, action string, basedOn *int64) (int64, error) {
 	if err := r.Validate(); err != nil {
-		return 0, err
+		return 0, &InvalidConfigError{err}
 	}
 	doc, err := json.Marshal(r)
 	if err != nil {
@@ -118,8 +156,8 @@ func (s *ConfigStore) put(ctx context.Context, r *config.Runtime, ifMatch int64,
 			basedOn = &cur
 		}
 		if err := tx.QueryRow(ctx, `
-			INSERT INTO config_versions (doc, author, comment, based_on) VALUES ($1, $2, $3, $4) RETURNING id`,
-			doc, by.Subject, comment, basedOn).Scan(&id); err != nil {
+			INSERT INTO config_versions (doc, author, author_name, comment, based_on) VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+			doc, by.Subject, by.Name, comment, basedOn).Scan(&id); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `
@@ -127,9 +165,62 @@ func (s *ConfigStore) put(ctx context.Context, r *config.Runtime, ifMatch int64,
 			ON CONFLICT (singleton) DO UPDATE SET version_id = EXCLUDED.version_id, updated_at = now()`, id); err != nil {
 			return err
 		}
+		if _, err := tx.Exec(ctx, `SELECT pg_notify($1, $2)`, s.Channel, strconv.FormatInt(id, 10)); err != nil {
+			return err
+		}
 		return audit(ctx, tx, by, action, fmt.Sprintf("config/%d", id), before, doc)
 	})
 	return id, err
+}
+
+// Watch calls fn with the active version id whenever it changes, until ctx
+// ends. It holds one pool connection for LISTEN. After a lost connection it
+// reconnects and calls fn with the current active version, so a change made
+// while disconnected is not missed. fn runs on Watch's goroutine.
+func (s *ConfigStore) Watch(ctx context.Context, fn func(id int64), onErr func(error)) {
+	backoff := 100 * time.Millisecond
+	for first := true; ctx.Err() == nil; first = false {
+		err := s.watchOnce(ctx, fn, !first)
+		if ctx.Err() != nil {
+			return
+		}
+		onErr(err)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(backoff):
+		}
+		backoff = min(backoff*2, 10*time.Second)
+	}
+}
+
+func (s *ConfigStore) watchOnce(ctx context.Context, fn func(int64), resync bool) error {
+	conn, err := s.pool.Acquire(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Release()
+	if _, err := conn.Exec(ctx, "LISTEN "+pgx.Identifier{s.Channel}.Sanitize()); err != nil {
+		return err
+	}
+	// Leave the connection clean for the pool (its LISTEN ends with the session
+	// otherwise, but the pool may hand it out again).
+	defer conn.Exec(context.Background(), "UNLISTEN *")
+	if resync {
+		var id int64
+		if err := conn.QueryRow(ctx, `SELECT version_id FROM config_active`).Scan(&id); err == nil {
+			fn(id)
+		}
+	}
+	for {
+		n, err := conn.Conn().WaitForNotification(ctx)
+		if err != nil {
+			return err
+		}
+		if id, err := strconv.ParseInt(n.Payload, 10, 64); err == nil {
+			fn(id)
+		}
+	}
 }
 
 // List returns versions newest first. before=0 starts at the newest.
@@ -138,7 +229,7 @@ func (s *ConfigStore) List(ctx context.Context, limit int, before int64) ([]Vers
 		limit = 50
 	}
 	rows, err := s.pool.Query(ctx, `
-		SELECT v.id, v.author, v.comment, v.based_on, v.created_at, v.id = a.version_id
+		SELECT v.id, v.author, v.author_name, v.comment, v.based_on, v.created_at, v.id = a.version_id
 		FROM config_versions v LEFT JOIN config_active a ON true
 		WHERE $1 = 0 OR v.id < $1
 		ORDER BY v.id DESC LIMIT $2`, before, limit)
@@ -148,7 +239,7 @@ func (s *ConfigStore) List(ctx context.Context, limit int, before int64) ([]Vers
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (VersionInfo, error) {
 		var v VersionInfo
 		var active *bool
-		err := row.Scan(&v.ID, &v.Author, &v.Comment, &v.BasedOn, &v.CreatedAt, &active)
+		err := row.Scan(&v.ID, &v.Author, &v.AuthorName, &v.Comment, &v.BasedOn, &v.CreatedAt, &active)
 		v.Active = active != nil && *active
 		return v, err
 	})
@@ -168,8 +259,8 @@ func audit(ctx context.Context, tx pgx.Tx, by Actor, action, target string, befo
 		ip = &by.IP
 	}
 	_, err := tx.Exec(ctx, `
-		INSERT INTO audit_log (actor, actor_ip, action, target, before, after) VALUES ($1, $2, $3, $4, $5, $6)`,
-		by.Subject, ip, action, target, nullJSON(before), nullJSON(after))
+		INSERT INTO audit_log (actor, actor_name, actor_ip, action, target, before, after) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+		by.Subject, by.Name, ip, action, target, nullJSON(before), nullJSON(after))
 	return err
 }
 

@@ -4,8 +4,8 @@
     "listeners": {
       "c2s": "127.0.0.1:5222",
       "c2s_direct_tls": "127.0.0.1:5223",
-      "s2s": "",
-      "s2s_direct_tls": "",
+      "s2s": "127.0.0.1:5269",
+      "s2s_direct_tls": "127.0.0.1:5270",
       "https": "127.0.0.1:5443"
     }
   },
@@ -13,7 +13,7 @@
     "certificates": [
       {"cert_file": "deploy/dev/certs/xmpp.crt", "key_file": "deploy/dev/certs/xmpp.key"}
     ],
-    "extra_roots_file": ""
+    "extra_roots_file": "deploy/dev/peer/ca.crt"
   },
   "limits": {
     "max_stanza_bytes_c2s": 262144,
@@ -25,12 +25,13 @@
     "login_rate_per_ip": 5
   },
   "federation": {
-    "enabled": false,
+    "enabled": true,
     "allow_domains": null,
     "deny_domains": null,
     "require_valid_certs": null,
     "dialback_fallback": true,
-    "idle_timeout": "10m0s"
+    "idle_timeout": "10m0s",
+    "static_routes": {"prosody.test": "127.0.0.1:5369"}
   },
   "file_transfer": {
     "enabled": true,
@@ -59,8 +60,15 @@
     "scram_cache": false,
     "scram_cache_max_age": "168h0m0s"
   },
+  "muc": {"enabled": true, "subdomain": "conference", "room_creation": "local", "max_occupants": 500, "history_length": 20, "default_public": true, "default_persistent": true},
   "mam": {"default_policy": "roster", "retention": "0s", "flush_interval": "10ms", "flush_batch": 500},
   "stream": {"sm_resume_timeout": "5m0s", "sm_max_queue": 5000, "fast_token_ttl": "336h0m0s", "csi": true},
   "web": {"allowed_origins": null, "frame_ancestors": null},
+  "chat_client": {
+    "enabled": true,
+    "sso": {"label": "Sign in with Dex", "issuer": "https://localhost:5556/dex", "client_id": "xmppd-chat", "ca_file": "deploy/dev/certs/ca.crt"},
+    "sso_only": false,
+    "relay": {"enabled": true, "allowed": ["127.0.0.1/32"], "ports": [5322], "ca_file": "deploy/dev/peer/ca.crt"}
+  },
   "motd": ""
 }
