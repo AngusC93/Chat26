@@ -2,6 +2,7 @@ package c2s
 
 import (
 	"context"
+	"time"
 
 	"xmppd/internal/jid"
 	"xmppd/internal/roster"
@@ -28,6 +29,36 @@ func (srv *Server) Kick(local string) int {
 		}
 	}
 	return n
+}
+
+// Removed handles an account removed or disabled in the directory: its
+// sessions end (and cannot be resumed), its FAST tokens and cached SCRAM
+// keys are revoked, and its archive is purged if ldap.archive_on_removal
+// says so.
+func (srv *Server) Removed(local string) {
+	srv.Kick(local)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	purge := srv.Config.Load().LDAP.ArchiveOnRemoval == "purge"
+	for _, d := range srv.Config.Load().Server.Domains {
+		bare, err := jid.New(local, d, "")
+		if err != nil {
+			continue
+		}
+		if srv.FAST != nil {
+			if err := srv.FAST.DeleteUser(ctx, bare.String()); err != nil {
+				srv.Log.Error("revoking fast tokens", "user", bare.String(), "err", err)
+			}
+		}
+		srv.forgetSCRAM(ctx, bare)
+		if purge {
+			if err := srv.MAM.DeleteArchive(ctx, bare.String()); err != nil {
+				srv.Log.Error("purging archive", "user", bare.String(), "err", err)
+			} else {
+				srv.Log.Info("archive purged", "user", bare.String())
+			}
+		}
+	}
 }
 
 // SharedChanged tells owner (a bare JID) that the directory changed its

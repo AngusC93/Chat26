@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"xmppd/internal/jid"
+	"xmppd/internal/mam"
 	"xmppd/internal/stanza"
 	"xmppd/internal/xmlstream"
 )
@@ -532,11 +533,18 @@ func (r *Room) message(st *stanza.Stanza) {
 		out.SetAttr("id", st.ID)
 	}
 	for _, c := range e.Elements() {
-		if c.Space != nsOccupant && c.Space != nsDelay {
-			out.Add(c)
+		if c.Space != nsOccupant && c.Space != nsDelay && c.Space != mam.NSSID {
+			out.Add(c) // stanza-ids are the room's to give (XEP-0359 §5)
 		}
 	}
 	out.Add(xmlstream.NewElement(nsOccupant, "occupant-id", "id", o.id))
+	if r.svc.MAM != nil && subj == nil && archivable(e) {
+		id := mam.NewID()
+		out.Add(xmlstream.NewElement(mam.NSSID, "stanza-id", "id", id, "by", r.jid.String()))
+		nick := r.nickJID(o.Nick)
+		r.svc.MAM.Archive(mam.Entry{Archive: r.jid.String(), ID: id, WithBare: r.jid.String(), WithFull: nick.String(),
+			At: time.Now(), Stanza: out.Append(nil, "")})
+	}
 	live := stanza.FromElement(out)
 	r.broadcast(live)
 	if subj == nil && r.cfg.HistoryLength > 0 && e.Child("jabber:client", "body") != nil {

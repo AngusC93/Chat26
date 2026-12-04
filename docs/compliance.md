@@ -35,11 +35,11 @@ Status key: `todo` · `wip` · `done` (meaning a test or compliance-tester resul
 | Outbound message sync | XEP-0280 | ✓ | ✓ | done | Sent and received carbons; private, no-copy and chat-state-only messages excluded; tested with Prosody |
 | User blocking | XEP-0191 | – | ✓ | done | JID, bare, domain and domain/resource items; pushes; presence on block/unblock; tested over federation |
 | Group chat | XEP-0045, XEP-0249 | ✓ | ✓ | done | `conference.<domain>`: join with history and subject, nick changes, multi-session occupants, private messages, mediated invites and declines, password and members-only rooms, kick/ban/role/affiliation lists, owner configuration and destroy, persistent rooms in Postgres, public room directory. Rooms are instant (no locked state at creation); no nickname registration or voice requests. XEP-0249 invites pass through unchanged. Tested locally and across two servers |
-| Advanced group chat | XEP-0048, XEP-0313 (MUC), XEP-0402 (+`#compat`), XEP-0410 | – | ✓ | wip | XEP-0410 self-ping done (answered by the room, with `#self-ping-optimization`). XEP-0402 `#compat` done: the `urn:xmpp:bookmarks:1` node is the source of truth, Private XML Storage `storage:bookmarks` reads are built from it and writes are synced into it with notifications; `<extensions/>` survive a legacy edit and legacy `<url/>` bookmarks are kept. Legacy bookmarks in PEP (`#compat-pep`) are not offered. To do: room archives (XEP-0313, with MAM in phase 6) |
+| Advanced group chat | XEP-0048, XEP-0313 (MUC), XEP-0402 (+`#compat`), XEP-0410 | – | ✓ | done | XEP-0410 self-ping done (answered by the room, with `#self-ping-optimization`). XEP-0402 `#compat` done: the `urn:xmpp:bookmarks:1` node is the source of truth, Private XML Storage `storage:bookmarks` reads are built from it and writes are synced into it with notifications; `<extensions/>` survive a legacy edit and legacy `<url/>` bookmarks are kept. Legacy bookmarks in PEP (`#compat-pep`) are not offered. Room archives (XEP-0313): groupchat messages with content get a stanza-id by the room and are archived; anyone who could join (occupants, members, everyone in open rooms; never outcasts) can query, with `with` matching occupant JIDs |
 | Private data via PubSub | XEP-0223 | – | ✓ | done | Whitelist access with publish-options |
 | Private XML storage | XEP-0049 | – | ✓ | done | Any non-reserved namespace; `storage:bookmarks` is synchronised with XEP-0402 bookmarks |
-| Stream management | XEP-0198 | – | ✓ | done | Acks and resumption over TCP and WebSocket (and across them). A dropped connection parks the session, which stays available while it waits (`stream.sm_resume_timeout`, or the client's shorter `max`); resuming replaces a connection the server still thinks is live. Unanswered ack requests (60 s) count as a dropped connection. When the window passes or the stream is closed, unacknowledged messages go to offline storage and requests are answered with `service-unavailable`. Kicks and directory disables revoke resumption. To do: resumption inside SASL2 |
-| History storage / retrieval | XEP-0313 | – | ✓ | todo | |
+| Stream management | XEP-0198 | – | ✓ | done | Acks and resumption over TCP and WebSocket (and across them). A dropped connection parks the session, which stays available while it waits (`stream.sm_resume_timeout`, or the client's shorter `max`); resuming replaces a connection the server still thinks is live. Unanswered ack requests (60 s) count as a dropped connection. When the window passes or the stream is closed, unacknowledged messages go to offline storage and requests are answered with `service-unavailable`. Kicks and directory disables revoke resumption. Resumption also works inline in SASL2 |
+| History storage / retrieval | XEP-0313 | – | ✓ | done | `urn:xmpp:mam:2` and `#extended` (before-id/after-id/ids, flip-page, metadata), RSM paging, preferences (default from `mam.default_policy`), XEP-0334 hints. Messages are stamped before delivery and written in batches (`mam.flush_interval`/`flush_batch`); queries flush first. Retention purge hourly (`mam.retention`); removed users purged when `ldap.archive_on_removal` is purge |
 | File upload | XEP-0363 | ✓ | ✓ | done | `upload.<domain>`; HMAC-signed, expiring slot URLs; size and quota limits. **Exception:** while `file_transfer.enabled = false` the server is knowingly not IM-compliant |
 
 Direct file transfer (XEP-0234/0261) is **client-only**. Blocking it server-side when file transfer is
@@ -50,13 +50,23 @@ disabled does not affect server compliance.
 | Feature | Spec | Server | Adv. Server | Status | Notes |
 |---|---|---|---|---|---|
 | Stream management | XEP-0198 | ✓ | ✓ | done | See IM above |
-| Client state indication | XEP-0352 | ✓ | ✓ | todo | |
-| Third-party push | XEP-0357 | – | ✓ | todo | Server side: enable/disable, publish to the app server |
+| Client state indication | XEP-0352 | ✓ | ✓ | done | While inactive, presence and chat-state-only messages are held (latest per sender, up to 500) and delivered ahead of the next stanza that matters, or on `<active/>`. Switch: `stream.csi` |
+| Third-party push | XEP-0357 | – | ✓ | done | Enable/disable with publish-options; registrations persist per account. A message with content (body, OMEMO, call proposal) for a session waiting to resume, or kept offline while no connected session holds the registration, triggers a summary notification from the bare JID with no sender or text, at most every 10 s per registration. An error from the app server disables the registration |
 
 ## Beyond the suite (planned)
 
-- XEP-0388 SASL2, XEP-0386 Bind2, XEP-0484 FAST: faster logins and reconnects.
-- XEP-0359 stanza IDs. XEP-0421 occupant IDs are done: stable per room and user, and forged ones are stripped.
+- XEP-0388 SASL2 with XEP-0386 Bind2 (inline stream management, carbons, CSI) and XEP-0484 FAST: done. A
+  reconnect is TLS plus one round trip, including resumption. FAST offers HT-SHA-256-EXPR (tls-exporter) and
+  HT-SHA-256-NONE; tokens need a user-agent id, rotate past half their life (`stream.fast_token_ttl`), honour
+  `count` replay protection and `invalidate`, and never touch the directory. Only token IDs are stored; values
+  are an HMAC under a key derived from the bootstrap secrets key. Removing or disabling an account in the
+  directory revokes its tokens. Bind2 resources are `<tag>.<hash of user-agent id>`, so a reconnecting
+  client replaces its old session.
+- SCRAM-SHA-1/256/512 and their -PLUS variants (XEP-0440 advertises tls-exporter): done, only while
+  `ldap.scram_cache` is on and keys were derived at an earlier PLAIN login. Keys are dropped when the directory's
+  pwdChangedTime (or modifyTimestamp) changes, after `ldap.scram_cache_max_age`, and on removal. A client that
+  says it could bind but believes the server cannot (`y,,`) is refused. Not done: XEP-0474 SSDP.
+- XEP-0359 stanza IDs: done, on archived messages for users and rooms; forged IDs claiming this server, a user or a room are stripped. XEP-0421 occupant IDs are done: stable per room and user, and forged ones are stripped.
 - XEP-0050 / XEP-0133 admin ad-hoc commands, XEP-0377 spam reporting, XEP-0157 contact addresses.
 - Federation (done, phase 4): XEP-0220 dialback (fallback for servers whose certificate does not verify, unless
   `federation.require_valid_certs` lists them), XEP-0344 (a valid certificate skips the dialback callback),
@@ -65,3 +75,4 @@ disabled does not affect server compliance.
 - Not yet: XEP-0198 on server-to-server streams. Stanzas queued on a link that drops are bounced to their
   senders (`remote-server-timeout`) rather than lost silently.
 - XEP-0077 in-band registration is **disabled**, because accounts come from LDAP.
+

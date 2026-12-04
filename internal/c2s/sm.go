@@ -241,27 +241,38 @@ func (ss *session) onResume(tok *xmlstream.Token) error {
 	if !ok {
 		return ss.writeNow(smFailed("bad-request"))
 	}
-	v, _ := ss.srv.resumable.Load(el.Attr("previd"))
+	old, resend, resumed, cond := ss.takeOver(el.Attr("previd"), h)
+	if old == nil {
+		return ss.writeNow(smFailed(cond))
+	}
+	return old.completeResume(ss, resumed, resend)
+}
+
+// takeOver moves this connection to the parked session previd, whose
+// client has handled h stanzas. It returns the session, the stanzas to
+// resend and the <resumed/> element, or else the <failed/> condition.
+// Nothing is written.
+func (ss *session) takeOver(previd string, h uint32) (*session, []*stanza.Stanza, []byte, string) {
+	v, _ := ss.srv.resumable.Load(previd)
 	old, _ := v.(*session)
 	if old == nil || old.jid.Local() != ss.local || old.jid.Domain() != ss.domain || !old.detach() {
-		return ss.writeNow(smFailed("item-not-found"))
+		return nil, nil, nil, "item-not-found"
 	}
-
 	l := ss.ln.Load()
 	sm := &old.sm
 	sm.mu.Lock()
 	if !sm.parked || sm.ended {
 		sm.mu.Unlock()
-		return ss.writeNow(smFailed("item-not-found"))
+		return nil, nil, nil, "item-not-found"
 	}
-	if n := h - sm.acked; n > sm.written-sm.acked {
+	n := h - sm.acked
+	if n > sm.written-sm.acked {
 		sm.mu.Unlock()
 		old.log.Debug("resume acknowledges stanzas never sent", "h", h)
 		go old.expire()
-		return ss.writeNow(smFailed("undefined-condition"))
-	} else {
-		sm.drop(n)
+		return nil, nil, nil, "undefined-condition"
 	}
+	sm.drop(n)
 	sm.acked = h
 	sm.parked = false
 	sm.expiry.Stop()
@@ -281,13 +292,20 @@ func (ss *session) onResume(tok *xmlstream.Token) error {
 
 	b := []byte("<resumed xmlns='urn:xmpp:sm:3' h='" + strconv.FormatUint(uint64(sm.in.Load()), 10) + "' previd='")
 	b = xmlstream.EscapeAttr(b, sm.id)
-	b = append(b, "'/>"...)
-	if err := old.writeResumed(l, b, resend); err != nil {
+	return old, resend, append(b, "'/>"...), ""
+}
+
+// completeResume writes head (which carries <resumed/>) and the stanzas to
+// resend, then starts the writer. The returned error hands the connection
+// to the resumed session.
+func (old *session) completeResume(from *session, head []byte, resend []*stanza.Stanza) error {
+	l := old.ln.Load()
+	if err := old.writeResumed(l, head, resend); err != nil {
 		l.close()
 	}
 	old.startWriter(l)
 	old.srv.Metrics.Resumed.Inc()
-	old.log.Info("session resumed", "resent", len(resend), "from", ss.ip.String())
+	old.log.Info("session resumed", "resent", len(resend), "from", from.ip.String())
 	return &errResumed{old}
 }
 

@@ -4,6 +4,7 @@ package c2s
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/tls"
 	"errors"
 	"hash/maphash"
@@ -14,7 +15,9 @@ import (
 	"sync"
 	"time"
 	"xmppd/internal/directory"
+	"xmppd/internal/fast"
 	"xmppd/internal/jid"
+	"xmppd/internal/mam"
 	"xmppd/internal/muc"
 	"xmppd/internal/offline"
 	"xmppd/internal/pep"
@@ -44,6 +47,8 @@ type Metrics struct {
 	OfflineStored obs.Counter
 	// Resumed counts stream resumptions (XEP-0198).
 	Resumed obs.Counter
+	// PushSent counts push notifications sent to app servers (XEP-0357).
+	PushSent obs.Counter
 }
 
 // Server accepts client connections.
@@ -64,6 +69,12 @@ type Server struct {
 	TransferFilter *upload.Filter
 	// MUC is the group chat service (conference.<domain>).
 	MUC *muc.Service
+	// MAM archives messages (XEP-0313) for users and rooms.
+	MAM *mam.Writer
+	// FAST stores fast reconnect tokens (XEP-0484); nil turns FAST off.
+	FAST fast.Store
+	// FASTKey makes token values from stored token IDs.
+	FASTKey []byte
 	// Directory is the synced LDAP data; nil without one (tests).
 	Directory *directory.Directory
 	Router    *router.Router
@@ -76,6 +87,9 @@ type Server struct {
 	// SMAckTimeout is how long a client has to answer a stream management
 	// ack request before its connection is treated as dead.
 	SMAckTimeout time.Duration
+	// PushInterval is the least time between two push notifications to one
+	// registration.
+	PushInterval time.Duration
 
 	loginLimiter limits.PerIP
 	locks        ownerLocks
@@ -84,6 +98,8 @@ type Server struct {
 	pepData      pepCache
 	seen         seenPresence
 	avatars      sync.Map // localpart -> *avatar
+	push         pushState
+	mamCache     mamCache
 	mu           sync.Mutex
 	all          map[*session]struct{} // every session with a connection, for shutdown
 	resumable    sync.Map              // stream management id -> *session
@@ -95,13 +111,18 @@ type Server struct {
 // account-addressed stanzas.
 func New(cfg *config.Holder, cs *certs.Store, a auth.Authenticator, rs roster.Store, log *slog.Logger) *Server {
 	s := &Server{Config: cfg, Certs: cs, Auth: a, Roster: rs, Log: log, UserData: userdata.NewMemory(), OfflineStore: offline.NewMemory(), PEP: pep.NewMemory(), NegotiationTimeout: 60 * time.Second,
-		SMAckTimeout: 60 * time.Second, all: map[*session]struct{}{}}
+		SMAckTimeout: 60 * time.Second, PushInterval: 10 * time.Second, all: map[*session]struct{}{}}
 	s.locks.seed = maphash.MakeSeed()
 	s.Router = &router.Router{Table: router.NewTable(), Local: s, IsLocal: s.isLocal, OnMessage: s.onMessageDelivered,
 		OnPresence: s.onPresenceSeen}
+	s.MAM = newMAMWriter(s)
+	s.FAST, s.FASTKey = fast.NewMemory(), make([]byte, 32)
+	rand.Read(s.FASTKey)
+	s.Router.Archive = s.archiveIncoming
 	s.TransferFilter = &upload.Filter{Config: cfg}
 	s.Router.Filter, s.Router.FilterText = s.TransferFilter.Block, upload.Disabled
 	s.MUC = muc.New(cfg, s.Router, muc.NewMemory(), func(j jid.JID) bool { return j.Local() != "" && s.servesDomain(j.Domain()) }, log)
+	s.MUC.MAM = s.MAM
 	s.Router.Component = func(domain string) func(*stanza.Stanza) {
 		if s.MUC != nil && s.MUC.IsHost(domain) {
 			return s.MUC.Handle

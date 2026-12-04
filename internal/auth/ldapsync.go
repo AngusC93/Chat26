@@ -69,7 +69,8 @@ func (l *LDAP) Users(ctx context.Context, cfg config.LDAPConfig, since time.Time
 	if !since.IsZero() {
 		changed = "(modifyTimestamp>=" + generalizedTime(since) + ")"
 	}
-	attrs := []string{cfg.UsernameAttr, "cn", "displayName"}
+	// The timestamps tell the SCRAM cache when a password may have changed.
+	attrs := []string{cfg.UsernameAttr, "cn", "displayName", "pwdChangedTime", "modifyTimestamp"}
 	for _, a := range cfg.VCardMap {
 		attrs = append(attrs, a)
 	}

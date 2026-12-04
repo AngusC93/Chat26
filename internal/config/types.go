@@ -3,7 +3,9 @@ package config
 import (
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -54,7 +56,18 @@ type Secret struct {
 func (s Secret) IsSet() bool { return s.Enc != "" }
 
 // Sealer encrypts and decrypts Secrets with the bootstrap key.
-type Sealer struct{ aead cipher.AEAD }
+type Sealer struct {
+	aead   cipher.AEAD
+	derive []byte
+}
+
+// Derive returns a 32-byte key for one purpose (label), derived from the
+// bootstrap key, so other features need no key files of their own.
+func (s *Sealer) Derive(label string) []byte {
+	m := hmac.New(sha256.New, s.derive)
+	m.Write([]byte(label))
+	return m.Sum(nil)
+}
 
 // NewSealer builds a Sealer from a 32-byte key.
 func NewSealer(key []byte) (*Sealer, error) {
@@ -69,7 +82,8 @@ func NewSealer(key []byte) (*Sealer, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Sealer{aead: aead}, nil
+	d := sha256.Sum256(append([]byte("xmppd key derivation\x00"), key...))
+	return &Sealer{aead: aead, derive: d[:]}, nil
 }
 
 // LoadSealer reads the key file: either 32 raw bytes or their base64 encoding.

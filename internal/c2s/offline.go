@@ -57,6 +57,7 @@ func (srv *Server) Offline(st *stanza.Stanza) {
 		return
 	}
 	srv.Metrics.OfflineStored.Inc()
+	go srv.pushOffline(user)
 }
 
 // deliverOffline sends ss the messages stored while the user was offline,

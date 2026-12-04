@@ -1,11 +1,9 @@
 package c2s
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/tls"
-	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"io"
@@ -18,7 +16,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"xmppd/internal/auth"
 	"xmppd/internal/jid"
 	"xmppd/internal/limits"
 	"xmppd/internal/stanza"
@@ -77,6 +74,8 @@ type link struct {
 	// readerDone is closed once the reader has finished with this link and
 	// the session is parked or ended.
 	readerDone chan struct{}
+	// tls is the connection's TLS state, for channel binding.
+	tls *tls.ConnectionState
 	// final is set when the stream is closed on purpose (a stream error or
 	// close from either side), as opposed to the connection dropping.
 	final atomic.Bool
@@ -123,7 +122,8 @@ type session struct {
 	lang         string
 	outer        []xmlstream.Binding
 	authed       bool
-	saslPlain    bool // waiting for a PLAIN <response/> after an empty initial response
+	mech         saslMech  // the mechanism in progress
+	sasl2        *sasl2Req // the SASL2 request in progress
 	authFailures int
 	local        string
 	bound        atomic.Bool
@@ -145,7 +145,10 @@ type session struct {
 	directedMu sync.Mutex
 	directed   map[string]jid.JID // directed presence targets (RFC 6121 §4.6)
 
-	sm smState // XEP-0198
+	sm  smState  // XEP-0198
+	csi csiState // XEP-0352; guarded by sm.mu
+	// pushKeys are the XEP-0357 registrations this session enabled; guarded by sm.mu.
+	pushKeys []string
 }
 
 func newID() string {
@@ -185,6 +188,8 @@ func (srv *Server) handleTCP(c net.Conn, directTLS bool) {
 			return
 		}
 		l.conn, ss.secure = tc, true
+		cs := tc.ConnectionState()
+		l.tls = &cs
 	}
 	l.dec = xmlstream.NewDecoder(l.conn, xmlstream.ModeStream, srv.decoderLimits())
 	ss.run()
@@ -363,10 +368,13 @@ func (ss *session) sendFeatures() error {
 	case !ss.secure:
 		b = append(b, "<starttls xmlns='urn:ietf:params:xml:ns:xmpp-tls'><required/></starttls>"...)
 	case !ss.authed:
-		b = append(b, "<mechanisms xmlns='urn:ietf:params:xml:ns:xmpp-sasl'><mechanism>PLAIN</mechanism></mechanisms>"...)
+		b = ss.appendAuthFeatures(b)
 	default:
 		b = append(b, "<bind xmlns='urn:ietf:params:xml:ns:xmpp-bind'/><session xmlns='urn:ietf:params:xml:ns:xmpp-session'><optional/></session>"...)
 		b = append(b, "<sm xmlns='urn:xmpp:sm:3'/>"...)
+		if ss.srv.Config.Load().Stream.CSI {
+			b = append(b, "<csi xmlns='urn:xmpp:csi:0'/>"...)
+		}
 	}
 	b = append(b, "</stream:features>"...)
 	return ss.writeNow(b)
@@ -385,6 +393,9 @@ func (ss *session) onElement(tok *xmlstream.Token, start time.Time) error {
 		if tok.NS == nsSASL {
 			return ss.onSASL(tok)
 		}
+		if tok.NS == nsSASL2 {
+			return ss.onSASL2(tok)
+		}
 		return serr("not-authorized", "")
 	case !ss.bound.Load():
 		if tok.NS == xmlstream.NSClient && tok.Local == "iq" && tok.HasChild(nsBind) {
@@ -400,6 +411,10 @@ func (ss *session) onElement(tok *xmlstream.Token, start time.Time) error {
 	}
 	if tok.NS == nsSM {
 		return ss.onSM(tok)
+	}
+	if tok.NS == nsCSI {
+		ss.onCSI(tok.Local)
+		return nil
 	}
 	return ss.onStanza(tok, start)
 }
@@ -421,110 +436,9 @@ func (ss *session) startTLS() error {
 		return errAbort
 	}
 	l.conn, ss.secure, ss.headerSent = tc, true, false
+	cs := tc.ConnectionState()
+	l.tls = &cs
 	return l.dec.Reset(tc)
-}
-
-func (ss *session) onSASL(tok *xmlstream.Token) error {
-	el, err := xmlstream.ParseElement(tok.Raw, xmlstream.NSClient, ss.outer)
-	if err != nil {
-		return serr("not-well-formed", "")
-	}
-	switch tok.Local {
-	case "auth":
-		if el.Attr("mechanism") != "PLAIN" {
-			return ss.saslFailure("invalid-mechanism", "")
-		}
-		data := strings.TrimSpace(el.Text())
-		if data == "" { // no initial response: ask for it (RFC 6120 §6.4.2)
-			ss.saslPlain = true
-			return ss.writeNow([]byte("<challenge xmlns='urn:ietf:params:xml:ns:xmpp-sasl'/>"))
-		}
-		return ss.plain(data)
-	case "response":
-		if !ss.saslPlain {
-			return ss.saslFailure("malformed-request", "")
-		}
-		ss.saslPlain = false
-		return ss.plain(strings.TrimSpace(el.Text()))
-	case "abort":
-		ss.saslPlain = false
-		return ss.saslFailure("aborted", "")
-	}
-	return serr("unsupported-stanza-type", "")
-}
-
-func (ss *session) plain(data string) error {
-	if data == "=" {
-		data = ""
-	}
-	raw, err := base64.StdEncoding.DecodeString(data)
-	if err != nil {
-		return ss.saslFailure("incorrect-encoding", "")
-	}
-	parts := bytes.Split(raw, []byte{0})
-	if len(parts) != 3 || len(parts[1]) == 0 {
-		return ss.saslFailure("malformed-request", "")
-	}
-	authzid, authcid, password := string(parts[0]), string(parts[1]), string(parts[2])
-
-	cfg := ss.srv.Config.Load()
-	// Burst: one second's worth of attempts, and at least 5.
-	if !ss.srv.loginLimiter.Allow(ss.ip, cfg.Limits.LoginRatePerIP, max(5, int(cfg.Limits.LoginRatePerIP))) {
-		ss.log.Debug("login rate limited", "ip", ss.ip)
-		return ss.saslFailure("temporary-auth-failure", "Too many login attempts; try again later.")
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	local, err := ss.srv.Auth.Authenticate(ctx, authcid, password)
-	cancel()
-	switch {
-	case err == nil:
-	case errors.Is(err, auth.ErrTemporary):
-		ss.log.Warn("authentication backend unavailable", "err", err)
-		return ss.saslFailure("temporary-auth-failure", "")
-	case errors.Is(err, auth.ErrDisabled):
-		ss.srv.Metrics.Failures.Inc()
-		return ss.saslFailure("account-disabled", "")
-	default:
-		ss.srv.Metrics.Failures.Inc()
-		return ss.saslFailure("not-authorized", "")
-	}
-	if authzid != "" {
-		want := local + "@" + ss.domain
-		if z, err := jid.Parse(authzid); err != nil || z.String() != want {
-			return ss.saslFailure("invalid-authzid", "")
-		}
-	}
-	ss.authed, ss.local = true, local
-	ss.srv.Metrics.Logins.Inc()
-	ss.log = ss.log.With("user", local+"@"+ss.domain)
-	if err := ss.writeNow([]byte("<success xmlns='urn:ietf:params:xml:ns:xmpp-sasl'/>")); err != nil {
-		return err
-	}
-	ss.headerSent = false
-	if l := ss.ln.Load(); !l.framed {
-		l.dec.Restart()
-	}
-	return nil
-}
-
-func (ss *session) saslFailure(cond, text string) error {
-	b := []byte("<failure xmlns='urn:ietf:params:xml:ns:xmpp-sasl'><" + cond + "/>")
-	if text != "" {
-		b = append(b, "<text xml:lang='en'>"...)
-		b = xmlstream.EscapeText(b, text)
-		b = append(b, "</text>"...)
-	}
-	b = append(b, "</failure>"...)
-	if err := ss.writeNow(b); err != nil {
-		return err
-	}
-	if cond != "aborted" && cond != "temporary-auth-failure" {
-		ss.authFailures++
-		if ss.authFailures >= maxAuthFailures {
-			return serr("policy-violation", "too many authentication failures")
-		}
-	}
-	return nil
 }
 
 func (ss *session) onBind(tok *xmlstream.Token) error {
@@ -543,30 +457,42 @@ func (ss *session) onBind(tok *xmlstream.Token) error {
 	if res == "" {
 		res = newID()[:12]
 	}
-	full, err := jid.New(ss.local, ss.domain, res)
-	if err != nil {
+	if err := ss.prepareBind(res); err != nil {
 		return ss.writeNow(bindError(id, "modify", stanza.BadRequest))
 	}
-	ss.jid = full
-	l := ss.ln.Load()
-	l.out = make(chan outItem, ss.srv.Config.Load().Limits.OutboundQueueLen)
-
 	// Respond before the session becomes visible, so the result is the
 	// first thing the client sees.
 	res2 := xmlstream.NewElement(xmlstream.NSClient, "iq", "type", "result", "id", id).
-		Add(xmlstream.NewElement(nsBind, "bind").Add(xmlstream.NewElement(nsBind, "jid").AddText(full.String())))
+		Add(xmlstream.NewElement(nsBind, "bind").Add(xmlstream.NewElement(nsBind, "jid").AddText(ss.jid.String())))
 	if err := ss.writeNow(ss.frameElement(res2)); err != nil {
 		return err
 	}
+	ss.activate()
+	return nil
+}
+
+// prepareBind gives the session its full JID and outbound queue. Nothing
+// is visible to other sessions until activate.
+func (ss *session) prepareBind(res string) error {
+	full, err := jid.New(ss.local, ss.domain, res)
+	if err != nil {
+		return err
+	}
+	ss.jid = full
+	ss.ln.Load().out = make(chan outItem, ss.srv.Config.Load().Limits.OutboundQueueLen)
+	ss.log = ss.log.With("jid", full.String())
+	return nil
+}
+
+// activate starts the writer and makes the session routable.
+func (ss *session) activate() {
 	ss.bound.Store(true)
-	ss.startWriter(l)
+	ss.startWriter(ss.ln.Load())
 	if old := ss.srv.Router.Table.Bind(ss); old != nil {
 		old.Kick("conflict") // RFC 6120 §7.7.2.2: the newer session wins
 	}
 	ss.srv.Metrics.Sessions.Inc()
-	ss.log = ss.log.With("jid", full.String())
 	ss.log.Info("session bound")
-	return nil
 }
 
 func bindError(id, typ, cond string) []byte {
@@ -644,6 +570,9 @@ func (ss *session) onStanza(tok *xmlstream.Token, start time.Time) error {
 		srv.Metrics.Ingress.Since(start)
 		return nil
 	}
+	if st.Name == "message" {
+		srv.archiveOutgoing(st)
+	}
 	srv.Router.Route(st)
 	if st.Name == "message" {
 		ss.sentCarbons(st)
@@ -681,40 +610,84 @@ func (ss *session) Deliver(st *stanza.Stanza) bool {
 		sm.mu.Unlock()
 		return false
 	}
-	l := ss.ln.Load()
-	kept := sm.enabled
-	if kept {
-		if len(sm.unacked) >= ss.srv.Config.Load().Stream.SMMaxQueue {
-			parked := sm.parked
-			sm.noResume = true
+	if ss.csi.inactive {
+		if ss.csi.hold(st) {
 			sm.mu.Unlock()
-			ss.log.Warn("stream management queue full; ending session")
-			if parked {
-				go ss.expire()
-			} else {
-				l.close()
+			return true
+		}
+		// Something that matters: what was held goes first.
+		for _, h := range ss.csi.take() {
+			if r := ss.enqueue(h); r != queued {
+				return ss.afterEnqueue(r)
 			}
-			return false
+		}
+	}
+	return ss.afterEnqueue(ss.enqueue(st))
+}
+
+type enqueueResult int
+
+const (
+	queued     enqueueResult = iota // sm.mu is still held
+	keptClosed                      // kept for resumption; the link is closed
+	lost                            // closed link, no stream management
+	overflow                        // the outbound queue is full
+	smFull                          // the resumption queue is full
+)
+
+// enqueue queues st with sm.mu held. Unless it returns queued, the caller
+// must finish with afterEnqueue, which releases the lock.
+func (ss *session) enqueue(st *stanza.Stanza) enqueueResult {
+	sm := &ss.sm
+	l := ss.ln.Load()
+	if sm.enabled {
+		if len(sm.unacked) >= ss.srv.Config.Load().Stream.SMMaxQueue {
+			sm.noResume = true
+			return smFull
 		}
 		sm.unacked = append(sm.unacked, st)
 		if sm.parked {
-			sm.mu.Unlock()
-			return true
+			ss.pushParked(st)
+			return queued
 		}
 	}
 	select {
 	case <-l.done:
-		sm.mu.Unlock()
-		return kept
+		if sm.enabled {
+			return keptClosed
+		}
+		return lost
 	default:
 	}
 	select {
 	case l.out <- outItem{st: st, at: time.Now()}:
-		sm.mu.Unlock()
-		return true
+		return queued
 	default:
+		return overflow
 	}
+}
+
+// afterEnqueue releases sm.mu and acts on an enqueue result.
+func (ss *session) afterEnqueue(r enqueueResult) bool {
+	sm := &ss.sm
+	l := ss.ln.Load()
+	kept := sm.enabled
+	parked := sm.parked
 	sm.mu.Unlock()
+	switch r {
+	case queued, keptClosed:
+		return true
+	case lost:
+		return false
+	case smFull:
+		ss.log.Warn("stream management queue full; ending session")
+		if parked {
+			go ss.expire()
+		} else {
+			l.close()
+		}
+		return false
+	}
 	ss.log.Warn("outbound queue full; closing connection to slow client")
 	l.close()
 	return kept
