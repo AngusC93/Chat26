@@ -393,6 +393,10 @@ func TestComponentSecrets(t *testing.T) {
 	if v, err := s.Open(next.Components[0].Secret, "components[b.example.com].secret"); err != nil || v != "two" {
 		t.Fatalf("reordered secret: %q %v", v, err)
 	}
+	// Redacting a copy leaves the original's list secrets alone.
+	if red := r.Redacted(); red.Components[0].Secret.Enc != "" || !red.Components[0].Secret.Set || !r.Components[0].Secret.IsSet() {
+		t.Fatalf("redacted %+v, original %+v", red.Components[0].Secret, r.Components[0].Secret)
+	}
 	// Diffs never show ciphertext.
 	for _, c := range Diff(Defaults("example.com"), r) {
 		if b, _ := json.Marshal(c); strings.Contains(string(b), `"enc"`) {

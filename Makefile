@@ -1,7 +1,7 @@
 GO ?= go
 TEST_DSN ?= postgres://xmppd:xmppd-dev-only@127.0.0.1:55432/xmppd?sslmode=disable
 
-.PHONY: ui ui-test build dev-ui test test-db test-ldap test-integration race fuzz bench dev-up dev-down dev-certs dev-init dev-run vet dev-federation dev-federation-smoke
+.PHONY: ui ui-test e2e build dev-ui test test-db test-ldap test-integration race fuzz bench dev-up dev-down dev-certs dev-init dev-run vet dev-federation dev-federation-smoke
 
 NODE_BIN ?= $(HOME)/.local/node/bin
 NPM = PATH=$(NODE_BIN):$$PATH npm
@@ -14,6 +14,11 @@ ui:
 
 ui-test:
 	cd web && $(NPM) exec ng test design-system -- --watch=false && $(NPM) exec ng test admin -- --watch=false
+
+# End-to-end tests of the console against a running dev server (make ui
+# dev-run in another terminal). They sign in through Dex and change state.
+e2e:
+	cd web && PATH=$(NODE_BIN):$$PATH npx playwright test
 
 build: ui
 	$(GO) build -o bin/xmppd ./cmd/xmppd
@@ -39,6 +44,7 @@ test-integration: test-db test-ldap
 fuzz:
 	$(GO) test ./internal/xmlstream -run XXX -fuzz FuzzDecoder -fuzztime 60s
 	$(GO) test ./internal/jid -run XXX -fuzz FuzzParse -fuzztime 30s
+	$(GO) test ./internal/c2s -run XXX -fuzz FuzzSASL -fuzztime 60s
 
 bench:
 	$(GO) test ./... -run XXX -bench . -benchmem

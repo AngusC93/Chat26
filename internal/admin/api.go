@@ -38,10 +38,8 @@ type configResponse struct {
 }
 
 func (s *Server) writeConfig(w http.ResponseWriter, snap *config.Snapshot) {
-	rt := *snap.Runtime // shallow copy; RedactSecrets only replaces Secret values
-	rt.RedactSecrets()
 	w.Header().Set("ETag", etag(snap.Version))
-	writeJSON(w, http.StatusOK, configResponse{Version: snap.Version, Config: &rt, PendingRestart: nonNil(snap.PendingRestart)})
+	writeJSON(w, http.StatusOK, configResponse{Version: snap.Version, Config: snap.Runtime.Redacted(), PendingRestart: nonNil(snap.PendingRestart)})
 }
 
 func (s *Server) getConfig(w http.ResponseWriter, r *http.Request, p *Principal) error {
