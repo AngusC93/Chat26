@@ -22,6 +22,12 @@ func testUserData(t *testing.T, s userdata.Store) {
 			t.Fatalf("get: %q %v %v", got, ok, err)
 		}
 	}
+	s.Put(ctx, owner, "block", "x@y", nil)
+	s.Put(ctx, owner, "block", "z", nil)
+	t.Cleanup(func() { s.Delete(ctx, owner, "block", "x@y"); s.Delete(ctx, owner, "block", "z") })
+	if l, err := s.List(ctx, owner, "block"); err != nil || len(l) != 2 || l["z"] == nil && len(l["z"]) != 0 {
+		t.Fatalf("list: %v %v", l, err)
+	}
 	if err := s.Delete(ctx, owner, "vcard", ""); err != nil {
 		t.Fatal(err)
 	}

@@ -281,7 +281,7 @@ func (ss *session) presenceToContacts(st *stanza.Stanza, initial bool) {
 	}
 	for _, it := range items {
 		c, err := jid.Parse(it.JID)
-		if err != nil {
+		if err != nil || srv.blocks(user, c) {
 			continue
 		}
 		if it.HasFrom() {

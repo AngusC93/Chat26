@@ -19,7 +19,7 @@ const (
 )
 
 // serverFeatures are advertised in disco#info on each served domain.
-var serverFeatures = []string{nsDiscoInfo, nsDiscoItems, nsPing, vcard.NS, nsOffline}
+var serverFeatures = []string{nsDiscoInfo, nsDiscoItems, nsPing, vcard.NS, nsOffline, nsCarbons, nsBlocking}
 
 // --- presence ---
 
@@ -139,6 +139,10 @@ func (srv *Server) Account(st *stanza.Stanza) {
 		srv.rosterIQ(st, child)
 	case child.Space == nsSession && owner && st.Type == "set":
 		srv.Router.DeliverTo(st.From, stanza.IQResult(st, jid.JID{}, nil))
+	case child.Space == nsBlocking && owner:
+		srv.blockingIQ(st, child)
+	case child.Space == nsCarbons && owner:
+		srv.carbonsIQ(st, child)
 	case child.Space == vcard.NS:
 		srv.vcardIQ(st, child, owner)
 	case child.Space == nsPing && owner && st.Type == "get":

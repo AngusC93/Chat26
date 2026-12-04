@@ -42,7 +42,8 @@ func (f *fakeSession) names() []string {
 
 type fakeLocal struct{ server, account, offline []*stanza.Stanza }
 
-func (l *fakeLocal) Offline(s *stanza.Stanza) { l.offline = append(l.offline, s) }
+func (l *fakeLocal) Offline(s *stanza.Stanza)  { l.offline = append(l.offline, s) }
+func (l *fakeLocal) Allow(*stanza.Stanza) bool { return true }
 
 func (l *fakeLocal) Server(s *stanza.Stanza)  { l.server = append(l.server, s) }
 func (l *fakeLocal) Account(s *stanza.Stanza) { l.account = append(l.account, s) }

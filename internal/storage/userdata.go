@@ -27,6 +27,9 @@ func (s *UserDataStore) Get(ctx context.Context, owner, kind, key string) ([]byt
 }
 
 func (s *UserDataStore) Put(ctx context.Context, owner, kind, key string, value []byte) error {
+	if value == nil {
+		value = []byte{} // bytea NOT NULL
+	}
 	_, err := s.pool.Exec(ctx, `
 		INSERT INTO user_data (owner, kind, key, value) VALUES ($1, $2, $3, $4)
 		ON CONFLICT (owner, kind, key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`, owner, kind, key, value)
@@ -36,4 +39,22 @@ func (s *UserDataStore) Put(ctx context.Context, owner, kind, key string, value 
 func (s *UserDataStore) Delete(ctx context.Context, owner, kind, key string) error {
 	_, err := s.pool.Exec(ctx, `DELETE FROM user_data WHERE owner = $1 AND kind = $2 AND key = $3`, owner, kind, key)
 	return err
+}
+
+func (s *UserDataStore) List(ctx context.Context, owner, kind string) (map[string][]byte, error) {
+	rows, err := s.pool.Query(ctx, `SELECT key, value FROM user_data WHERE owner = $1 AND kind = $2`, owner, kind)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string][]byte{}
+	for rows.Next() {
+		var k string
+		var v []byte
+		if err := rows.Scan(&k, &v); err != nil {
+			return nil, err
+		}
+		out[k] = v
+	}
+	return out, rows.Err()
 }
