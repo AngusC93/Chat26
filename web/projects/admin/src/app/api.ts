@@ -51,6 +51,30 @@ export interface Federation {
   links: Link[];
 }
 
+export interface DirectoryStatus {
+  last_sync: string; last_full: string; duration_ns: number; last_error?: string; last_error_at: string;
+  users: number; groups: number; shared_groups: number; oversized_groups: string[]; removed_last_sync: number; running: boolean;
+}
+export interface Directory {
+  configured: boolean; status: DirectoryStatus; shared_group_max_size: number; sync_interval: string;
+  groups: { name: string; dn: string; members: number; shared: boolean }[];
+}
+export interface RoomSummary {
+  jid: string; name: string; subject: string; occupants: number; public: boolean; persistent: boolean;
+  members_only: boolean; has_password: boolean; created: string;
+}
+export interface Rooms { enabled: boolean; hosts: string[]; rooms: RoomSummary[]; }
+export interface RoomConfig {
+  name: string; description: string; public: boolean; persistent: boolean; members_only: boolean; moderated: boolean;
+  whois: 'moderators' | 'anyone'; max_occupants: number; allow_invites: boolean; change_subject: boolean;
+  allow_pm: 'anyone' | 'participants' | 'moderators' | 'none'; history_length: number;
+}
+export interface Occupant { nick: string; jid: string; role: 'moderator' | 'participant' | 'visitor'; affiliation: string; sessions: number; }
+export interface Room {
+  jid: string; config: RoomConfig; subject: string; created: string; occupants: Occupant[]; owners: string[];
+  members: number; banned: number; has_password: boolean;
+}
+
 /** JSON Schema node, with the server's x- annotations (GET /api/v1/config/schema). */
 export interface SchemaNode {
   type?: string | string[];
@@ -140,6 +164,16 @@ export class Api {
   federation(): Observable<Federation> { return this.http.get<Federation>(`${this.base}/federation`); }
   disconnectLink(id: string): Observable<void> {
     return this.http.post<void>(`${this.base}/federation/links/${encodeURIComponent(id)}/disconnect`, null);
+  }
+  directory(): Observable<Directory> { return this.http.get<Directory>(`${this.base}/directory`); }
+  syncDirectory(full: boolean): Observable<void> { return this.http.post<void>(`${this.base}/directory/sync`, { full }); }
+  rooms(): Observable<Rooms> { return this.http.get<Rooms>(`${this.base}/rooms`); }
+  room(jid: string): Observable<Room> { return this.http.get<Room>(`${this.base}/rooms/${encodeURIComponent(jid)}`); }
+  destroyRoom(jid: string, reason: string): Observable<void> {
+    return this.http.delete<void>(`${this.base}/rooms/${encodeURIComponent(jid)}`, { body: { reason } });
+  }
+  kickOccupant(jid: string, nick: string, reason: string): Observable<void> {
+    return this.http.post<void>(`${this.base}/rooms/${encodeURIComponent(jid)}/occupants/${encodeURIComponent(nick)}/kick`, { reason });
   }
   logout(): Observable<{ logout_url: string }> { return this.http.post<{ logout_url: string }>('/auth/logout', null); }
 }

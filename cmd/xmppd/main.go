@@ -196,7 +196,7 @@ func serve(ctx context.Context, boot *config.Bootstrap, pool *pgxpool.Pool, stor
 	adm, err := admin.New(ctx, admin.Options{
 		Boot: boot, Config: holder, Store: store, Audit: storage.NewAuditStore(pool),
 		Sessions: storage.NewAdminSessionStore(pool), Sealer: sealer, Pool: pool, Certs: cs, LDAP: authn,
-		Directory: syncer, DirectoryData: dir,
+		Directory: syncer, DirectoryData: dir, Rooms: srv.MUC,
 		Federation: fed, Stats: stats, Log: slog.Default(), UI: ui.FS(),
 	})
 	if err != nil {

@@ -3,6 +3,9 @@ import { Routes } from '@angular/router';
 export const routes: Routes = [
   { path: '', title: 'Dashboard', loadComponent: () => import('./dashboard/dashboard').then((m) => m.Dashboard) },
   { path: 'federation', title: 'Federation', loadComponent: () => import('./federation/federation').then((m) => m.Federation) },
+  { path: 'rooms', title: 'Group chat', loadComponent: () => import('./rooms/rooms').then((m) => m.RoomsPage) },
+  { path: 'rooms/:jid', title: 'Room', loadComponent: () => import('./rooms/room-detail').then((m) => m.RoomDetail) },
+  { path: 'directory', title: 'Directory', loadComponent: () => import('./directory/directory').then((m) => m.DirectoryPage) },
   {
     path: 'config',
     title: 'Settings',
