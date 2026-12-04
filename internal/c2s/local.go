@@ -172,6 +172,9 @@ func (srv *Server) Account(st *stanza.Stanza) {
 		q := xmlstream.NewElement(nsDiscoInfo, "query").
 			Add(xmlstream.NewElement(nsDiscoInfo, "identity", "category", "account", "type", "registered"))
 		pepDisco(q)
+		for _, f := range []string{featureBookmarks, nsPEPVCardConversion} {
+			q.Add(xmlstream.NewElement(nsDiscoInfo, "feature", "var", f))
+		}
 		srv.Router.DeliverTo(st.From, stanza.IQResult(st, st.To, q))
 	case child.Space == nsDiscoItems && st.Type == "get" && child.Attr("node") == "":
 		srv.Router.DeliverTo(st.From, stanza.IQResult(st, st.To, srv.pepDiscoItems(st)))
