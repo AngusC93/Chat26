@@ -189,7 +189,7 @@ func serve(ctx context.Context, boot *config.Bootstrap, pool *pgxpool.Pool, stor
 	stats := admin.NewCollector(admin.Sources{
 		Ingress: &srv.Metrics.Ingress, Egress: &srv.Metrics.Egress, Sessions: &srv.Metrics.Sessions,
 		Logins: &srv.Metrics.Logins, AuthFailures: &srv.Metrics.Failures, Dropped: &srv.Router.Dropped,
-		Federation: &fed.Metrics, Transfer: srv.TransferFilter, Upload: srv.Upload,
+		Resumed: &srv.Metrics.Resumed, Federation: &fed.Metrics, Transfer: srv.TransferFilter, Upload: srv.Upload,
 	}, holder, pool, admin.DefaultChecks(pool, authn, cs, holder))
 	go stats.Run(ctx)
 

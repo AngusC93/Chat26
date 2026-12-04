@@ -42,8 +42,10 @@ func (srv *Server) Offline(st *stanza.Stanza) {
 	if !worthStoring(e) {
 		return
 	}
-	e.Add(xmlstream.NewElement(nsDelay, "delay", "from", user.Domain(),
-		"stamp", time.Now().UTC().Format("2006-01-02T15:04:05.000Z")))
+	if e.Child(nsDelay, "delay") == nil { // kept from an earlier store, e.g. never acknowledged (XEP-0198)
+		e.Add(xmlstream.NewElement(nsDelay, "delay", "from", user.Domain(),
+			"stamp", time.Now().UTC().Format("2006-01-02T15:04:05.000Z")))
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), storeTimeout)
 	defer cancel()
 	ok, err := srv.OfflineStore.Add(ctx, user.String(), e.Append(nil, ""), srv.Config.Load().Limits.OfflineMax())

@@ -27,6 +27,8 @@ type Sources struct {
 	Logins          *obs.Counter
 	AuthFailures    *obs.Counter
 	Dropped         *obs.Counter
+	// Resumed counts stream management resumptions; optional.
+	Resumed *obs.Counter
 	// Federation is optional (nil when server-to-server is not running).
 	Federation *s2s.Metrics
 	// Transfer and Upload are optional.
@@ -474,6 +476,10 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	metric("xmppd_c2s_sessions", "gauge", "Bound client sessions.", fmt.Sprintf("xmppd_c2s_sessions %d", src.Sessions.Value()))
 	metric("xmppd_logins_total", "counter", "Successful client logins.", fmt.Sprintf("xmppd_logins_total %d", src.Logins.Value()))
 	metric("xmppd_auth_failures_total", "counter", "Failed client logins.", fmt.Sprintf("xmppd_auth_failures_total %d", src.AuthFailures.Value()))
+	if src.Resumed != nil {
+		metric("xmppd_c2s_resumptions_total", "counter", "Dropped client sessions resumed with stream management (XEP-0198).",
+			fmt.Sprintf("xmppd_c2s_resumptions_total %d", src.Resumed.Value()))
+	}
 	metric("xmppd_delivery_dropped_total", "counter", "Stanzas dropped because a recipient's queue was full.",
 		fmt.Sprintf("xmppd_delivery_dropped_total %d", src.Dropped.Value()))
 	summary("xmppd_ingress_latency_seconds", "From reading a stanza to queuing it for its recipients.", src.Ingress.Snapshot())

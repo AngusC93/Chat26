@@ -38,7 +38,7 @@ Status key: `todo` · `wip` · `done` (meaning a test or compliance-tester resul
 | Advanced group chat | XEP-0048, XEP-0313 (MUC), XEP-0402 (+`#compat`), XEP-0410 | – | ✓ | wip | XEP-0410 self-ping done (answered by the room, with `#self-ping-optimization`). XEP-0402 `#compat` done: the `urn:xmpp:bookmarks:1` node is the source of truth, Private XML Storage `storage:bookmarks` reads are built from it and writes are synced into it with notifications; `<extensions/>` survive a legacy edit and legacy `<url/>` bookmarks are kept. Legacy bookmarks in PEP (`#compat-pep`) are not offered. To do: room archives (XEP-0313, with MAM in phase 6) |
 | Private data via PubSub | XEP-0223 | – | ✓ | done | Whitelist access with publish-options |
 | Private XML storage | XEP-0049 | – | ✓ | done | Any non-reserved namespace; `storage:bookmarks` is synchronised with XEP-0402 bookmarks |
-| Stream management | XEP-0198 | – | ✓ | todo | Also required by the Mobile category |
+| Stream management | XEP-0198 | – | ✓ | done | Acks and resumption over TCP and WebSocket (and across them). A dropped connection parks the session, which stays available while it waits (`stream.sm_resume_timeout`, or the client's shorter `max`); resuming replaces a connection the server still thinks is live. Unanswered ack requests (60 s) count as a dropped connection. When the window passes or the stream is closed, unacknowledged messages go to offline storage and requests are answered with `service-unavailable`. Kicks and directory disables revoke resumption. To do: resumption inside SASL2 |
 | History storage / retrieval | XEP-0313 | – | ✓ | todo | |
 | File upload | XEP-0363 | ✓ | ✓ | done | `upload.<domain>`; HMAC-signed, expiring slot URLs; size and quota limits. **Exception:** while `file_transfer.enabled = false` the server is knowingly not IM-compliant |
 
@@ -49,7 +49,7 @@ disabled does not affect server compliance.
 
 | Feature | Spec | Server | Adv. Server | Status | Notes |
 |---|---|---|---|---|---|
-| Stream management | XEP-0198 | ✓ | ✓ | todo | Includes resumption |
+| Stream management | XEP-0198 | ✓ | ✓ | done | See IM above |
 | Client state indication | XEP-0352 | ✓ | ✓ | todo | |
 | Third-party push | XEP-0357 | – | ✓ | todo | Server side: enable/disable, publish to the app server |
 

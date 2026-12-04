@@ -22,7 +22,7 @@ func (srv *Server) Kick(local string) int {
 		for _, r := range srv.Router.Table.Resources(bare) {
 			if ss, ok := r.(*session); ok {
 				ss.log.Info("account removed or disabled in the directory; disconnecting")
-				ss.terminate("not-authorized", "account disabled")
+				ss.kick("not-authorized", "account disabled") // also revokes stream resumption
 				n++
 			}
 		}

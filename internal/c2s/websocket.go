@@ -92,11 +92,12 @@ func (srv *Server) serveWebSocket(w http.ResponseWriter, r *http.Request) {
 		c.Close(websocket.StatusGoingAway, "shutting down")
 		return
 	}
-	defer srv.untrack(ss)
+	defer srv.wg.Done()
 	ctx, cancel := context.WithCancel(context.Background())
-	ss.ws = &wsTransport{c: c, ctx: ctx, cancel: cancel}
-	ss.framed, ss.secure = true, true // the HTTPS listener already provides TLS
-	ss.dec = xmlstream.NewDecoder(ss.ws, xmlstream.ModeFramed, lim)
+	l := ss.ln.Load()
+	l.ws = &wsTransport{c: c, ctx: ctx, cancel: cancel}
+	l.framed, ss.secure = true, true // the HTTPS listener already provides TLS
+	l.dec = xmlstream.NewDecoder(l.ws, xmlstream.ModeFramed, lim)
 	ss.run()
 }
 
