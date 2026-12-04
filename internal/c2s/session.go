@@ -92,9 +92,10 @@ type session struct {
 	rosterRequested atomic.Bool
 	lastPresence    atomic.Pointer[stanza.Stanza]
 
-	carbons            atomic.Bool // XEP-0280 enabled
-	blocklistRequested atomic.Bool // XEP-0191: gets block/unblock pushes
-	offlineDone        atomic.Bool // stored messages were delivered to this session
+	carbons            atomic.Bool            // XEP-0280 enabled
+	blocklistRequested atomic.Bool            // XEP-0191: gets block/unblock pushes
+	offlineDone        atomic.Bool            // stored messages were delivered to this session
+	capsVer            atomic.Pointer[string] // XEP-0115 verification string of the last presence
 
 	directedMu sync.Mutex
 	directed   map[string]jid.JID // directed presence targets (RFC 6121 §4.6)

@@ -15,6 +15,7 @@ import (
 	"time"
 	"xmppd/internal/directory"
 	"xmppd/internal/offline"
+	"xmppd/internal/pep"
 	"xmppd/internal/userdata"
 
 	"xmppd/internal/auth"
@@ -49,6 +50,8 @@ type Server struct {
 	UserData userdata.Store
 	// OfflineStore keeps messages for users who are offline.
 	OfflineStore offline.Store
+	// PEP stores personal eventing nodes (XEP-0163).
+	PEP pep.Store
 	// Directory is the synced LDAP data; nil without one (tests).
 	Directory *directory.Directory
 	Router    *router.Router
@@ -62,6 +65,10 @@ type Server struct {
 	loginLimiter limits.PerIP
 	locks        ownerLocks
 	blockLists   blockCache
+	caps         capsCache
+	pepData      pepCache
+	seen         seenPresence
+	avatars      sync.Map // localpart -> *avatar
 	mu           sync.Mutex
 	all          map[*session]struct{} // every live session, for shutdown
 	wg           sync.WaitGroup
@@ -71,10 +78,11 @@ type Server struct {
 // New wires a Server into r: it becomes r's handler for server- and
 // account-addressed stanzas.
 func New(cfg *config.Holder, cs *certs.Store, a auth.Authenticator, rs roster.Store, log *slog.Logger) *Server {
-	s := &Server{Config: cfg, Certs: cs, Auth: a, Roster: rs, Log: log, UserData: userdata.NewMemory(), OfflineStore: offline.NewMemory(), NegotiationTimeout: 60 * time.Second,
+	s := &Server{Config: cfg, Certs: cs, Auth: a, Roster: rs, Log: log, UserData: userdata.NewMemory(), OfflineStore: offline.NewMemory(), PEP: pep.NewMemory(), NegotiationTimeout: 60 * time.Second,
 		all: map[*session]struct{}{}}
 	s.locks.seed = maphash.MakeSeed()
-	s.Router = &router.Router{Table: router.NewTable(), Local: s, IsLocal: s.isLocal, OnMessage: s.onMessageDelivered}
+	s.Router = &router.Router{Table: router.NewTable(), Local: s, IsLocal: s.isLocal, OnMessage: s.onMessageDelivered,
+		OnPresence: s.onPresenceSeen}
 	return s
 }
 

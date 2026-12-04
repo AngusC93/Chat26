@@ -45,6 +45,9 @@ type Router struct {
 	// OnMessage, if set, is called after a message is delivered to local
 	// sessions (for carbons, XEP-0280).
 	OnMessage func(s *stanza.Stanza)
+	// OnPresence, if set, sees every available and unavailable presence
+	// addressed to a local account, delivered or not (for PEP, XEP-0163).
+	OnPresence func(s *stanza.Stanza)
 }
 
 // Route delivers s. s.To must be set; stanzas without 'to' are handled by the
@@ -94,6 +97,7 @@ func (r *Router) toBare(s *stanza.Stanza) {
 	case "presence":
 		switch s.Type {
 		case "", "unavailable":
+			r.presenceSeen(s)
 			r.deliverAvailable(s) // directed presence to a bare JID
 		default:
 			r.Local.Account(s) // subscriptions and probes
@@ -106,9 +110,12 @@ func (r *Router) toBare(s *stanza.Stanza) {
 // RFC 6121 §8.5.3: localpart@domain/resource.
 func (r *Router) toFull(s *stanza.Stanza) {
 	if sess := r.Table.Lookup(s.To); sess != nil {
-		if s.Name == "presence" && s.Type != "" && s.Type != "unavailable" {
-			r.Local.Account(s) // subscription states are bare-JID business
-			return
+		if s.Name == "presence" {
+			if s.Type != "" && s.Type != "unavailable" {
+				r.Local.Account(s) // subscription states are bare-JID business
+				return
+			}
+			r.presenceSeen(s)
 		}
 		if r.deliver(sess, s) && s.Name == "message" {
 			r.messageDelivered(s)
@@ -127,9 +134,17 @@ func (r *Router) toFull(s *stanza.Stanza) {
 	case "presence":
 		if s.Type != "" && s.Type != "unavailable" {
 			r.Local.Account(s)
+		} else {
+			r.presenceSeen(s)
 		}
 	case "iq":
 		r.Bounce(s, stanza.ServiceUnavailable)
+	}
+}
+
+func (r *Router) presenceSeen(s *stanza.Stanza) {
+	if r.OnPresence != nil {
+		r.OnPresence(s)
 	}
 }
 

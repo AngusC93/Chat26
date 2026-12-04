@@ -4,6 +4,7 @@ package xmpptest
 
 import (
 	"context"
+	"crypto/sha1"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
@@ -12,6 +13,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -51,6 +54,12 @@ type Client struct {
 	wsr    io.Reader
 	dec    *xmlstream.Decoder
 	framed bool
+
+	// Features, when set, makes the client answer disco#info queries with
+	// them, as a real client does for entity caps (see Caps).
+	Features []string
+	// DiscoQueries counts the disco#info queries answered.
+	DiscoQueries int
 }
 
 // StreamError is returned when the server ends the stream with an error.
@@ -295,6 +304,42 @@ func (c *Client) setDeadline() {
 
 // Next returns the next top-level element. A stream error becomes *StreamError.
 func (c *Client) Next() (*xmlstream.Element, error) {
+	for {
+		e, err := c.next()
+		if err != nil || c.Features == nil || e.Local != "iq" || e.Attr("type") != "get" {
+			return e, err
+		}
+		q := e.Child("http://jabber.org/protocol/disco#info", "query")
+		if q == nil {
+			return e, err
+		}
+		c.DiscoQueries++
+		var b strings.Builder
+		b.WriteString("<iq type='result' id='" + e.Attr("id") + "' to='" + e.Attr("from") + "'><query xmlns='http://jabber.org/protocol/disco#info' node='" + q.Attr("node") + "'>")
+		b.WriteString("<identity category='client' type='pc'/>")
+		for _, f := range c.Features {
+			b.WriteString("<feature var='" + f + "'/>")
+		}
+		b.WriteString("</query></iq>")
+		if err := c.Send(b.String()); err != nil {
+			return nil, err
+		}
+	}
+}
+
+// Caps returns a XEP-0115 <c/> element for c.Features.
+func (c *Client) Caps() string {
+	f := slices.Clone(c.Features)
+	sort.Strings(f)
+	s := "client/pc//<"
+	for _, x := range f {
+		s += x + "<"
+	}
+	h := sha1.Sum([]byte(s))
+	return "<c xmlns='http://jabber.org/protocol/caps' hash='sha-1' node='https://xmppd.test' ver='" + base64.StdEncoding.EncodeToString(h[:]) + "'/>"
+}
+
+func (c *Client) next() (*xmlstream.Element, error) {
 	c.setDeadline()
 	tok, err := c.dec.Next()
 	if err != nil {
