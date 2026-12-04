@@ -98,7 +98,11 @@ func (srv *Server) Server(st *stanza.Stanza) {
 	if st.Name != "iq" {
 		return // messages and presence to the server are dropped
 	}
-	if st.To.Resource() != "" {
+	if srv.uploadHost(st.To.Domain()) && st.To.Resource() == "" {
+		srv.uploadIQ(st)
+		return
+	}
+	if st.To.Resource() != "" || !srv.servesDomain(st.To.Domain()) {
 		srv.replyError(st, stanza.ServiceUnavailable)
 		return
 	}
@@ -119,7 +123,11 @@ func (srv *Server) Server(st *stanza.Stanza) {
 		}
 		srv.Router.DeliverTo(st.From, stanza.IQResult(st, st.To, q))
 	case child.Space == nsDiscoItems && st.Type == "get":
-		srv.Router.DeliverTo(st.From, stanza.IQResult(st, st.To, xmlstream.NewElement(nsDiscoItems, "query")))
+		q := xmlstream.NewElement(nsDiscoItems, "query")
+		if it := srv.uploadItem(st.To.Domain()); it != nil {
+			q.Add(it)
+		}
+		srv.Router.DeliverTo(st.From, stanza.IQResult(st, st.To, q))
 	case child.Space == nsPing && st.Type == "get":
 		srv.Router.DeliverTo(st.From, stanza.IQResult(st, st.To, nil))
 	case child.Space == nsSession && st.Type == "set":

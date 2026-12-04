@@ -1,0 +1,283 @@
+// Package upload is the HTTP file upload service (XEP-0363) and the
+// file-transfer switch: when file_transfer.enabled is off, slots are
+// refused, uploads and downloads return 403, and peer-to-peer transfer
+// signalling is bounced (see Filter). Nothing is deleted, so turning it
+// back on restores every link.
+package upload
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"mime"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"xmppd/internal/config"
+	"xmppd/internal/obs"
+)
+
+const NS = "urn:xmpp:http:upload:0"
+
+// Disabled is the text sent with refusals while transfer is switched off.
+const Disabled = "File transfer is disabled by the administrator"
+
+// Service issues slots and serves files.
+type Service struct {
+	Config *config.Holder
+	Meta   MetaStore
+	Log    *slog.Logger
+	// BaseURL is the public https://host[:port] files are served from.
+	BaseURL string
+
+	key []byte // signs slot URLs; per process, so slots die with a restart (they last minutes)
+
+	Uploads, Downloads obs.Counter
+}
+
+// New creates a Service.
+func New(cfg *config.Holder, meta MetaStore, baseURL string, log *slog.Logger) *Service {
+	key := make([]byte, 32)
+	rand.Read(key)
+	return &Service{Config: cfg, Meta: meta, Log: log, BaseURL: strings.TrimRight(baseURL, "/"), key: key}
+}
+
+// Enabled reports the switch.
+func (s *Service) Enabled() bool { return s.Config.Load().FileTransfer.Enabled }
+
+// SlotError is a refused slot request, with the stanza error to send.
+type SlotError struct {
+	Condition, Text string
+	MaxSize         int64 // set for file-too-large
+}
+
+func (e *SlotError) Error() string { return e.Condition + ": " + e.Text }
+
+// Slot is an upload slot.
+type Slot struct {
+	PutURL, GetURL string
+}
+
+func newFileID() string {
+	b := make([]byte, 16)
+	rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+// cleanName keeps a filename usable in a URL path segment and on screen.
+func cleanName(name string) string {
+	name = strings.Map(func(r rune) rune {
+		if r == '/' || r == '\\' || r < 0x20 || r == 0x7f {
+			return '_'
+		}
+		return r
+	}, strings.TrimSpace(name))
+	if name == "" || name == "." || name == ".." {
+		name = "file"
+	}
+	if len(name) > 200 {
+		name = name[len(name)-200:]
+	}
+	return name
+}
+
+func (s *Service) sign(id, name, owner, ctype string, size, exp int64) string {
+	m := hmac.New(sha256.New, s.key)
+	fmt.Fprintf(m, "%s\x00%s\x00%s\x00%s\x00%d\x00%d", id, name, owner, ctype, size, exp)
+	return hex.EncodeToString(m.Sum(nil))
+}
+
+// RequestSlot checks a request from owner (a bare JID) and returns a slot.
+func (s *Service) RequestSlot(ctx context.Context, owner, filename string, size int64, ctype string) (*Slot, error) {
+	ft := s.Config.Load().FileTransfer
+	if !ft.Enabled {
+		return nil, &SlotError{Condition: "not-allowed", Text: Disabled}
+	}
+	if size <= 0 {
+		return nil, &SlotError{Condition: "bad-request", Text: "size must be positive"}
+	}
+	if size > ft.MaxFileBytes {
+		return nil, &SlotError{Condition: "not-acceptable", Text: fmt.Sprintf("File too large; the maximum is %d bytes", ft.MaxFileBytes), MaxSize: ft.MaxFileBytes}
+	}
+	if ctype != "" {
+		if _, _, err := mime.ParseMediaType(ctype); err != nil {
+			return nil, &SlotError{Condition: "bad-request", Text: "invalid content-type"}
+		}
+	}
+	if ft.QuotaBytes > 0 {
+		used, err := s.Meta.UsedBytes(ctx, owner)
+		if err != nil {
+			return nil, err
+		}
+		if used+size > ft.QuotaBytes {
+			return nil, &SlotError{Condition: "resource-constraint", Text: "Upload quota exceeded"}
+		}
+	}
+	id, name := newFileID(), cleanName(filename)
+	exp := time.Now().Add(time.Duration(ft.SlotTTL)).Unix()
+	path := "/upload/" + id + "/" + url.PathEscape(name)
+	q := url.Values{"u": {owner}, "s": {strconv.FormatInt(size, 10)}, "e": {strconv.FormatInt(exp, 10)},
+		"sig": {s.sign(id, name, owner, ctype, size, exp)}}
+	if ctype != "" {
+		q.Set("t", ctype)
+	}
+	base := s.BaseURL
+	if ft.PublicURL != "" { // hot: a changed public URL applies to new slots at once
+		base = strings.TrimRight(ft.PublicURL, "/")
+	}
+	return &Slot{PutURL: base + path + "?" + q.Encode(), GetURL: base + path}, nil
+}
+
+func (s *Service) dir(id string) string {
+	return filepath.Join(s.Config.Started().FileTransfer.StoragePath, id[:2], id)
+}
+
+// Handler serves PUT and GET under /upload/.
+func (s *Service) Handler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		// Browser clients upload and download cross-origin.
+		h.Set("Access-Control-Allow-Origin", "*")
+		h.Set("Access-Control-Allow-Methods", "GET, HEAD, PUT, OPTIONS")
+		h.Set("Access-Control-Allow-Headers", "Content-Type")
+		h.Set("Access-Control-Max-Age", "86400")
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		rest, ok := strings.CutPrefix(r.URL.Path, "/upload/")
+		id, name, ok2 := strings.Cut(rest, "/")
+		if !ok || !ok2 || len(id) != 32 || strings.Trim(id, "0123456789abcdef") != "" || name == "" {
+			http.NotFound(w, r)
+			return
+		}
+		if !s.Enabled() {
+			http.Error(w, Disabled, http.StatusForbidden)
+			return
+		}
+		switch r.Method {
+		case http.MethodPut:
+			s.put(w, r, id, name)
+		case http.MethodGet, http.MethodHead:
+			s.get(w, r, id, name)
+		default:
+			w.Header().Set("Allow", "GET, HEAD, PUT, OPTIONS")
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		}
+	})
+}
+
+func (s *Service) put(w http.ResponseWriter, r *http.Request, id, name string) {
+	q := r.URL.Query()
+	owner, ctype := q.Get("u"), q.Get("t")
+	size, err1 := strconv.ParseInt(q.Get("s"), 10, 64)
+	exp, err2 := strconv.ParseInt(q.Get("e"), 10, 64)
+	want := s.sign(id, name, owner, ctype, size, exp)
+	if err1 != nil || err2 != nil || !hmac.Equal([]byte(want), []byte(q.Get("sig"))) {
+		http.Error(w, "invalid upload slot", http.StatusForbidden)
+		return
+	}
+	if time.Now().Unix() > exp {
+		http.Error(w, "upload slot expired", http.StatusForbidden)
+		return
+	}
+	if r.ContentLength != size {
+		http.Error(w, "Content-Length does not match the slot", http.StatusBadRequest)
+		return
+	}
+	if ctype != "" && r.Header.Get("Content-Type") != ctype {
+		http.Error(w, "Content-Type does not match the slot", http.StatusBadRequest)
+		return
+	}
+	dir := s.dir(id)
+	if err := os.MkdirAll(filepath.Dir(dir), 0o750); err != nil {
+		s.fail(w, err)
+		return
+	}
+	if err := os.Mkdir(dir, 0o750); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			http.Error(w, "already uploaded", http.StatusConflict)
+			return
+		}
+		s.fail(w, err)
+		return
+	}
+	tmp, err := os.CreateTemp(dir, ".part-*")
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	n, err := io.Copy(tmp, io.LimitReader(r.Body, size+1))
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil || n != size {
+		os.RemoveAll(dir)
+		if err == nil {
+			http.Error(w, "body size does not match the slot", http.StatusBadRequest)
+			return
+		}
+		s.fail(w, err)
+		return
+	}
+	if err := os.Rename(tmp.Name(), filepath.Join(dir, "data")); err != nil {
+		os.RemoveAll(dir)
+		s.fail(w, err)
+		return
+	}
+	if ctype == "" {
+		ctype = "application/octet-stream"
+	}
+	if err := s.Meta.Add(r.Context(), File{ID: id, Owner: owner, Name: name, Size: size, ContentType: ctype, Created: time.Now().UTC()}); err != nil {
+		os.RemoveAll(dir)
+		s.fail(w, err)
+		return
+	}
+	s.Uploads.Inc()
+	w.WriteHeader(http.StatusCreated)
+}
+
+func (s *Service) get(w http.ResponseWriter, r *http.Request, id, name string) {
+	f, ok, err := s.Meta.Get(r.Context(), id)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	if !ok || f.Name != name {
+		http.NotFound(w, r)
+		return
+	}
+	file, err := os.Open(filepath.Join(s.dir(id), "data"))
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	defer file.Close()
+	h := w.Header()
+	h.Set("Content-Type", f.ContentType)
+	// Uploaded content is untrusted: never let it run as a page of this origin.
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Content-Security-Policy", "default-src 'none'; sandbox")
+	h.Set("Cache-Control", "private, max-age=31536000, immutable")
+	if !strings.HasPrefix(f.ContentType, "image/") && !strings.HasPrefix(f.ContentType, "video/") && !strings.HasPrefix(f.ContentType, "audio/") {
+		h.Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": f.Name}))
+	}
+	s.Downloads.Inc()
+	http.ServeContent(w, r, "", f.Created, file)
+}
+
+func (s *Service) fail(w http.ResponseWriter, err error) {
+	s.Log.Error("upload", "err", err)
+	http.Error(w, "internal error", http.StatusInternalServerError)
+}

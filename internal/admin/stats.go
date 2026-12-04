@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"xmppd/internal/upload"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -28,6 +29,9 @@ type Sources struct {
 	Dropped         *obs.Counter
 	// Federation is optional (nil when server-to-server is not running).
 	Federation *s2s.Metrics
+	// Transfer and Upload are optional.
+	Transfer *upload.Filter
+	Upload   *upload.Service
 }
 
 // Latency is a latency distribution in microseconds.
@@ -474,6 +478,17 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 		fmt.Sprintf("xmppd_delivery_dropped_total %d", src.Dropped.Value()))
 	summary("xmppd_ingress_latency_seconds", "From reading a stanza to queuing it for its recipients.", src.Ingress.Snapshot())
 	summary("xmppd_egress_latency_seconds", "From queuing a stanza to writing it to the socket.", src.Egress.Snapshot())
+	if t := src.Transfer; t != nil {
+		metric("xmppd_file_transfer_blocked_total", "counter", "Peer-to-peer file transfer stanzas refused while file transfer is off.",
+			fmt.Sprintf(`xmppd_file_transfer_blocked_total{kind="jingle"} %d`, t.Blocked.Jingle.Value()),
+			fmt.Sprintf(`xmppd_file_transfer_blocked_total{kind="socks5"} %d`, t.Blocked.SOCKS5.Value()),
+			fmt.Sprintf(`xmppd_file_transfer_blocked_total{kind="ibb"} %d`, t.Blocked.IBB.Value()),
+			fmt.Sprintf(`xmppd_file_transfer_blocked_total{kind="si"} %d`, t.Blocked.SI.Value()))
+	}
+	if u := src.Upload; u != nil {
+		metric("xmppd_uploads_total", "counter", "Files uploaded (XEP-0363).", fmt.Sprintf("xmppd_uploads_total %d", u.Uploads.Value()))
+		metric("xmppd_downloads_total", "counter", "Uploaded files served.", fmt.Sprintf("xmppd_downloads_total %d", u.Downloads.Value()))
+	}
 	if f := src.Federation; f != nil {
 		metric("xmppd_s2s_links", "gauge", "Established server-to-server connections.",
 			fmt.Sprintf(`xmppd_s2s_links{direction="in"} %d`, f.LinksIn.Value()),
