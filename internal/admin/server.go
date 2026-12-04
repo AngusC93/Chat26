@@ -47,8 +47,10 @@ type Options struct {
 	// Directory is the LDAP provisioning sync, and DirectoryData its data; nil in tests.
 	Directory     DirectorySync
 	DirectoryData *directory.Directory
-	Stats         *Collector
-	Log           *slog.Logger
+	// Rooms is the group chat service; nil in tests.
+	Rooms Rooms
+	Stats *Collector
+	Log   *slog.Logger
 	// UI is the built admin UI. Nil serves a page explaining how to build it.
 	UI fs.FS
 }
@@ -130,6 +132,10 @@ func (s *Server) routes() []route {
 		{"POST", "/api/v1/directory/sync", RoleOperator, s.syncDirectory},
 		{"GET", "/api/v1/federation", RoleViewer, s.getFederation},
 		{"POST", "/api/v1/federation/links/{id}/disconnect", RoleOperator, s.disconnectLink},
+		{"GET", "/api/v1/rooms", RoleViewer, s.listRooms},
+		{"GET", "/api/v1/rooms/{jid}", RoleViewer, s.getRoom},
+		{"DELETE", "/api/v1/rooms/{jid}", RoleOperator, s.destroyRoom},
+		{"POST", "/api/v1/rooms/{jid}/occupants/{nick}/kick", RoleOperator, s.kickOccupant},
 	}
 }
 

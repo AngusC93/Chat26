@@ -1,6 +1,7 @@
 package muc
 
 import (
+	"sort"
 	"strconv"
 
 	"xmppd/internal/jid"
@@ -480,6 +481,8 @@ type Info struct {
 	Owners    []string   `json:"owners"`
 	Members   int        `json:"members"`
 	Banned    int        `json:"banned"`
+	// HasPassword is set when joining needs a password; the password itself is never shown.
+	HasPassword bool `json:"has_password"`
 }
 
 // Occupied is an occupant as the admin API shows it.
@@ -498,7 +501,7 @@ func (r *Room) Info() Info {
 	cfg := r.cfg
 	cfg.Password = "" // never shown
 	in := Info{JID: r.jid.String(), Config: cfg, Subject: r.subject, Created: r.created.Format("2006-01-02T15:04:05Z07:00"),
-		Occupants: []Occupied{}, Owners: []string{}}
+		Occupants: []Occupied{}, Owners: []string{}, HasPassword: r.cfg.Password != ""}
 	for _, o := range r.occupants {
 		in.Occupants = append(in.Occupants, Occupied{Nick: o.Nick, JID: o.Real.String(), Role: o.Role, Affiliation: r.aff(o.Real), Sessions: len(o.Sessions)})
 	}
@@ -538,3 +541,54 @@ func (r *Room) Kick(nick, reason string) bool {
 
 // JID returns the room's address.
 func (r *Room) JID() string { return r.jid.String() }
+
+// Hosts returns the service's address for each served domain.
+func (s *Service) Hosts() []string {
+	cfg := s.Config.Load()
+	out := make([]string, 0, len(cfg.Server.Domains))
+	for _, d := range cfg.Server.Domains {
+		out = append(out, cfg.MUC.Host(d))
+	}
+	return out
+}
+
+// RoomInfos summarises every room, sorted by JID.
+func (s *Service) RoomInfos() []Info {
+	rooms := s.Rooms()
+	out := make([]Info, 0, len(rooms))
+	for _, r := range rooms {
+		in := r.Info()
+		sort.Slice(in.Occupants, func(i, j int) bool { return in.Occupants[i].Nick < in.Occupants[j].Nick })
+		sort.Strings(in.Owners)
+		out = append(out, in)
+	}
+	return out
+}
+
+// RoomInfo summarises one room.
+func (s *Service) RoomInfo(roomJID string) (Info, bool) {
+	r := s.Room(roomJID)
+	if r == nil {
+		return Info{}, false
+	}
+	in := r.Info()
+	sort.Slice(in.Occupants, func(i, j int) bool { return in.Occupants[i].Nick < in.Occupants[j].Nick })
+	sort.Strings(in.Owners)
+	return in, true
+}
+
+// DestroyRoom destroys a room on an administrator's behalf.
+func (s *Service) DestroyRoom(roomJID, reason string) bool {
+	r := s.Room(roomJID)
+	if r == nil {
+		return false
+	}
+	r.Destroy(reason)
+	return true
+}
+
+// KickOccupant removes an occupant on an administrator's behalf.
+func (s *Service) KickOccupant(roomJID, nick, reason string) bool {
+	r := s.Room(roomJID)
+	return r != nil && r.Kick(nick, reason)
+}

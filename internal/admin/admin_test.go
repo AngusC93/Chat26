@@ -26,6 +26,7 @@ import (
 	"testing"
 	"testing/fstest"
 	"time"
+	"xmppd/internal/muc"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -139,6 +140,7 @@ type harness struct {
 	holder *config.Holder
 	sealer *config.Sealer
 	fed    *fakeFederation
+	rooms  *fakeRooms
 	src    Sources
 	ins    struct {
 		in, eg       obs.Histogram
@@ -208,6 +210,51 @@ func (f *fakeFederation) Summary() s2s.Summary {
 	return s2s.Summary{LinksIn: 1, TLSFailures: map[string]uint64{"version": 2, "certificate": 0, "other": 0}}
 }
 
+type fakeRooms struct {
+	mu     sync.Mutex
+	rooms  map[string]muc.Info
+	kicked []string
+}
+
+func (f *fakeRooms) Hosts() []string { return []string{"conference.example.com"} }
+func (f *fakeRooms) RoomInfos() []muc.Info {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []muc.Info
+	for _, r := range f.rooms {
+		out = append(out, r)
+	}
+	return out
+}
+func (f *fakeRooms) RoomInfo(j string) (muc.Info, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	r, ok := f.rooms[j]
+	return r, ok
+}
+func (f *fakeRooms) DestroyRoom(j, reason string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	_, ok := f.rooms[j]
+	delete(f.rooms, j)
+	return ok
+}
+func (f *fakeRooms) KickOccupant(j, nick, reason string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	r, ok := f.rooms[j]
+	if !ok {
+		return false
+	}
+	for _, o := range r.Occupants {
+		if o.Nick == nick {
+			f.kicked = append(f.kicked, nick+":"+reason)
+			return true
+		}
+	}
+	return false
+}
+
 type fakeLDAP struct{ got config.LDAPConfig }
 
 func (f *fakeLDAP) TestConfig(_ context.Context, c config.LDAPConfig) error {
@@ -246,13 +293,16 @@ func newHarness(t *testing.T) *harness {
 			Scopes: []string{"openid", "groups"}, RoleClaim: "groups", CAFile: caFile, APIAudience: "xmppd-api"},
 		Roles: config.RoleMapBootstrap{Admin: []string{"admins"}, Operator: []string{"ops"}, Viewer: []string{"staff"}},
 	}}
+	h.rooms = &fakeRooms{rooms: map[string]muc.Info{"lounge@conference.example.com": {JID: "lounge@conference.example.com",
+		Config: muc.Config{Name: "Lounge", Public: true}, Owners: []string{"alice@example.com"},
+		Occupants: []muc.Occupied{{Nick: "Ann/1", JID: "alice@example.com", Role: "moderator", Affiliation: "owner", Sessions: 1}}}}}
 	h.fed = &fakeFederation{links: []s2s.Link{{ID: "l1", Direction: "in", Local: "example.com", Remote: "peer.example",
 		Domains: []s2s.LinkDomain{{Local: "example.com", Remote: "peer.example", Method: s2s.AuthDialback}}, Established: true}}}
 	h.srv, err = New(ctx, Options{Boot: boot, Config: h.holder, Store: store, Audit: storage.NewAuditStore(pool),
 		Sessions: storage.NewAdminSessionStore(pool), Sealer: h.sealer, Pool: pool, LDAP: &fakeLDAP{}, Stats: stats,
-		Federation: h.fed,
-		Log:        testLogger(),
-		UI:         fstest.MapFS{"index.html": {Data: []byte(`<adm-root ngCspNonce="__CSP_NONCE__"></adm-root>`)}}})
+		Federation: h.fed, Rooms: h.rooms,
+		Log: testLogger(),
+		UI:  fstest.MapFS{"index.html": {Data: []byte(`<adm-root ngCspNonce="__CSP_NONCE__"></adm-root>`)}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -499,6 +549,48 @@ func TestAdminFederation(t *testing.T) {
 	r = h.do(op, "GET", "/api/v1/audit?action=federation.disconnect", "")
 	if !strings.Contains(r.Raw, `"target":"peer.example"`) || !strings.Contains(r.Raw, `"actor_name":"Olive"`) {
 		t.Fatalf("not audited: %s", r.Raw)
+	}
+}
+
+func TestAdminRooms(t *testing.T) {
+	h := newHarness(t)
+	viewer := h.browser(map[string]any{"sub": "v", "groups": []string{"staff"}})
+	r := h.do(viewer, "GET", "/api/v1/rooms", "")
+	if r.Status != 200 || !strings.Contains(r.Raw, `"jid":"lounge@conference.example.com"`) || !strings.Contains(r.Raw, `"occupants":1`) {
+		t.Fatalf("list: %d %s", r.Status, r.Raw)
+	}
+	if r = h.do(viewer, "GET", "/api/v1/rooms/lounge@conference.example.com", ""); r.Status != 200 || !strings.Contains(r.Raw, `"nick":"Ann/1"`) {
+		t.Fatalf("get: %d %s", r.Status, r.Raw)
+	}
+	if r = h.do(viewer, "GET", "/api/v1/rooms/nope@conference.example.com", ""); r.Status != 404 {
+		t.Fatalf("missing room: %d", r.Status)
+	}
+	if r = h.do(viewer, "DELETE", "/api/v1/rooms/lounge@conference.example.com", "", csrf...); r.Status != 403 {
+		t.Fatalf("viewer destroy: %d", r.Status)
+	}
+	op := h.browser(map[string]any{"sub": "o", "name": "Olive", "groups": []string{"ops"}})
+	// A nick with a slash, escaped in the path.
+	if r = h.do(op, "POST", "/api/v1/rooms/lounge@conference.example.com/occupants/Ann%2F1/kick", `{"reason":"spam"}`, csrf...); r.Status != 204 {
+		t.Fatalf("kick: %d %s", r.Status, r.Raw)
+	}
+	if r = h.do(op, "POST", "/api/v1/rooms/lounge@conference.example.com/occupants/Bob/kick", "", csrf...); r.Status != 404 {
+		t.Fatalf("kick nobody: %d", r.Status)
+	}
+	if len(h.rooms.kicked) != 1 || h.rooms.kicked[0] != "Ann/1:spam" {
+		t.Fatalf("kicked: %v", h.rooms.kicked)
+	}
+	if r = h.do(op, "DELETE", "/api/v1/rooms/lounge@conference.example.com", `{"reason":"closing"}`, csrf...); r.Status != 204 {
+		t.Fatalf("destroy: %d %s", r.Status, r.Raw)
+	}
+	if r = h.do(op, "DELETE", "/api/v1/rooms/lounge@conference.example.com", "", csrf...); r.Status != 404 {
+		t.Fatalf("second destroy: %d", r.Status)
+	}
+	r = h.do(op, "GET", "/api/v1/audit?action=muc.destroy", "")
+	if !strings.Contains(r.Raw, `"target":"lounge@conference.example.com"`) || !strings.Contains(r.Raw, "closing") {
+		t.Fatalf("not audited: %s", r.Raw)
+	}
+	if r = h.do(op, "GET", "/api/v1/audit?action=muc.kick", ""); !strings.Contains(r.Raw, "Ann/1") {
+		t.Fatalf("kick not audited: %s", r.Raw)
 	}
 }
 

@@ -37,6 +37,7 @@ tags:
   - name: Monitoring
   - name: Federation
   - name: Directory
+  - name: Group chat
   - name: Audit
 
 paths:
@@ -373,6 +374,79 @@ paths:
         "204": { description: Disconnected. }
         "404": { $ref: "#/components/responses/Problem" }
 
+  /api/v1/rooms:
+    get:
+      tags: [Group chat]
+      summary: Every group chat room
+      description: |
+        Role: viewer. Persistent rooms, and temporary rooms while someone is
+        in them, on every `conference.<domain>` service.
+      operationId: listRooms
+      responses:
+        "200":
+          description: The rooms.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Rooms" }
+
+  /api/v1/rooms/{jid}:
+    parameters:
+      - name: jid
+        in: path
+        required: true
+        description: The room's address, e.g. `lounge@conference.example.com`.
+        schema: { type: string }
+    get:
+      tags: [Group chat]
+      summary: One room, with its occupants and configuration
+      description: "Role: viewer. The room password is never returned; `has_password` says whether there is one."
+      operationId: getRoom
+      responses:
+        "200":
+          description: The room.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Room" }
+        "404": { $ref: "#/components/responses/Problem" }
+    delete:
+      tags: [Group chat]
+      summary: Destroy a room
+      description: |
+        Role: operator. Occupants are told the room is gone, with the reason,
+        and a persistent room is deleted with its affiliations. Anyone may
+        create a room of the same name later. Recorded in the audit log as
+        `muc.destroy`.
+      operationId: destroyRoom
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Reason" }
+      responses:
+        "204": { description: Destroyed. }
+        "404": { $ref: "#/components/responses/Problem" }
+
+  /api/v1/rooms/{jid}/occupants/{nick}/kick:
+    post:
+      tags: [Group chat]
+      summary: Kick an occupant
+      description: |
+        Role: operator. Every session of the occupant leaves the room (status
+        307). They may rejoin; to keep them out, ban them from a client as a
+        room owner. Recorded in the audit log as `muc.kick`.
+      operationId: kickOccupant
+      parameters:
+        - { name: jid, in: path, required: true, schema: { type: string } }
+        - { name: nick, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Reason" }
+      responses:
+        "204": { description: Kicked. }
+        "404": { $ref: "#/components/responses/Problem" }
+
   /api/v1/ldap/test:
     post:
       tags: [Configuration]
@@ -691,6 +765,68 @@ components:
               dn: { type: string }
               members: { type: integer }
               shared: { type: boolean }
+    Reason:
+      type: object
+      properties:
+        reason: { type: string, maxLength: 500 }
+    Rooms:
+      type: object
+      required: [enabled, hosts, rooms]
+      properties:
+        enabled: { type: boolean }
+        hosts: { type: array, items: { type: string }, example: [conference.example.com] }
+        rooms:
+          type: array
+          items:
+            type: object
+            required: [jid, name, subject, occupants, public, persistent, members_only, has_password, created]
+            properties:
+              jid: { type: string }
+              name: { type: string }
+              subject: { type: string }
+              occupants: { type: integer }
+              public: { type: boolean }
+              persistent: { type: boolean }
+              members_only: { type: boolean }
+              has_password: { type: boolean }
+              created: { type: string, format: date-time }
+    Room:
+      type: object
+      required: [jid, config, subject, created, occupants, owners, members, banned, has_password]
+      properties:
+        jid: { type: string }
+        subject: { type: string }
+        created: { type: string, format: date-time }
+        has_password: { type: boolean }
+        owners: { type: array, items: { type: string } }
+        members: { type: integer, description: Members and admins. }
+        banned: { type: integer }
+        config:
+          type: object
+          properties:
+            name: { type: string }
+            description: { type: string }
+            public: { type: boolean }
+            persistent: { type: boolean }
+            members_only: { type: boolean }
+            moderated: { type: boolean }
+            whois: { type: string, enum: [moderators, anyone] }
+            max_occupants: { type: integer }
+            allow_invites: { type: boolean }
+            change_subject: { type: boolean }
+            allow_pm: { type: string, enum: [anyone, participants, moderators, none] }
+            history_length: { type: integer }
+        occupants:
+          type: array
+          items:
+            type: object
+            required: [nick, jid, role, affiliation, sessions]
+            properties:
+              nick: { type: string }
+              jid: { type: string, description: The occupant's real bare JID. }
+              role: { type: string, enum: [moderator, participant, visitor] }
+              affiliation: { type: string, enum: [owner, admin, member, none] }
+              sessions: { type: integer }
     Federation:
       type: object
       required: [policy, listeners, summary, links]

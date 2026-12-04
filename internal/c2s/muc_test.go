@@ -328,3 +328,33 @@ func TestMUCTransferBlocked(t *testing.T) {
 		t.Fatalf("relayed iq: %v %v", a, err)
 	}
 }
+
+func TestMUCAdminActions(t *testing.T) {
+	e := newEnv(t)
+	alice := e.connect(t, e.opts("alice", "alice-pw", "a"))
+	bob := e.connect(t, e.opts("bob", "bob-pw", "b"))
+	joinRoom(t, alice, "Alice", "")
+	joinRoom(t, bob, "Bob", "")
+	in, ok := e.srv.MUC.RoomInfo(room)
+	if !ok || len(in.Occupants) != 2 || in.Occupants[0].Nick != "Alice" || in.Owners[0] != "alice@example.com" || in.HasPassword {
+		t.Fatalf("info: %+v", in)
+	}
+	if hosts := e.srv.MUC.Hosts(); len(hosts) != 1 || hosts[0] != "conference.example.com" {
+		t.Fatalf("hosts: %v", hosts)
+	}
+	if !e.srv.MUC.KickOccupant(room, "Bob", "by an administrator") || e.srv.MUC.KickOccupant(room, "Bob", "") {
+		t.Fatal("kick")
+	}
+	if p, err := bob.Expect(presenceFrom(room + "/Bob")); err != nil || !statusCodes(p)["307"] || !strings.Contains(p.String(), "by an administrator") {
+		t.Fatalf("kicked: %v %v", p, err)
+	}
+	if !e.srv.MUC.DestroyRoom(room, "closing") {
+		t.Fatal("destroy")
+	}
+	if p, err := alice.Expect(presenceFrom(room + "/Alice")); err != nil || !strings.Contains(p.String(), "closing") {
+		t.Fatalf("destroyed: %v %v", p, err)
+	}
+	if len(e.srv.MUC.RoomInfos()) != 0 {
+		t.Fatal("room still listed")
+	}
+}
