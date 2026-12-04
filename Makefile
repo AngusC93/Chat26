@@ -13,7 +13,12 @@ ui:
 	cp -r web/dist/admin/browser internal/admin/ui/dist/app
 
 ui-test:
-	cd web && $(NPM) exec ng test design-system -- --watch=false && $(NPM) exec ng test admin -- --watch=false
+	cd web && $(NPM) exec ng test design-system -- --watch=false && $(NPM) exec ng test admin -- --watch=false && $(NPM) exec vitest run projects/xmpp
+
+# Integration tests of the web client's protocol library (web/projects/xmpp)
+# against the dev stack: make dev-federation dev-init, and dev-run running.
+chat-it:
+	cd web && NODE_EXTRA_CA_CERTS=$(CURDIR)/deploy/dev/certs/ca.crt $(NPM) exec vitest -- run -c projects/xmpp/vitest.it.config.mjs --root .
 
 # End-to-end tests of the console against a running dev server (make ui
 # dev-run in another terminal). They sign in through Dex and change state.

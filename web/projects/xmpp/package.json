@@ -1,0 +1,9 @@
+{
+  "name": "@xmppd/xmpp",
+  "version": "0.0.1",
+  "description": "XMPP protocol core for the xmppd web client. No framework; runs in browsers and Node.",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/public-api.ts"
+  }
+}
