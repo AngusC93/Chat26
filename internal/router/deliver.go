@@ -55,6 +55,10 @@ type Router struct {
 	// Component, if set, returns the handler for a service domain (such
 	// as the MUC service), which then gets every stanza addressed to it.
 	Component func(domain string) func(s *stanza.Stanza)
+	// Archive, if set, sees every message to a local account before it is
+	// delivered or stored, and returns it as it should be delivered (with a
+	// stanza-id, XEP-0359, when it is archived).
+	Archive func(s *stanza.Stanza) *stanza.Stanza
 }
 
 // Route delivers s. s.To must be set; stanzas without 'to' are handled by the
@@ -83,6 +87,9 @@ func (r *Router) Route(s *stanza.Stanza) {
 	}
 	if to.Local() != "" && !r.Local.Allow(s) {
 		return
+	}
+	if to.Local() != "" && s.Name == "message" && r.Archive != nil {
+		s = r.Archive(s)
 	}
 	switch {
 	case to.Local() == "":

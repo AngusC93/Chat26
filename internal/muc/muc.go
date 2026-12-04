@@ -14,6 +14,7 @@ import (
 
 	"xmppd/internal/config"
 	"xmppd/internal/jid"
+	"xmppd/internal/mam"
 	"xmppd/internal/router"
 	"xmppd/internal/stanza"
 	"xmppd/internal/xmlstream"
@@ -47,6 +48,8 @@ type Service struct {
 	Log    *slog.Logger
 	// LocalUser reports whether a JID is an account of this server.
 	LocalUser func(jid.JID) bool
+	// MAM archives room messages (XEP-0313); nil turns room archives off.
+	MAM *mam.Writer
 
 	mu    sync.Mutex
 	rooms map[string]*Room

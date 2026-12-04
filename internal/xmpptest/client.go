@@ -141,9 +141,11 @@ func Open(o Options) (*Client, error) {
 		if err := c.dec.Reset(tc); err != nil {
 			return nil, err
 		}
-		if _, err := c.restart(); err != nil {
+		if c.StreamFeatures, err = c.restart(); err != nil {
 			return nil, err
 		}
+	} else {
+		c.StreamFeatures = features
 	}
 	return c, nil
 }
@@ -166,7 +168,7 @@ func (c *Client) openWS() error {
 	}
 	c.ws, c.framed = ws, true
 	c.dec = xmlstream.NewDecoder(c, xmlstream.ModeFramed, xmlstream.DefaultLimits)
-	_, err = c.restart()
+	c.StreamFeatures, err = c.restart()
 	return err
 }
 
@@ -281,6 +283,52 @@ func (c *Client) Authenticate() error {
 		return errors.New("bind not offered")
 	}
 	return nil
+}
+
+// Authenticate2 sends a SASL2 <authenticate/> (XEP-0388) with mechanism,
+// initial response and extra child elements, and returns what comes back:
+// <success/>, <failure/> or <challenge/>. On success, JID is set from the
+// authorization identifier and, if no Bind2 was asked for, the stream
+// features that follow are read into StreamFeatures.
+func (c *Client) Authenticate2(mech string, initial []byte, extra string) (*xmlstream.Element, error) {
+	ir := ""
+	if initial != nil {
+		ir = "<initial-response>" + base64.StdEncoding.EncodeToString(initial) + "</initial-response>"
+	}
+	if err := c.Send("<authenticate xmlns='urn:xmpp:sasl:2' mechanism='" + mech + "'>" + ir + extra + "</authenticate>"); err != nil {
+		return nil, err
+	}
+	e, err := c.Next()
+	if err != nil || e.Local != "success" {
+		return e, err
+	}
+	c.JID = e.Child("urn:xmpp:sasl:2", "authorization-identifier").Text()
+	if !strings.Contains(c.JID, "/") && e.Child("urn:xmpp:sm:3", "resumed") == nil {
+		f, err := c.Next()
+		if err != nil {
+			return e, err
+		}
+		c.StreamFeatures = f
+	}
+	if r := e.Child("urn:xmpp:sm:3", "resumed"); r != nil {
+		c.SM = true
+	}
+	if b := e.Child("urn:xmpp:bind:0", "bound"); b != nil && b.Child(nsSM, "enabled") != nil {
+		c.SM, c.Handled = true, 0
+	}
+	return e, nil
+}
+
+// TLSExporter returns the tls-exporter channel binding (RFC 9266) of a TCP
+// connection.
+func (c *Client) TLSExporter() []byte {
+	tc, ok := c.conn.(*tls.Conn)
+	if !ok {
+		return nil
+	}
+	cs := tc.ConnectionState()
+	b, _ := cs.ExportKeyingMaterial("EXPORTER-Channel-Binding", nil, 32)
+	return b
 }
 
 // Bind binds Options.Resource, or a server-chosen one.

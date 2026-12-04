@@ -97,6 +97,7 @@ func (srv *Server) serveWebSocket(w http.ResponseWriter, r *http.Request) {
 	l := ss.ln.Load()
 	l.ws = &wsTransport{c: c, ctx: ctx, cancel: cancel}
 	l.framed, ss.secure = true, true // the HTTPS listener already provides TLS
+	l.tls = r.TLS
 	l.dec = xmlstream.NewDecoder(l.ws, xmlstream.ModeFramed, lim)
 	ss.run()
 }

@@ -6,6 +6,7 @@ import (
 	"xmppd/internal/vcard"
 
 	"xmppd/internal/jid"
+	"xmppd/internal/mam"
 	"xmppd/internal/roster"
 	"xmppd/internal/stanza"
 	"xmppd/internal/xmlstream"
@@ -147,7 +148,11 @@ func (srv *Server) Account(st *stanza.Stanza) {
 		srv.inboundPresence(st)
 		return
 	}
-	if st.Name != "iq" || st.Type == "result" || st.Type == "error" {
+	if st.Name != "iq" {
+		return
+	}
+	if st.Type == "result" || st.Type == "error" {
+		srv.pushReply(st) // answers to notifications sent on the user's behalf
 		return
 	}
 	owner := st.From.Bare().Equal(st.To.Bare())
@@ -172,7 +177,7 @@ func (srv *Server) Account(st *stanza.Stanza) {
 		q := xmlstream.NewElement(nsDiscoInfo, "query").
 			Add(xmlstream.NewElement(nsDiscoInfo, "identity", "category", "account", "type", "registered"))
 		pepDisco(q)
-		for _, f := range []string{featureBookmarks, nsPEPVCardConversion} {
+		for _, f := range append([]string{featureBookmarks, nsPEPVCardConversion, nsPush, mam.NSSID}, mam.Features...) {
 			q.Add(xmlstream.NewElement(nsDiscoInfo, "feature", "var", f))
 		}
 		srv.Router.DeliverTo(st.From, stanza.IQResult(st, st.To, q))
@@ -180,6 +185,10 @@ func (srv *Server) Account(st *stanza.Stanza) {
 		srv.Router.DeliverTo(st.From, stanza.IQResult(st, st.To, srv.pepDiscoItems(st)))
 	case child.Space == nsPubSub || child.Space == nsPubSubOwner:
 		srv.pepIQ(st, child, owner)
+	case child.Space == mam.NS && owner:
+		srv.mamIQ(st, child)
+	case child.Space == nsPush && owner:
+		srv.pushIQ(st, child)
 	case child.Space == nsPrivate && owner:
 		srv.privateIQ(st, child)
 	default:

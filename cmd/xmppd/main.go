@@ -133,6 +133,8 @@ func serve(ctx context.Context, boot *config.Bootstrap, pool *pgxpool.Pool, stor
 	srv.UserData, srv.Directory, srv.OfflineStore = storage.NewUserDataStore(pool), dir, storage.NewOfflineStore(pool)
 	srv.PEP = storage.NewPEPStore(pool)
 	srv.MUC.Store = storage.NewMUCStore(pool)
+	srv.MAM.Store = storage.NewMAMStore(pool)
+	srv.FAST, srv.FASTKey = storage.NewFASTStore(pool), sealer.Derive("fast-tokens")
 	if err := srv.MUC.Load(ctx); err != nil {
 		return fmt.Errorf("loading rooms: %w", err)
 	}
@@ -140,7 +142,7 @@ func serve(ctx context.Context, boot *config.Bootstrap, pool *pgxpool.Pool, stor
 	syncer := &directory.Syncer{Dir: dir, Source: authn, Config: holder, Log: slog.Default().With("component", "directory"),
 		OnChange: func(ch directory.Changes) {
 			for _, l := range ch.Removed {
-				srv.Kick(l)
+				srv.Removed(l)
 			}
 			for owner, contacts := range ch.Shared {
 				bare := owner + "@" + ch.New.Domain
@@ -189,7 +191,7 @@ func serve(ctx context.Context, boot *config.Bootstrap, pool *pgxpool.Pool, stor
 	stats := admin.NewCollector(admin.Sources{
 		Ingress: &srv.Metrics.Ingress, Egress: &srv.Metrics.Egress, Sessions: &srv.Metrics.Sessions,
 		Logins: &srv.Metrics.Logins, AuthFailures: &srv.Metrics.Failures, Dropped: &srv.Router.Dropped,
-		Resumed: &srv.Metrics.Resumed, Federation: &fed.Metrics, Transfer: srv.TransferFilter, Upload: srv.Upload,
+		Resumed: &srv.Metrics.Resumed, PushSent: &srv.Metrics.PushSent, Federation: &fed.Metrics, Transfer: srv.TransferFilter, Upload: srv.Upload,
 	}, holder, pool, admin.DefaultChecks(pool, authn, cs, holder))
 	go stats.Run(ctx)
 

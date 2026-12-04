@@ -3,6 +3,7 @@ package muc
 import (
 	"sort"
 	"strconv"
+	"xmppd/internal/mam"
 
 	"xmppd/internal/jid"
 	"xmppd/internal/stanza"
@@ -18,6 +19,10 @@ func (r *Room) iq(st *stanza.Stanza) {
 		return
 	}
 	q := e.Elements()[0]
+	if q.Space == mam.NS && r.svc.MAM != nil {
+		r.archiveIQ(st, q)
+		return
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.destroyed {
@@ -74,6 +79,11 @@ func (r *Room) discoInfo() *xmlstream.Element {
 		feature(pick(r.cfg.WhoIs == "anyone", "muc_nonanonymous", "muc_semianonymous")),
 		feature(pick(r.cfg.Password != "", "muc_passwordprotected", "muc_unsecured")),
 	)
+	if r.svc.MAM != nil {
+		for _, f := range append([]string{mam.NSSID}, mam.Features...) {
+			q.Add(feature(f))
+		}
+	}
 	f := newForm("result", nsRoomInfo)
 	f.field("muc#roominfo_description", "", "Description", r.cfg.Description)
 	f.field("muc#roominfo_occupants", "", "Occupants", strconv.Itoa(len(r.occupants)))

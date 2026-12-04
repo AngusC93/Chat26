@@ -29,6 +29,8 @@ type Sources struct {
 	Dropped         *obs.Counter
 	// Resumed counts stream management resumptions; optional.
 	Resumed *obs.Counter
+	// PushSent counts push notifications; optional.
+	PushSent *obs.Counter
 	// Federation is optional (nil when server-to-server is not running).
 	Federation *s2s.Metrics
 	// Transfer and Upload are optional.
@@ -479,6 +481,10 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	if src.Resumed != nil {
 		metric("xmppd_c2s_resumptions_total", "counter", "Dropped client sessions resumed with stream management (XEP-0198).",
 			fmt.Sprintf("xmppd_c2s_resumptions_total %d", src.Resumed.Value()))
+	}
+	if src.PushSent != nil {
+		metric("xmppd_push_notifications_total", "counter", "Push notifications sent to app servers (XEP-0357).",
+			fmt.Sprintf("xmppd_push_notifications_total %d", src.PushSent.Value()))
 	}
 	metric("xmppd_delivery_dropped_total", "counter", "Stanzas dropped because a recipient's queue was full.",
 		fmt.Sprintf("xmppd_delivery_dropped_total %d", src.Dropped.Value()))
