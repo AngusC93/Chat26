@@ -48,6 +48,43 @@ func testRosterStore(t *testing.T, s roster.Store) {
 	if other, _ := s.Get(ctx, "bob@example.com"); len(other) != 0 {
 		t.Fatal("rosters leak between owners")
 	}
+
+	// Subscription state.
+	if _, ok, err := s.Item(ctx, owner, "dave@example.com"); ok || err != nil {
+		t.Fatalf("missing item: %v %v", ok, err)
+	}
+	if err := s.Put(ctx, owner, roster.Item{JID: "dave@example.com", Name: "Dave", Subscription: "to", Ask: "subscribe"}); err != nil {
+		t.Fatal(err)
+	}
+	var ok bool
+	it, ok, err = s.Item(ctx, owner, "dave@example.com")
+	if !ok || err != nil || it.Subscription != "to" || it.Ask != "subscribe" || it.Name != "Dave" || !it.HasTo() || it.HasFrom() {
+		t.Fatalf("put/item: %+v %v %v", it, ok, err)
+	}
+	// SetNameGroups keeps the subscription state.
+	it, _ = s.SetNameGroups(ctx, owner, "dave@example.com", "D", nil)
+	if it.Subscription != "to" || it.Ask != "subscribe" {
+		t.Fatalf("set name lost state: %+v", it)
+	}
+
+	// Pending requests.
+	if err := s.AddPending(ctx, owner, "eve@example.com", []byte("<presence type='subscribe'/>")); err != nil {
+		t.Fatal(err)
+	}
+	s.AddPending(ctx, owner, "eve@example.com", []byte("<presence type='subscribe' id='2'/>")) // replaces
+	ps, err := s.Pending(ctx, owner)
+	if err != nil || len(ps) != 1 || ps[0].Contact != "eve@example.com" || string(ps[0].Stanza) != "<presence type='subscribe' id='2'/>" {
+		t.Fatalf("pending: %+v %v", ps, err)
+	}
+	if items, _ := s.Get(ctx, owner); len(items) != 2 {
+		t.Fatalf("a pending request must not be a roster item: %+v", items)
+	}
+	if ok, _ := s.RemovePending(ctx, owner, "eve@example.com"); !ok {
+		t.Fatal("remove pending")
+	}
+	if ps, _ := s.Pending(ctx, owner); len(ps) != 0 {
+		t.Fatalf("pending after remove: %+v", ps)
+	}
 }
 
 func TestRosterMemory(t *testing.T)   { testRosterStore(t, roster.NewMemory()) }

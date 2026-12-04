@@ -721,3 +721,51 @@ func TestShutdownClosesLinks(t *testing.T) {
 		t.Fatalf("links out gauge: %d", a.s2s.Metrics.LinksOut.Value())
 	}
 }
+
+// TestFederatedSubscription: an RFC 6121 subscription across servers, then
+// presence flowing to the subscriber, including the probe at a new login.
+func TestFederatedSubscription(t *testing.T) {
+	f := newFixture(t)
+	a := f.newNode(t, "a.example", nil, nil)
+	b := f.newNode(t, "b.example", nil, nil)
+	a.route(t, b, false)
+	b.route(t, a, false)
+	pres := func(from, typ string) func(*xmlstream.Element) bool {
+		return func(e *xmlstream.Element) bool {
+			return e.Local == "presence" && e.Attr("from") == from && e.Attr("type") == typ
+		}
+	}
+
+	alice := a.connect(t, "alice", "laptop")
+	bob := b.connect(t, "bob", "phone")
+	for _, c := range []*xmpptest.Client{alice, bob} {
+		c.Send(`<presence/>`)
+		if _, err := c.Expect(pres(c.JID, "")); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	alice.Send(`<presence to='bob@b.example' type='subscribe'/>`)
+	if _, err := bob.Expect(pres("alice@a.example", "subscribe")); err != nil {
+		t.Fatalf("request: %v", err)
+	}
+	bob.Send(`<presence to='alice@a.example' type='subscribed'/>`)
+	if _, err := alice.Expect(pres("bob@b.example", "subscribed")); err != nil {
+		t.Fatalf("approval: %v", err)
+	}
+	if _, err := alice.Expect(pres("bob@b.example/phone", "")); err != nil {
+		t.Fatalf("presence after approval: %v", err)
+	}
+
+	// A second alice resource probes across the link.
+	a2 := a.connect(t, "alice", "tablet")
+	a2.Send(`<presence/>`)
+	if _, err := a2.Expect(pres("bob@b.example/phone", "")); err != nil {
+		t.Fatalf("probe: %v", err)
+	}
+
+	bob.Close()
+	if _, err := alice.Expect(pres("bob@b.example/phone", "unavailable")); err != nil {
+		t.Fatalf("unavailable on disconnect: %v", err)
+	}
+}

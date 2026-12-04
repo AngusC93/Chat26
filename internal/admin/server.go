@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"xmppd/internal/directory"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -43,8 +44,11 @@ type Options struct {
 	LDAP     LDAPTester
 	// Federation is the server-to-server service; nil when it is not running.
 	Federation Federation
-	Stats      *Collector
-	Log        *slog.Logger
+	// Directory is the LDAP provisioning sync, and DirectoryData its data; nil in tests.
+	Directory     DirectorySync
+	DirectoryData *directory.Directory
+	Stats         *Collector
+	Log           *slog.Logger
 	// UI is the built admin UI. Nil serves a page explaining how to build it.
 	UI fs.FS
 }
@@ -122,6 +126,8 @@ func (s *Server) routes() []route {
 		{"GET", "/api/v1/certificates", RoleViewer, s.listCertificates},
 		{"POST", "/api/v1/certificates/reload", RoleAdmin, s.reloadCertificates},
 		{"POST", "/api/v1/ldap/test", RoleAdmin, s.testLDAP},
+		{"GET", "/api/v1/directory", RoleViewer, s.getDirectory},
+		{"POST", "/api/v1/directory/sync", RoleOperator, s.syncDirectory},
 		{"GET", "/api/v1/federation", RoleViewer, s.getFederation},
 		{"POST", "/api/v1/federation/links/{id}/disconnect", RoleOperator, s.disconnectLink},
 	}

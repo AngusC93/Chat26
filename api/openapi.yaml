@@ -36,6 +36,7 @@ tags:
   - name: Configuration
   - name: Monitoring
   - name: Federation
+  - name: Directory
   - name: Audit
 
 paths:
@@ -299,6 +300,44 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Certificates" }
         "422": { $ref: "#/components/responses/Problem" }
+
+  /api/v1/directory:
+    get:
+      tags: [Directory]
+      summary: LDAP provisioning sync and shared roster groups
+      description: |
+        Role: viewer. The result of the last syncs and every group found.
+        Groups with more members than `shared_group_max_size` are not turned
+        into shared rosters.
+      operationId: getDirectory
+      responses:
+        "200":
+          description: Directory status.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Directory" }
+
+  /api/v1/directory/sync:
+    post:
+      tags: [Directory]
+      summary: Sync with the directory now
+      description: |
+        Role: operator. Starts a sync in the background; poll
+        `GET /api/v1/directory` for the result. A full sync also finds deleted
+        accounts; an incremental one only entries changed since the last sync.
+        Recorded in the audit log as `directory.sync`.
+      operationId: syncDirectory
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                full: { type: boolean, default: false }
+      responses:
+        "202": { description: Sync started. }
+        "409": { $ref: "#/components/responses/Problem" }
 
   /api/v1/federation:
     get:
@@ -621,6 +660,37 @@ components:
           type: array
           items: { $ref: "#/components/schemas/Certificate" }
 
+    Directory:
+      type: object
+      required: [configured, status, shared_group_max_size, sync_interval, groups]
+      properties:
+        configured: { type: boolean }
+        shared_group_max_size: { type: integer }
+        sync_interval: { type: string, example: 5m0s }
+        status:
+          type: object
+          properties:
+            last_sync: { type: string, format: date-time }
+            last_full: { type: string, format: date-time }
+            duration_ns: { type: integer }
+            last_error: { type: string }
+            last_error_at: { type: string, format: date-time }
+            users: { type: integer }
+            groups: { type: integer }
+            shared_groups: { type: integer }
+            oversized_groups: { type: array, items: { type: string } }
+            removed_last_sync: { type: integer }
+            running: { type: boolean }
+        groups:
+          type: array
+          items:
+            type: object
+            required: [name, dn, members, shared]
+            properties:
+              name: { type: string }
+              dn: { type: string }
+              members: { type: integer }
+              shared: { type: boolean }
     Federation:
       type: object
       required: [policy, listeners, summary, links]

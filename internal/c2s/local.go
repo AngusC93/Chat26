@@ -23,8 +23,7 @@ var serverFeatures = []string{nsDiscoInfo, nsDiscoItems, nsPing}
 // --- presence ---
 
 // onBroadcastPresence handles presence without 'to' (RFC 6121 §4.2, §4.5).
-// Phase 5 adds the subscription-based fan-out to contacts. For now, presence
-// is shared between the user's own resources.
+// Presence goes to the user's other resources and to subscribed contacts.
 func (ss *session) onBroadcastPresence(st *stanza.Stanza) {
 	switch st.Type {
 	case "":
@@ -32,6 +31,7 @@ func (ss *session) onBroadcastPresence(st *stanza.Stanza) {
 		ss.lastPresence.Store(st)
 		first := !ss.available.Swap(true)
 		ss.broadcastOwn(st, true)
+		ss.presenceToContacts(st, first)
 		if first {
 			// Tell the new resource about the user's other available resources.
 			for _, r := range ss.srv.Router.Table.Resources(ss.jid) {
@@ -46,6 +46,8 @@ func (ss *session) onBroadcastPresence(st *stanza.Stanza) {
 		if ss.available.Swap(false) {
 			ss.lastPresence.Store(nil)
 			ss.broadcastOwn(st, true)
+			ss.presenceToContacts(st, false)
+			ss.unavailableToDirected()
 		}
 	default:
 		// Subscription requests and probes without 'to' are meaningless; ignore.
@@ -119,8 +121,7 @@ func (srv *Server) Server(st *stanza.Stanza) {
 // Account handles iq and presence addressed to a local user's bare JID.
 func (srv *Server) Account(st *stanza.Stanza) {
 	if st.Name == "presence" {
-		// Subscription handling and probes arrive in phase 5.
-		srv.Log.Debug("ignoring presence to account", "type", st.Type, "from", st.From.String(), "to", st.To.String())
+		srv.inboundPresence(st)
 		return
 	}
 	if st.Name != "iq" || st.Type == "result" || st.Type == "error" {
@@ -210,6 +211,11 @@ func (srv *Server) rosterIQ(st *stanza.Stanza, q *xmlstream.Element) {
 		var pushed roster.Item
 		switch sub := it.Attr("subscription"); sub {
 		case "remove":
+			old, _, _ := srv.Roster.Item(ctx, owner, contactStr)
+			if old.Shared {
+				srv.replyError(st, stanza.NotAllowed)
+				return
+			}
 			if ok, err := srv.Roster.Remove(ctx, owner, contactStr); err != nil {
 				srv.Log.Error("roster remove", "err", err)
 				srv.replyError(st, stanza.InternalServerError)
@@ -219,6 +225,21 @@ func (srv *Server) rosterIQ(st *stanza.Stanza, q *xmlstream.Element) {
 				return
 			}
 			pushed = roster.Item{JID: contactStr, Subscription: "remove"}
+			// RFC 6121 §2.5.2: cancel the subscriptions in both directions.
+			user := st.To.Bare()
+			if old.HasTo() || old.Ask != "" {
+				srv.Router.Route(presence("unsubscribe", user, contact.Bare()))
+			}
+			if old.HasFrom() {
+				srv.Router.Route(presence("unsubscribed", user, contact.Bare()))
+				// §3.2.2: the contact stops seeing the user, so tell it the user is offline.
+				for _, r := range srv.Router.Table.Resources(user) {
+					if r.Available() {
+						srv.Router.Route(presence("unavailable", r.JID(), contact.Bare()))
+					}
+				}
+			}
+			srv.Roster.RemovePending(ctx, owner, contactStr)
 		case "", "none", "to", "from", "both":
 			// Clients cannot set subscription state; the attribute is ignored (RFC 6121 §2.1.2.5).
 			var groups []string

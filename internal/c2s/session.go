@@ -92,6 +92,9 @@ type session struct {
 	rosterRequested atomic.Bool
 	lastPresence    atomic.Pointer[stanza.Stanza]
 
+	directedMu sync.Mutex
+	directed   map[string]jid.JID // directed presence targets (RFC 6121 §4.6)
+
 	out           chan outItem
 	writerRunning atomic.Bool
 	writerDone    chan struct{} // closed when the writer goroutine exits
@@ -541,6 +544,16 @@ func (ss *session) onStanza(tok *xmlstream.Token, start time.Time) error {
 			srv.Metrics.Ingress.Since(start)
 			return nil
 		}
+		if isSubscription(st.Type) {
+			ss.onOutboundSubscription(st)
+			srv.Metrics.Ingress.Since(start)
+			return nil
+		}
+		if st.Type == "probe" {
+			srv.Metrics.Ingress.Since(start)
+			return nil // clients do not send probes
+		}
+		ss.noteDirected(st)
 	}
 	srv.Router.Route(st)
 	srv.Metrics.Ingress.Since(start)
@@ -658,8 +671,11 @@ func (ss *session) cleanup() {
 	if ss.available.Swap(false) {
 		// RFC 6121 §4.5.4: the server generates unavailable presence.
 		e := xmlstream.NewElement(xmlstream.NSClient, "presence", "type", "unavailable", "from", ss.jid.String())
-		ss.broadcastOwn(stanza.FromElement(e), false) // the session is gone
+		un := stanza.FromElement(e)
+		ss.broadcastOwn(un, false) // the session is gone
+		ss.presenceToContacts(un, false)
 	}
+	ss.unavailableToDirected()
 	ss.log.Info("session closed")
 }
 

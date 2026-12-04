@@ -16,6 +16,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -26,6 +27,8 @@ import (
 	"xmppd/internal/c2s"
 	"xmppd/internal/certs"
 	"xmppd/internal/config"
+	"xmppd/internal/directory"
+	"xmppd/internal/roster"
 	"xmppd/internal/s2s"
 	"xmppd/internal/storage"
 )
@@ -123,7 +126,23 @@ func serve(ctx context.Context, boot *config.Bootstrap, pool *pgxpool.Pool, stor
 	}
 
 	authn := &auth.LDAP{Config: holder, Secrets: sealer}
-	srv := c2s.New(holder, cs, authn, storage.NewRosterStore(pool), slog.Default())
+	dir := &directory.Directory{}
+	srv := c2s.New(holder, cs, authn, roster.Merged{Store: storage.NewRosterStore(pool), Shared: dir}, slog.Default())
+	syncer := &directory.Syncer{Dir: dir, Source: authn, Config: holder, Log: slog.Default().With("component", "directory"),
+		OnChange: func(ch directory.Changes) {
+			for _, l := range ch.Removed {
+				srv.Kick(l)
+			}
+			for owner, contacts := range ch.Shared {
+				bare := owner + "@" + ch.New.Domain
+				jids := make([]string, len(contacts))
+				for i, c := range contacts {
+					jids[i] = c + "@" + ch.New.Domain
+				}
+				srv.SharedChanged(bare, jids)
+			}
+		}}
+	go syncer.Run(ctx)
 	fed, err := s2s.New(holder, cs, srv.Router, slog.Default())
 	if err != nil {
 		return fmt.Errorf("federation: %w", err)
@@ -135,6 +154,12 @@ func serve(ctx context.Context, boot *config.Bootstrap, pool *pgxpool.Pool, stor
 			paths = append(paths, c.Path)
 		}
 		slog.Info("configuration applied", "version", cur.Version, "changed", paths, "pending_restart", cur.PendingRestart)
+		for _, p := range paths {
+			if strings.HasPrefix(p, "ldap.") || strings.HasPrefix(p, "server.domains") {
+				syncer.Trigger(true)
+				break
+			}
+		}
 	})
 	// Apply versions activated anywhere: the admin API, the CLI, or another process.
 	go store.Watch(ctx, func(id int64) {
@@ -162,6 +187,7 @@ func serve(ctx context.Context, boot *config.Bootstrap, pool *pgxpool.Pool, stor
 	adm, err := admin.New(ctx, admin.Options{
 		Boot: boot, Config: holder, Store: store, Audit: storage.NewAuditStore(pool),
 		Sessions: storage.NewAdminSessionStore(pool), Sealer: sealer, Pool: pool, Certs: cs, LDAP: authn,
+		Directory: syncer, DirectoryData: dir,
 		Federation: fed, Stats: stats, Log: slog.Default(), UI: ui.FS(),
 	})
 	if err != nil {

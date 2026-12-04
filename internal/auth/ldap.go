@@ -60,24 +60,11 @@ func (l *LDAP) Authenticate(ctx context.Context, username, password string) (str
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	conn, err := l.dial(ctx, cfg)
+	conn, err := l.serviceConn(ctx, cfg)
 	if err != nil {
 		return "", fmt.Errorf("%w: %v", ErrTemporary, err)
 	}
 	defer conn.Close()
-	if dl, ok := ctx.Deadline(); ok {
-		conn.SetTimeout(time.Until(dl))
-	}
-
-	if cfg.BindDN != "" {
-		pw, err := l.Secrets.Open(cfg.BindPassword, "ldap.bind_password")
-		if err != nil {
-			return "", fmt.Errorf("%w: service bind password: %v", ErrTemporary, err)
-		}
-		if err := conn.Bind(cfg.BindDN, pw); err != nil {
-			return "", fmt.Errorf("%w: service bind: %v", ErrTemporary, err)
-		}
-	}
 
 	filter := cfg.UserFilter
 	if filter == "" {
