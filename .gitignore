@@ -9,5 +9,9 @@
 *.key
 *.dsn
 /deploy/dev/certs/
+/deploy/dev/peer/
 /deploy/dev/xmppd.toml
 /deploy/dev/secrets.key
+/deploy/dev/oidc-client-secret
+/internal/admin/ui/dist/app/
+/internal/chat/ui/dist/app/

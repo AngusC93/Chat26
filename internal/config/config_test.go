@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -207,7 +208,7 @@ lisen = "typo"
 
 	loose := filepath.Join(dir, "loose")
 	os.WriteFile(loose, []byte("secret"), 0o644)
-	if _, err := readSecretFile(loose); err == nil {
+	if _, err := ReadSecretFile(loose); err == nil {
 		t.Fatal("world-readable secret accepted")
 	}
 }
@@ -241,7 +242,7 @@ func TestSealSecrets(t *testing.T) {
 	if err := r.Validate(); err == nil || !strings.Contains(err.Error(), "ldap.bind_password") {
 		t.Fatalf("unsealed secret accepted: %v", err)
 	}
-	if err := r.SealSecrets(s); err != nil {
+	if err := r.ResolveSecrets(nil, s); err != nil {
 		t.Fatal(err)
 	}
 	if r.LDAP.BindPassword.Plain != "" || !r.LDAP.BindPassword.IsSet() {
@@ -253,8 +254,204 @@ func TestSealSecrets(t *testing.T) {
 	if err := r.Validate(); err != nil {
 		t.Fatal(err)
 	}
+	stored := *r
 	r.RedactSecrets()
-	if b, _ := json.Marshal(r.LDAP.BindPassword); string(b) != `{"enc":"redacted"}` {
+	if b, _ := json.Marshal(r.LDAP.BindPassword); string(b) != `{"set":true}` {
 		t.Fatalf("redacted = %s", b)
+	}
+
+	// A redacted document sent back unchanged keeps the stored secret.
+	if err := r.ResolveSecrets(&stored, s); err != nil {
+		t.Fatal(err)
+	}
+	if r.LDAP.BindPassword != stored.LDAP.BindPassword {
+		t.Fatalf("round trip changed secret: %+v", r.LDAP.BindPassword)
+	}
+	// So does omitting it.
+	r.LDAP.BindPassword = Secret{}
+	_ = r.ResolveSecrets(&stored, s)
+	if r.LDAP.BindPassword != stored.LDAP.BindPassword {
+		t.Fatal("omitted secret was not carried over")
+	}
+	// clear removes it; plain replaces it.
+	r.LDAP.BindPassword = Secret{Clear: true}
+	_ = r.ResolveSecrets(&stored, s)
+	if r.LDAP.BindPassword.IsSet() {
+		t.Fatal("clear did not remove the secret")
+	}
+	r.LDAP.BindPassword = Secret{Plain: "new", Set: true}
+	_ = r.ResolveSecrets(&stored, s)
+	if pt, _ := s.Open(r.LDAP.BindPassword, "ldap.bind_password"); pt != "new" || r.LDAP.BindPassword.Set {
+		t.Fatalf("replace: %q %+v", pt, r.LDAP.BindPassword)
+	}
+	// Input-only forms never validate.
+	for _, bad := range []Secret{{Set: true}, {Clear: true}, {Plain: "x"}} {
+		r.LDAP.BindPassword = bad
+		if r.Validate() == nil {
+			t.Fatalf("%+v validated", bad)
+		}
+	}
+}
+
+func TestApplyIgnoresStaleVersions(t *testing.T) {
+	h, err := NewHolder(5, Defaults("example.com"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.Apply(5, Defaults("example.com")); err != ErrStale {
+		t.Fatalf("same version: %v", err)
+	}
+	if _, err := h.Apply(4, Defaults("example.com")); err != ErrStale {
+		t.Fatalf("older version: %v", err)
+	}
+	if s, err := h.Apply(6, Defaults("example.com")); err != nil || s.Version != 6 {
+		t.Fatalf("newer version: %v %v", s, err)
+	}
+}
+
+func TestDiff(t *testing.T) {
+	s, _ := NewSealer([]byte("0123456789abcdef0123456789abcdef"))
+	a := Defaults("example.com")
+	a.LDAP.BindPassword, _ = s.Seal("one", "ldap.bind_password")
+	b := Defaults("example.com")
+	b.LDAP.BindPassword, _ = s.Seal("two", "ldap.bind_password")
+	b.Limits.C2SStanzaRate = 75
+	b.Server.Domains = []string{"example.com", "example.org"}
+	b.Federation.DenyDomains = []string{} // empty and nil are equal
+	b.FileTransfer.Enabled = false
+
+	got := Diff(a, b)
+	want := []Change{
+		{Path: "file_transfer.enabled", Old: true, New: false},
+		{Path: "ldap.bind_password", Old: SecretSet, New: SecretChanged},
+		{Path: "limits.c2s_stanza_rate", Old: 50.0, New: 75.0},
+		{Path: "server.domains", Old: []any{"example.com"}, New: []any{"example.com", "example.org"}, Restart: true},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("diff:\n got %+v\nwant %+v", got, want)
+	}
+	if d := Diff(a, a); len(d) != 0 {
+		t.Fatalf("self diff = %+v", d)
+	}
+	if b, _ := json.Marshal(got); strings.Contains(string(b), a.LDAP.BindPassword.Enc) {
+		t.Fatal("diff leaked ciphertext")
+	}
+}
+
+func TestSchema(t *testing.T) {
+	b, err := json.Marshal(Schema())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var s struct {
+		Properties map[string]struct {
+			Properties map[string]map[string]any `json:"properties"`
+			Order      []string                  `json:"x-order"`
+		} `json:"properties"`
+		Order []string `json:"x-order"`
+	}
+	if err := json.Unmarshal(b, &s); err != nil {
+		t.Fatal(err)
+	}
+	if s.Order[0] != "server" || len(s.Order) != 13 {
+		t.Fatalf("order = %v", s.Order)
+	}
+	ldap := s.Properties["ldap"].Properties
+	if ldap["bind_password"]["x-secret"] != true || ldap["sync_interval"]["format"] != "duration" {
+		t.Fatalf("ldap schema = %v", ldap)
+	}
+	if ldap["archive_on_removal"]["enum"] == nil {
+		t.Fatal("enum missing")
+	}
+	if s.Properties["server"].Properties["domains"]["x-reload"] != "restart" {
+		t.Fatal("restart flag missing")
+	}
+	for name, sec := range s.Properties {
+		for field, f := range sec.Properties {
+			if f["title"] == nil {
+				t.Errorf("%s.%s has no label", name, field)
+			}
+		}
+	}
+}
+
+func TestComponentSecrets(t *testing.T) {
+	s, _ := NewSealer([]byte("0123456789abcdef0123456789abcdef"))
+	r := Defaults("example.com")
+	r.Components = []ComponentConfig{{Domain: "a.example.com", Secret: Secret{Plain: "one"}}, {Domain: "b.example.com", Secret: Secret{Plain: "two"}}}
+	if err := r.ResolveSecrets(nil, s); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	// Reordered, with secrets kept by {"set": true}: still open under their domain.
+	next := Defaults("example.com")
+	next.Components = []ComponentConfig{{Domain: "b.example.com", Secret: Secret{Set: true}}, {Domain: "a.example.com", Secret: Secret{Set: true}}}
+	if err := next.ResolveSecrets(r, s); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := s.Open(next.Components[0].Secret, "components[b.example.com].secret"); err != nil || v != "two" {
+		t.Fatalf("reordered secret: %q %v", v, err)
+	}
+	// Redacting a copy leaves the original's list secrets alone.
+	if red := r.Redacted(); red.Components[0].Secret.Enc != "" || !red.Components[0].Secret.Set || !r.Components[0].Secret.IsSet() {
+		t.Fatalf("redacted %+v, original %+v", red.Components[0].Secret, r.Components[0].Secret)
+	}
+	// Diffs never show ciphertext.
+	for _, c := range Diff(Defaults("example.com"), r) {
+		if b, _ := json.Marshal(c); strings.Contains(string(b), `"enc"`) {
+			t.Fatalf("diff exposes ciphertext: %s", b)
+		}
+	}
+	bad := Defaults("example.com")
+	bad.Components = []ComponentConfig{{Domain: "example.com"}, {Domain: "conference.example.com"}, {Domain: "x.example.com"}}
+	err := bad.Validate()
+	for _, want := range []string{`"example.com" is already served`, `"conference.example.com" is already served`, "components[x.example.com].secret"} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("validate: want %q in %v", want, err)
+		}
+	}
+}
+
+func TestChatClientValidation(t *testing.T) {
+	ok := Defaults("example.com")
+	if err := ok.Validate(); err != nil || ok.ChatClient.SSO.Configured() || ok.ChatClient.SSOOnly {
+		t.Fatalf("defaults: %v %+v", err, ok.ChatClient)
+	}
+	ok.ChatClient.SSO = SSOConfig{Issuer: "https://id.example.com/realms/x", ClientID: "chat"}
+	ok.ChatClient.SSOOnly = true
+	ok.ChatClient.Relay = RelayConfig{Enabled: true, Ports: []int{5222}, MaxPerUser: 2,
+		Allowed: []string{"xmpp.example.org", "*.example.net", "192.0.2.7", "10.0.0.0/8", "2001:db8::/32"}}
+	if err := ok.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if !ok.ChatClient.SSO.Configured() {
+		t.Fatal("SSO not configured")
+	}
+	if d := Defaults("example.com").ChatClient.Relay; !slices.Equal(d.PortList(), []int{5222, 5223}) || d.Limit() != 5 {
+		t.Fatalf("relay defaults: %v %d", d.PortList(), d.Limit())
+	}
+
+	bad := Defaults("example.com")
+	bad.ChatClient.SSO = SSOConfig{Issuer: "http://id.example.com"}
+	bad.ChatClient.Relay = RelayConfig{Allowed: []string{"bad host", "*.", "-x.example.com"}, Ports: []int{0, 70000}, MaxPerUser: -1}
+	err := bad.Validate()
+	for _, want := range []string{
+		"chat_client.sso.issuer: must be an https URL",
+		"chat_client.sso.client_id: required",
+		`"bad host" is not a host name`, `"*." is not`, `"-x.example.com" is not`,
+		"ports: 0 is not a port", "ports: 70000 is not a port",
+		"max_per_user: must not be negative",
+	} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("want %q in %v", want, err)
+		}
+	}
+
+	only := Defaults("example.com")
+	only.ChatClient.SSOOnly = true
+	if err := only.Validate(); err == nil || !strings.Contains(err.Error(), "sso_only: needs single sign-on") {
+		t.Fatalf("sso_only without SSO: %v", err)
 	}
 }

@@ -13,12 +13,24 @@ type Local interface {
 	// Account handles iq and presence addressed to a local user's bare JID,
 	// which the server processes on the user's behalf (roster, vCard, probes).
 	Account(s *stanza.Stanza)
+	// Offline handles a chat or normal message for a local user with no
+	// available resource: it stores it or bounces it (XEP-0160).
+	Offline(s *stanza.Stanza)
+	// Allow is asked before anything is delivered to a local account. It
+	// returns false, after bouncing s if appropriate, when the recipient
+	// blocks the sender (XEP-0191).
+	Allow(s *stanza.Stanza) bool
 }
 
-// Remote sends stanzas to other domains (s2s). Phase 4 provides it; until
-// then a nil Remote makes every remote destination unreachable.
+// Remote sends stanzas to other domains (s2s). A nil Remote makes every
+// remote destination unreachable.
 type Remote interface {
-	Send(s *stanza.Stanza) bool
+	// Send queues s for its destination domain without blocking. It returns
+	// "" on success, or the stanza error condition to bounce s with (e.g.
+	// remote-server-not-found, or policy-violation for a blocked domain).
+	// Failures discovered later (a connection that cannot be made) are
+	// bounced by the Remote itself.
+	Send(s *stanza.Stanza) (errCondition string)
 }
 
 // Router applies the delivery rules over a Table.
@@ -30,17 +42,54 @@ type Router struct {
 	IsLocal func(domain string) bool
 	// Dropped counts delivery failures caused by full queues.
 	Dropped obs.Counter
+	// OnMessage, if set, is called after a message is delivered to local
+	// sessions (for carbons, XEP-0280).
+	OnMessage func(s *stanza.Stanza)
+	// OnPresence, if set, sees every available and unavailable presence
+	// addressed to a local account, delivered or not (for PEP, XEP-0163).
+	OnPresence func(s *stanza.Stanza)
+	// Filter, if set, refuses stanzas before routing: they are bounced
+	// with not-allowed and FilterText (the file-transfer switch).
+	Filter     func(s *stanza.Stanza) bool
+	FilterText string
+	// Component, if set, returns the handler for a service domain (such
+	// as the MUC service), which then gets every stanza addressed to it.
+	Component func(domain string) func(s *stanza.Stanza)
+	// Archive, if set, sees every message to a local account before it is
+	// delivered or stored, and returns it as it should be delivered (with a
+	// stanza-id, XEP-0359, when it is archived).
+	Archive func(s *stanza.Stanza) *stanza.Stanza
 }
 
 // Route delivers s. s.To must be set; stanzas without 'to' are handled by the
 // sender's session first (RFC 6120 §10.3).
 func (r *Router) Route(s *stanza.Stanza) {
+	if r.Filter != nil && r.Filter(s) {
+		r.BounceText(s, stanza.NotAllowed, r.FilterText)
+		return
+	}
 	to := s.To
 	if !r.IsLocal(to.Domain()) {
-		if r.Remote == nil || !r.Remote.Send(s) {
-			r.bounce(s, stanza.RemoteServerNotFound)
+		cond := stanza.RemoteServerNotFound
+		if r.Remote != nil {
+			cond = r.Remote.Send(s)
+		}
+		if cond != "" {
+			r.Bounce(s, cond)
 		}
 		return
+	}
+	if r.Component != nil {
+		if h := r.Component(to.Domain()); h != nil {
+			h(s)
+			return
+		}
+	}
+	if to.Local() != "" && !r.Local.Allow(s) {
+		return
+	}
+	if to.Local() != "" && s.Name == "message" && r.Archive != nil {
+		s = r.Archive(s)
 	}
 	switch {
 	case to.Local() == "":
@@ -58,19 +107,21 @@ func (r *Router) toBare(s *stanza.Stanza) {
 	case "message":
 		switch s.Type {
 		case "groupchat":
-			r.bounce(s, stanza.ServiceUnavailable)
+			r.Bounce(s, stanza.ServiceUnavailable)
 			return
 		case "error":
 			r.deliverAvailable(s) // silently dropped if nobody is online
 			return
 		}
-		if !r.deliverAvailable(s) && s.Type != "headline" {
-			// Phase 5 stores chat/normal messages offline instead.
-			r.bounce(s, stanza.ServiceUnavailable)
+		if r.deliverAvailable(s) {
+			r.messageDelivered(s)
+		} else if s.Type != "headline" {
+			r.Local.Offline(s)
 		}
 	case "presence":
 		switch s.Type {
 		case "", "unavailable":
+			r.presenceSeen(s)
 			r.deliverAvailable(s) // directed presence to a bare JID
 		default:
 			r.Local.Account(s) // subscriptions and probes
@@ -83,11 +134,16 @@ func (r *Router) toBare(s *stanza.Stanza) {
 // RFC 6121 §8.5.3: localpart@domain/resource.
 func (r *Router) toFull(s *stanza.Stanza) {
 	if sess := r.Table.Lookup(s.To); sess != nil {
-		if s.Name == "presence" && s.Type != "" && s.Type != "unavailable" {
-			r.Local.Account(s) // subscription states are bare-JID business
-			return
+		if s.Name == "presence" {
+			if s.Type != "" && s.Type != "unavailable" && s.Type != "error" {
+				r.Local.Account(s) // subscription states are bare-JID business
+				return
+			}
+			r.presenceSeen(s)
 		}
-		r.deliver(sess, s)
+		if r.deliver(sess, s) && s.Name == "message" {
+			r.messageDelivered(s)
+		}
 		return
 	}
 	switch s.Name {
@@ -96,15 +152,29 @@ func (r *Router) toFull(s *stanza.Stanza) {
 		case "", "normal", "chat":
 			r.toBare(s)
 		case "groupchat":
-			r.bounce(s, stanza.ServiceUnavailable)
+			r.Bounce(s, stanza.ServiceUnavailable)
 		}
 		// headline and error to an offline resource are dropped.
 	case "presence":
 		if s.Type != "" && s.Type != "unavailable" {
 			r.Local.Account(s)
+		} else {
+			r.presenceSeen(s)
 		}
 	case "iq":
-		r.bounce(s, stanza.ServiceUnavailable)
+		r.Bounce(s, stanza.ServiceUnavailable)
+	}
+}
+
+func (r *Router) presenceSeen(s *stanza.Stanza) {
+	if r.OnPresence != nil {
+		r.OnPresence(s)
+	}
+}
+
+func (r *Router) messageDelivered(s *stanza.Stanza) {
+	if r.OnMessage != nil {
+		r.OnMessage(s)
 	}
 }
 
@@ -128,9 +198,12 @@ func (r *Router) deliver(sess Session, s *stanza.Stanza) bool {
 	return false
 }
 
-// bounce returns an error to the sender, unless that would loop.
-func (r *Router) bounce(s *stanza.Stanza, condition string) {
-	e := s.ErrorReply(s.To, stanza.ErrorType(condition), condition, "")
+// Bounce returns an error to the sender, unless that would loop.
+func (r *Router) Bounce(s *stanza.Stanza, condition string) { r.BounceText(s, condition, "") }
+
+// BounceText is Bounce with an explanation.
+func (r *Router) BounceText(s *stanza.Stanza, condition, text string) {
+	e := s.ErrorReply(s.To, stanza.ErrorType(condition), condition, text)
 	if e == nil || s.From.IsZero() {
 		return
 	}

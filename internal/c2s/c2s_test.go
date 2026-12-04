@@ -18,6 +18,7 @@ import (
 	"xmppd/internal/certs"
 	"xmppd/internal/config"
 	"xmppd/internal/roster"
+	"xmppd/internal/upload"
 	"xmppd/internal/xmlstream"
 	"xmppd/internal/xmpptest"
 )
@@ -44,6 +45,7 @@ func newEnv(t *testing.T) *env {
 	}
 	rt := config.Defaults("example.com")
 	rt.Limits.LoginRatePerIP = 1000
+	rt.FileTransfer.StoragePath = t.TempDir()
 	holder, err := config.NewHolder(1, rt)
 	if err != nil {
 		t.Fatal(err)
@@ -55,6 +57,7 @@ func newEnv(t *testing.T) *env {
 	a := auth.NewStatic("alice", "alice-pw", "bob", "bob-pw")
 	srv := c2s.New(holder, store, a, roster.NewMemory(), log)
 	srv.NegotiationTimeout = 3 * time.Second
+	srv.Upload = upload.New(holder, upload.NewMemory(), "", log)
 
 	e := &env{srv: srv, ca: ca}
 	listen := func(direct bool) string {
@@ -75,6 +78,7 @@ func newEnv(t *testing.T) *env {
 	hs := &http.Server{Handler: srv.HTTPHandler(), ErrorLog: slog.NewLogLogger(log.Handler(), slog.LevelDebug)}
 	go hs.Serve(tls.NewListener(hl, store.ServerConfig("http/1.1")))
 	e.wsURL = "wss://" + hl.Addr().String() + "/xmpp-websocket"
+	srv.Upload.BaseURL = "https://" + hl.Addr().String()
 	t.Cleanup(func() {
 		hs.Close()
 		srv.Shutdown(2 * time.Second)
@@ -98,11 +102,20 @@ func (e *env) connect(t *testing.T, o xmpptest.Options) *xmpptest.Client {
 
 func isMessage(e *xmlstream.Element) bool { return e.Local == "message" }
 
+// online sends initial presence and waits for the server's echo of it
+// (RFC 6121 §4.2.2), after which the resource is available for routing.
 func online(t *testing.T, c *xmpptest.Client) {
 	t.Helper()
 	if err := c.Send(`<presence/>`); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := c.Expect(presenceFrom(c.JID)); err != nil {
+		t.Fatalf("%s: no presence echo: %v", c.JID, err)
+	}
+}
+
+func presenceFrom(j string) func(*xmlstream.Element) bool {
+	return func(e *xmlstream.Element) bool { return e.Local == "presence" && e.Attr("from") == j }
 }
 
 func TestChatAcrossTransports(t *testing.T) {
@@ -147,18 +160,42 @@ func TestOwnPresenceShared(t *testing.T) {
 	a1 := e.connect(t, e.opts("alice", "alice-pw", "one"))
 	a2 := e.connect(t, e.opts("alice", "alice-pw", "two"))
 	a1.Send(`<presence><show>dnd</show><priority>5</priority></presence>`)
-	a2.Send(`<presence/>`)
-	// a2 learns about a1 when it comes online; a1 hears a2's presence.
-	p, err := a2.Expect(func(e *xmlstream.Element) bool { return e.Local == "presence" })
-	if err != nil || p.Attr("from") != "alice@example.com/one" || p.Attr("to") != "alice@example.com/two" {
-		t.Fatalf("a2 got %v %v", p, err)
+	// The sender gets its own presence back (RFC 6121 §4.2.2).
+	p, err := a1.Expect(presenceFrom("alice@example.com/one"))
+	if err != nil || p.Attr("to") != "alice@example.com/one" || p.Child(xmlstream.NSClient, "show").Text() != "dnd" {
+		t.Fatalf("a1 echo: %v %v", p, err)
 	}
-	p, err = a1.Expect(func(e *xmlstream.Element) bool { return e.Local == "presence" })
-	if err != nil || p.Attr("from") != "alice@example.com/two" {
-		t.Fatalf("a1 got %v %v", p, err)
+	a2.Send(`<presence/>`)
+	// a2 gets its echo and learns about a1 (in either order); a1 hears a2's presence.
+	seen := map[string]bool{}
+	for len(seen) < 2 {
+		p, err = a2.Expect(func(e *xmlstream.Element) bool { return e.Local == "presence" })
+		if err != nil || p.Attr("to") != "alice@example.com/two" {
+			t.Fatalf("a2 got %v %v (seen %v)", p, err, seen)
+		}
+		seen[p.Attr("from")] = true
+	}
+	if !seen["alice@example.com/one"] || !seen["alice@example.com/two"] {
+		t.Fatalf("a2 saw presence from %v", seen)
+	}
+	if _, err = a1.Expect(presenceFrom("alice@example.com/two")); err != nil {
+		t.Fatalf("a1 got %v", err)
+	}
+	// Explicit unavailable is echoed too (§4.5.2).
+	a1.Send(`<presence type='unavailable'/>`)
+	if p, err = a1.Expect(presenceFrom("alice@example.com/one")); err != nil || p.Attr("type") != "unavailable" {
+		t.Fatalf("a1 unavailable echo: %v %v", p, err)
+	}
+	a1.Send(`<presence/>`) // available again: a1 is re-told that a2 is available
+	if _, err = a1.Expect(func(e *xmlstream.Element) bool {
+		return e.Local == "presence" && e.Attr("from") == "alice@example.com/one" && e.Attr("type") == ""
+	}); err != nil {
+		t.Fatalf("a1 available again: %v", err)
 	}
 	a2.Close()
-	p, err = a1.Expect(func(e *xmlstream.Element) bool { return e.Local == "presence" })
+	p, err = a1.Expect(func(e *xmlstream.Element) bool {
+		return e.Local == "presence" && e.Attr("from") == "alice@example.com/two" && e.Attr("type") == "unavailable"
+	})
 	if err != nil || p.Attr("type") != "unavailable" || p.Attr("from") != "alice@example.com/two" {
 		t.Fatalf("no unavailable on disconnect: %v %v", p, err)
 	}
@@ -238,6 +275,27 @@ func TestResourceConflictKicksOld(t *testing.T) {
 	var se *xmpptest.StreamError
 	if !errors.As(err, &se) || se.Condition != "conflict" {
 		t.Fatalf("old session got %v", err)
+	}
+}
+
+// A stream error raised by the reader after binding (when the writer
+// goroutine owns the socket) must reach the client before the connection
+// closes, on every transport.
+func TestStreamErrorAfterBind(t *testing.T) {
+	e := newEnv(t)
+	tcp := e.opts("alice", "alice-pw", "tcp")
+	ws := e.opts("alice", "alice-pw", "ws")
+	ws.WSURL = e.wsURL
+	for _, o := range []xmpptest.Options{tcp, ws} {
+		for range 20 { // the race this guards against was timing-dependent
+			c := e.connect(t, o)
+			c.Send(`<foo xmlns='jabber:client'/>`)
+			_, err := c.Expect(func(*xmlstream.Element) bool { return false })
+			var se *xmpptest.StreamError
+			if !errors.As(err, &se) || se.Condition != "unsupported-stanza-type" {
+				t.Fatalf("%s: got %v", o.Resource, err)
+			}
+		}
 	}
 }
 
@@ -388,4 +446,95 @@ func TestLatency(t *testing.T) {
 	t.Logf("client-observed one-way (send→receive over loopback TLS): mean %v, max %v", total/n, worst)
 	t.Logf("server ingress (decode done→queued): p50 %v p99 %v p99.9 %v", in.P50, in.P99, in.P999)
 	t.Logf("server egress (queued→written):      p50 %v p99 %v p99.9 %v", out.P50, out.P99, out.P999)
+}
+
+// TestConfigHotSwapUnderLoad publishes a new configuration every millisecond
+// while clients stream messages, and checks that every message arrives once,
+// in order, with nothing dropped: config changes never disturb routing.
+func TestConfigHotSwapUnderLoad(t *testing.T) {
+	e := newEnv(t)
+	base := config.Defaults("example.com")
+	base.Limits.LoginRatePerIP = 1000
+	base.Limits.C2SStanzaRate, base.Limits.C2SStanzaBurst = 1e6, 1e6
+	if _, err := e.srv.Config.Apply(2, base); err != nil {
+		t.Fatal(err)
+	}
+
+	const pairs, perSender = 8, 500
+	type pair struct{ from, to *xmpptest.Client }
+	var ps []pair
+	for i := 0; i < pairs; i++ {
+		a := e.connect(t, e.opts("alice", "alice-pw", fmt.Sprintf("a%d", i)))
+		b := e.connect(t, e.opts("bob", "bob-pw", fmt.Sprintf("b%d", i)))
+		ps = append(ps, pair{a, b}, pair{b, a})
+	}
+
+	stop := make(chan struct{})
+	swapped := make(chan int64)
+	go func() {
+		v := int64(2)
+		for {
+			select {
+			case <-stop:
+				swapped <- v - 2
+				return
+			case <-time.After(100 * time.Microsecond): // the run takes ~10ms on a fast machine
+			}
+			v++
+			r := config.Defaults("example.com")
+			r.Limits = base.Limits
+			r.Limits.C2SStanzaRate = 1e6 + float64(v%2)*1e5
+			r.FileTransfer.Enabled = v%3 != 0
+			r.MOTD = fmt.Sprintf("version %d", v)
+			if _, err := e.srv.Config.Apply(v, r); err != nil {
+				t.Error(err)
+			}
+		}
+	}()
+
+	errc := make(chan error, len(ps)*2)
+	for _, p := range ps {
+		go func() {
+			for i := 0; i < perSender; i++ {
+				if err := p.from.Send(fmt.Sprintf(`<message to='%s' id='%d' type='chat'><body>%d</body></message>`, p.to.JID, i, i)); err != nil {
+					errc <- err
+					return
+				}
+			}
+			errc <- nil
+		}()
+	}
+	// Each client receives from exactly one sender, so order is checkable.
+	for _, p := range ps {
+		go func() {
+			for want := 0; want < perSender; want++ {
+				m, err := p.to.Expect(isMessage)
+				if err != nil {
+					errc <- fmt.Errorf("%s: after %d messages: %w", p.to.JID, want, err)
+					return
+				}
+				if got := m.Attr("id"); got != fmt.Sprint(want) || m.Attr("from") != p.from.JID {
+					errc <- fmt.Errorf("%s: got message %s from %s, want %d from %s", p.to.JID, got, m.Attr("from"), want, p.from.JID)
+					return
+				}
+			}
+			errc <- nil
+		}()
+	}
+	for range 2 * len(ps) {
+		if err := <-errc; err != nil {
+			t.Fatal(err)
+		}
+	}
+	close(stop)
+	n := <-swapped
+	if d := e.srv.Router.Dropped.Value(); d != 0 {
+		t.Fatalf("%d stanzas dropped", d)
+	}
+	in := e.srv.Metrics.Ingress.Snapshot()
+	t.Logf("%d messages delivered in order across %d config versions; ingress p50 %v p99 %v",
+		len(ps)*perSender, n, in.P50, in.P99)
+	if n < 10 {
+		t.Fatalf("only %d config swaps happened during the test", n)
+	}
 }

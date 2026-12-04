@@ -131,3 +131,17 @@ func (t *Table) Count() int {
 	}
 	return n
 }
+
+// All returns every bound session.
+func (t *Table) All() []Session {
+	var out []Session
+	for i := range t.shards {
+		sh := &t.shards[i]
+		sh.mu.RLock()
+		for _, r := range sh.m {
+			out = append(out, r...)
+		}
+		sh.mu.RUnlock()
+	}
+	return out
+}

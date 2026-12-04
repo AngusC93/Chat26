@@ -4,27 +4,91 @@ A low-latency XMPP server in Go, targeting [XEP-0479](https://xmpp.org/extension
 (Compliance Suites 2023) at the Advanced level for the Core, IM, Mobile and Web categories.
 
 - TLS 1.3 only. STARTTLS, Direct TLS (XEP-0368) and WebSocket (RFC 7395).
-- Accounts come from LDAP. Configuration is versioned in PostgreSQL.
-- Stanzas are forwarded without re-serialization: about 10 µs p50 and 25 µs p99 from receiving a stanza to queuing it.
+- Accounts come from LDAP. Configuration is versioned in PostgreSQL and changed live from the admin console.
+- Stanzas are forwarded without re-serialization: about 2 µs p50 and 30 µs p99 from receiving a stanza to queuing it
+  (1,600 msg/s through the real binary, with configuration being changed during the run).
 
-Status: phases 1–2 of 7 are done (foundations, client connections, LDAP login, routing, roster).
+Status: phases 1–4 of 7 are done (foundations; client connections, LDAP login, routing, roster; admin API and
+console; federation).
 See [docs/compliance.md](docs/compliance.md) for per-specification status.
 
 ## Development
 
-Requires Go 1.27+ and Docker.
+Requires Go 1.27+, Node 24 (for the admin UI) and Docker.
 
 ```sh
-make dev-init   # dev certs, Postgres + OpenLDAP containers, load deploy/dev/runtime.json
-make dev-run    # serve localhost on 5222 (STARTTLS), 5223 (Direct TLS), 5443 (WebSocket)
+make dev-init   # dev certs; Postgres, OpenLDAP and Dex containers; load deploy/dev/runtime.json
+make ui         # build the admin UI into the binary (once, and after UI changes)
+make dev-run    # serve localhost: 5222 (STARTTLS), 5223 (Direct TLS), 5443 (WebSocket), 8443 (admin)
 go run ./cmd/xmpp-smoke -ca deploy/dev/certs/ca.crt   # two LDAP users exchange messages
 ```
 
 Dev users: `alice` / `alice-dev-pw`, `bob` / `bob-dev-pw` and `carol` / `carol-dev-pw` (`@localhost`).
+`dave` is locked in the directory and cannot sign in anywhere.
+
+### Admin console
+
+Open https://localhost:8443/ and sign in through Dex with a directory account. Roles come from LDAP
+groups (`deploy/dev/xmppd.toml.in`): alice is **admin**, bob **operator**, carol **viewer**. Your browser
+needs to trust the dev CA, `deploy/dev/certs/ca.crt`, for `localhost:8443` and Dex on `localhost:5556`.
+
+- **Dashboard**: live sessions, throughput and routing latency (Server-Sent Events, one sample per second),
+  health checks, certificates.
+- **Settings**: every runtime setting, with help text, validation, and a review of the changes before saving.
+  Most settings apply immediately; those marked with the restart icon apply after a restart. Secrets
+  (the LDAP bind password) are write-only. "Test connection" checks LDAP settings before you save them.
+- **Federation**: connections to other servers (direction, how each was authenticated, TLS details, traffic),
+  the policy in force, and servers refused for lacking TLS 1.3 or a valid certificate. Operators can disconnect a
+  server; the policy itself (allowed, blocked, certificate requirements, static routes) is under Settings.
+- **History**: every saved version with what changed, and roll back to any of them.
+- **Audit**: who changed what, sign-ins, and refused sign-ins.
+
+The API behind it is documented in [api/openapi.yaml](api/openapi.yaml). Automation can call it with an OIDC
+bearer token once `admin.oidc.api_audience` is set. `make dev-ui` runs the UI with live reload on
+http://localhost:4200 (sign in on 8443 first).
+
+Configuration can also be exported and imported from the command line; a running server applies an
+imported version at once:
+
+```sh
+go run ./cmd/xmppd -config deploy/dev/xmppd.toml config export -redact > cfg.json
+go run ./cmd/xmppd -config deploy/dev/xmppd.toml config import -f cfg.json -comment "from file"
+```
+
+### Federation
+
+Server-to-server connections use TLS 1.3 only (STARTTLS on 5269, Direct TLS on 5270). A server is
+authenticated by its certificate (SASL EXTERNAL); one whose certificate does not verify is checked by
+dialback instead, unless `federation.require_valid_certs` names it or `federation.dialback_fallback` is off.
+Connections are reused in both directions and stay open until `federation.idle_timeout`. Remote servers are
+found through `_xmpps-server` / `_xmpp-server` SRV records (cached for their TTL), or
+`federation.static_routes`.
+
+The dev stack includes a Prosody peer serving `prosody.test` (user `pat` / `pat-dev-pw`):
+
+```sh
+make dev-federation        # start Prosody (also runs make dev-up)
+make dev-run               # in another terminal
+make dev-federation-smoke  # alice@localhost and pat@prosody.test exchange messages
+```
+
+Run `make dev-init` once more first if your dev database predates federation: the dev runtime config adds the
+s2s listeners, the static route to Prosody and Prosody's CA.
+
+### Load testing
+
+```sh
+go run ./cmd/xmpp-load -ca deploy/dev/certs/ca.crt -pairs 20 -rate 40 -duration 60s
+```
+
+It reports throughput and end-to-end latency every second and exits non-zero if any message is lost,
+duplicated or reordered. Raise `limits.login_rate_per_ip` first if you use many pairs.
 
 ```sh
 make test              # unit tests
 make race              # with the race detector
 make test-integration  # against the dev Postgres and LDAP
-make fuzz              # tokenizer and JID fuzzing
+make ui-test           # admin UI and design system unit tests (Vitest)
+make e2e               # console end-to-end tests (Playwright) against make ui dev-run
+make fuzz              # tokenizer, JID and SASL fuzzing
 ```

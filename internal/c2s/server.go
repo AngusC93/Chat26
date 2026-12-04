@@ -4,20 +4,36 @@ package c2s
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/tls"
 	"errors"
+	"hash/maphash"
 	"log/slog"
 	"net"
 	"net/http"
 	"slices"
 	"sync"
 	"time"
+	"xmppd/internal/directory"
+	"xmppd/internal/fast"
+	"xmppd/internal/jid"
+	"xmppd/internal/mam"
+	"xmppd/internal/muc"
+	"xmppd/internal/offline"
+	"xmppd/internal/pep"
+	"xmppd/internal/reports"
+	"xmppd/internal/stanza"
+	"xmppd/internal/upload"
+	"xmppd/internal/userdata"
 
 	"xmppd/internal/auth"
 	"xmppd/internal/certs"
+	"xmppd/internal/chat"
+	"xmppd/internal/component"
 	"xmppd/internal/config"
 	"xmppd/internal/limits"
 	"xmppd/internal/obs"
+	"xmppd/internal/relay"
 	"xmppd/internal/roster"
 	"xmppd/internal/router"
 )
@@ -31,6 +47,12 @@ type Metrics struct {
 	Sessions obs.Gauge
 	Logins   obs.Counter
 	Failures obs.Counter
+	// OfflineStored counts messages stored for offline users.
+	OfflineStored obs.Counter
+	// Resumed counts stream resumptions (XEP-0198).
+	Resumed obs.Counter
+	// PushSent counts push notifications sent to app servers (XEP-0357).
+	PushSent obs.Counter
 }
 
 // Server accepts client connections.
@@ -39,17 +61,67 @@ type Server struct {
 	Certs  *certs.Store
 	Auth   auth.Authenticator
 	Roster roster.Store
-	Router *router.Router
-	Log    *slog.Logger
+	// UserData holds vCards and other per-account documents.
+	UserData userdata.Store
+	// OfflineStore keeps messages for users who are offline.
+	OfflineStore offline.Store
+	// PEP stores personal eventing nodes (XEP-0163).
+	PEP pep.Store
+	// Upload is the HTTP upload service; nil disables it.
+	Upload *upload.Service
+	// TransferFilter blocks peer-to-peer file transfer while transfer is off.
+	TransferFilter *upload.Filter
+	// MUC is the group chat service (conference.<domain>).
+	MUC *muc.Service
+	// MAM archives messages (XEP-0313) for users and rooms.
+	MAM *mam.Writer
+	// FAST stores fast reconnect tokens (XEP-0484); nil turns FAST off.
+	FAST fast.Store
+	// FASTKey makes token values from stored token IDs.
+	FASTKey []byte
+	// Chat serves the web chat client and its sign-in discovery on the
+	// HTTPS listener; nil for neither.
+	Chat *chat.Handler
+	// Relay carries web client sessions to other servers; nil for none.
+	Relay *relay.Service
+	// Components are the external components (XEP-0114); nil for none.
+	Components *component.Service
+	// Bans refuses banned addresses and accounts.
+	Bans *limits.Bans
+	// Reports keeps spam and abuse reports (XEP-0377).
+	Reports reports.Store
+	// Audit, if set, records what XMPP administrators do (XEP-0133).
+	Audit func(actor, action, target string, details map[string]any)
+	// Directory is the synced LDAP data; nil without one (tests).
+	Directory *directory.Directory
+	Router    *router.Router
+	Log       *slog.Logger
 
 	Metrics Metrics
 
 	// NegotiationTimeout bounds the time from connect to resource binding.
 	NegotiationTimeout time.Duration
+	// SMAckTimeout is how long a client has to answer a stream management
+	// ack request before its connection is treated as dead.
+	SMAckTimeout time.Duration
+	// PushInterval is the least time between two push notifications to one
+	// registration.
+	PushInterval time.Duration
 
 	loginLimiter limits.PerIP
+	conns        limits.Conns
+	locks        ownerLocks
+	blockLists   blockCache
+	caps         capsCache
+	pepData      pepCache
+	seen         seenPresence
+	avatars      sync.Map // localpart -> *avatar
+	push         pushState
+	oidc         oidcVerifiers
+	mamCache     mamCache
 	mu           sync.Mutex
-	all          map[*session]struct{} // every live session, for shutdown
+	all          map[*session]struct{} // every session with a connection, for shutdown
+	resumable    sync.Map              // stream management id -> *session
 	wg           sync.WaitGroup
 	closing      bool
 }
@@ -57,13 +129,41 @@ type Server struct {
 // New wires a Server into r: it becomes r's handler for server- and
 // account-addressed stanzas.
 func New(cfg *config.Holder, cs *certs.Store, a auth.Authenticator, rs roster.Store, log *slog.Logger) *Server {
-	s := &Server{Config: cfg, Certs: cs, Auth: a, Roster: rs, Log: log, NegotiationTimeout: 60 * time.Second,
-		all: map[*session]struct{}{}}
-	s.Router = &router.Router{Table: router.NewTable(), Local: s, IsLocal: s.isLocal}
+	s := &Server{Config: cfg, Certs: cs, Auth: a, Roster: rs, Log: log, UserData: userdata.NewMemory(), OfflineStore: offline.NewMemory(), PEP: pep.NewMemory(), NegotiationTimeout: 60 * time.Second,
+		SMAckTimeout: 60 * time.Second, PushInterval: 10 * time.Second, all: map[*session]struct{}{}}
+	s.locks.seed = maphash.MakeSeed()
+	s.Router = &router.Router{Table: router.NewTable(), Local: s, IsLocal: s.isLocal, OnMessage: s.onMessageDelivered,
+		OnPresence: s.onPresenceSeen}
+	s.MAM = newMAMWriter(s)
+	s.FAST, s.FASTKey = fast.NewMemory(), make([]byte, 32)
+	s.Bans, s.Reports = &limits.Bans{Store: &limits.MemoryBans{}}, &reports.Memory{}
+	rand.Read(s.FASTKey)
+	s.Router.Archive = s.archiveIncoming
+	s.TransferFilter = &upload.Filter{Config: cfg}
+	s.Router.Filter, s.Router.FilterText = s.TransferFilter.Block, upload.Disabled
+	s.MUC = muc.New(cfg, s.Router, muc.NewMemory(), func(j jid.JID) bool { return j.Local() != "" && s.servesDomain(j.Domain()) }, log)
+	s.MUC.MAM = s.MAM
+	s.Router.Component = func(domain string) func(*stanza.Stanza) {
+		if s.Components != nil {
+			if h := s.Components.Handler(domain); h != nil {
+				return h
+			}
+		}
+		if s.MUC != nil && s.MUC.IsHost(domain) {
+			return s.MUC.Handle
+		}
+		return nil
+	}
 	return s
 }
 
 func (s *Server) isLocal(domain string) bool {
+	return s.servesDomain(domain) || s.uploadHost(domain) || (s.MUC != nil && s.MUC.IsHost(domain)) ||
+		(s.Components != nil && s.Components.Serves(domain))
+}
+
+// servesDomain reports whether domain is one of the XMPP domains.
+func (s *Server) servesDomain(domain string) bool {
 	return slices.Contains(s.Config.Load().Server.Domains, domain)
 }
 
@@ -87,12 +187,28 @@ func (s *Server) ServeTCP(l net.Listener, directTLS bool) error {
 	}
 }
 
-// HTTPHandler serves WebSocket (/xmpp-websocket) and XEP-0156 host-meta.
+// HTTPHandler serves WebSocket (/xmpp-websocket), XEP-0156 host-meta, file
+// upload, the web chat client, and the relay to other servers.
 func (s *Server) HTTPHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /xmpp-websocket", s.serveWebSocket)
 	mux.HandleFunc("GET /.well-known/host-meta", s.serveHostMeta)
 	mux.HandleFunc("GET /.well-known/host-meta.json", s.serveHostMeta)
+	if s.Upload != nil {
+		mux.Handle("/upload/", s.Upload.Handler())
+	}
+	if s.Chat != nil {
+		s.Chat.Register(mux)
+	}
+	if s.Relay != nil {
+		if s.Relay.OriginAllowed == nil {
+			s.Relay.OriginAllowed = s.originAllowed
+		}
+		if s.Relay.Admit == nil {
+			s.Relay.Admit = s.relayAdmit
+		}
+		mux.Handle("GET "+relay.Path, s.Relay)
+	}
 	return mux
 }
 
@@ -160,7 +276,9 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 	}
 }
 
-// Shutdown ends every session with <system-shutdown/> and waits up to timeout.
+// Shutdown ends every session with <system-shutdown/> and waits up to
+// timeout. Sessions waiting to be resumed end too, so the messages queued for
+// them are kept offline.
 func (s *Server) Shutdown(timeout time.Duration) {
 	s.mu.Lock()
 	s.closing = true
@@ -179,6 +297,13 @@ func (s *Server) Shutdown(timeout time.Duration) {
 	case <-time.After(timeout):
 		s.Log.Warn("shutdown timed out with sessions still open")
 	}
+	s.expireParked()
+}
+
+func (s *Server) isClosing() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.closing
 }
 
 func (s *Server) track(ss *session) bool {
@@ -192,9 +317,18 @@ func (s *Server) track(ss *session) bool {
 	return true
 }
 
-func (s *Server) untrack(ss *session) {
+// forget drops a session whose reader has finished. The connection's
+// goroutine still calls wg.Done.
+func (s *Server) forget(ss *session) {
 	s.mu.Lock()
 	delete(s.all, ss)
 	s.mu.Unlock()
-	s.wg.Done()
+}
+
+// retrack records that a connection now serves a resumed session.
+func (s *Server) retrack(from, to *session) {
+	s.mu.Lock()
+	delete(s.all, from)
+	s.all[to] = struct{}{}
+	s.mu.Unlock()
 }

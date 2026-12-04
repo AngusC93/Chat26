@@ -1,0 +1,52 @@
+package storage
+
+import (
+	"context"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"xmppd/internal/offline"
+)
+
+// OfflineStore implements offline.Store on Postgres.
+type OfflineStore struct{ pool *pgxpool.Pool }
+
+func NewOfflineStore(pool *pgxpool.Pool) *OfflineStore { return &OfflineStore{pool: pool} }
+
+var _ offline.Store = (*OfflineStore)(nil)
+
+func (s *OfflineStore) Add(ctx context.Context, owner string, stanza []byte, max int) (bool, error) {
+	// The count and insert are one statement; concurrent senders can overshoot
+	// the limit by a message or two, which is harmless.
+	tag, err := s.pool.Exec(ctx, `
+		INSERT INTO offline_messages (owner, stanza)
+		SELECT $1, $2 WHERE (SELECT count(*) FROM offline_messages WHERE owner = $1) < $3`, owner, string(stanza), max)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
+func (s *OfflineStore) List(ctx context.Context, owner string) ([]offline.Message, error) {
+	rows, err := s.pool.Query(ctx, `SELECT id, stanza FROM offline_messages WHERE owner = $1 ORDER BY id`, owner)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []offline.Message
+	for rows.Next() {
+		var m offline.Message
+		var st string
+		if err := rows.Scan(&m.ID, &st); err != nil {
+			return nil, err
+		}
+		m.Stanza = []byte(st)
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+func (s *OfflineStore) Delete(ctx context.Context, owner string, upTo int64) error {
+	_, err := s.pool.Exec(ctx, `DELETE FROM offline_messages WHERE owner = $1 AND id <= $2`, owner, upTo)
+	return err
+}

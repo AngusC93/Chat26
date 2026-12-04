@@ -34,7 +34,10 @@ listen = "127.0.0.1:8443"
 key_file = "/etc/xmppd/secrets.key"
 
 [break_glass]
-socket = "/run/xmppd/admin.sock"
+# Emergency access that bypasses the identity provider: `xmppd admin login`
+# (one-time console sign-in links), `xmppd admin versions` and
+# `xmppd admin rollback`, and the /auth/break-glass page. Off by default.
+enabled = false
 
 [log]
 level  = "info"   # debug | info | warn | error

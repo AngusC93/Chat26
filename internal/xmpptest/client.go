@@ -4,6 +4,7 @@ package xmpptest
 
 import (
 	"context"
+	"crypto/sha1"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
@@ -12,6 +13,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -28,14 +31,20 @@ const (
 
 // Options configure a connection.
 type Options struct {
-	Addr      string // host:port for TCP
-	WSURL     string // wss://... for WebSocket (instead of Addr)
-	DirectTLS bool   // XEP-0368 instead of STARTTLS
-	Domain    string
-	RootCAs   *x509.CertPool
-	User      string
-	Password  string
-	Resource  string
+	Addr  string // host:port for TCP
+	WSURL string // wss://... for WebSocket (instead of Addr)
+	// RelayTicket, with WSURL pointing at /xmpp-relay, is sent first
+	// (urn:xmppd:relay:0); the relay must answer <ready/>.
+	RelayTicket string
+	// WSServerName is the WebSocket server's TLS name when it differs from
+	// Domain, as for a relay serving another server's account.
+	WSServerName string
+	DirectTLS    bool // XEP-0368 instead of STARTTLS
+	Domain       string
+	RootCAs      *x509.CertPool
+	User         string
+	Password     string
+	Resource     string
 	// TLSMaxVersion, when set, caps the client's TLS version (for negative tests).
 	TLSMaxVersion uint16
 	Timeout       time.Duration
@@ -51,12 +60,32 @@ type Client struct {
 	wsr    io.Reader
 	dec    *xmlstream.Decoder
 	framed bool
+
+	// Features, when set, makes the client answer disco#info queries with
+	// them, as a real client does for entity caps (see Caps).
+	Features []string
+	// DiscoQueries counts the disco#info queries answered.
+	DiscoQueries int
+
+	// Stream management (XEP-0198), once EnableSM or Resume succeeds:
+	// Handled counts stanzas received, and <r/> is answered from it unless
+	// NoAutoAck is set.
+	SM        bool
+	Handled   uint32
+	NoAutoAck bool
+	// Features from the last stream restart.
+	StreamFeatures *xmlstream.Element
 }
 
 // StreamError is returned when the server ends the stream with an error.
 type StreamError struct{ Condition string }
 
 func (e *StreamError) Error() string { return "stream error: " + e.Condition }
+
+// RelayError is a relay's <failure/> answer to a ticket.
+type RelayError struct{ Text string }
+
+func (e *RelayError) Error() string { return "relay refused: " + e.Text }
 
 // SASLError is returned when authentication fails.
 type SASLError struct{ Condition string }
@@ -123,9 +152,11 @@ func Open(o Options) (*Client, error) {
 		if err := c.dec.Reset(tc); err != nil {
 			return nil, err
 		}
-		if _, err := c.restart(); err != nil {
+		if c.StreamFeatures, err = c.restart(); err != nil {
 			return nil, err
 		}
+	} else {
+		c.StreamFeatures = features
 	}
 	return c, nil
 }
@@ -141,14 +172,32 @@ func (c *Client) tlsConfig(alpn ...string) *tls.Config {
 func (c *Client) openWS() error {
 	ctx, cancel := context.WithTimeout(context.Background(), c.o.Timeout)
 	defer cancel()
-	hc := &http.Client{Transport: &http.Transport{TLSClientConfig: c.tlsConfig()}}
+	tc := c.tlsConfig()
+	if c.o.WSServerName != "" {
+		tc.ServerName = c.o.WSServerName
+	}
+	hc := &http.Client{Transport: &http.Transport{TLSClientConfig: tc}}
 	ws, _, err := websocket.Dial(ctx, c.o.WSURL, &websocket.DialOptions{Subprotocols: []string{"xmpp"}, HTTPClient: hc})
 	if err != nil {
 		return err
 	}
 	c.ws, c.framed = ws, true
 	c.dec = xmlstream.NewDecoder(c, xmlstream.ModeFramed, xmlstream.DefaultLimits)
-	_, err = c.restart()
+	if c.o.RelayTicket != "" {
+		if err := c.Send(`<relay xmlns='urn:xmppd:relay:0' ticket='` + c.o.RelayTicket + `'/>`); err != nil {
+			return err
+		}
+		e, err := c.Next()
+		if err != nil {
+			ws.CloseNow()
+			return err
+		}
+		if e.Local != "ready" {
+			ws.CloseNow()
+			return &RelayError{Text: e.Text()}
+		}
+	}
+	c.StreamFeatures, err = c.restart()
 	return err
 }
 
@@ -224,6 +273,15 @@ func (c *Client) restart() (*xmlstream.Element, error) {
 
 // Login authenticates with SASL PLAIN and binds.
 func (c *Client) Login() error {
+	if err := c.Authenticate(); err != nil {
+		return err
+	}
+	return c.Bind()
+}
+
+// Authenticate runs SASL PLAIN and restarts the stream, leaving the
+// features in StreamFeatures.
+func (c *Client) Authenticate() error {
 	creds := base64.StdEncoding.EncodeToString([]byte("\x00" + c.o.User + "\x00" + c.o.Password))
 	if err := c.Send(`<auth xmlns='urn:ietf:params:xml:ns:xmpp-sasl' mechanism='PLAIN'>` + creds + `</auth>`); err != nil {
 		return err
@@ -249,9 +307,61 @@ func (c *Client) Login() error {
 	if err != nil {
 		return err
 	}
+	c.StreamFeatures = f
 	if f.Child(nsBind, "bind") == nil {
 		return errors.New("bind not offered")
 	}
+	return nil
+}
+
+// Authenticate2 sends a SASL2 <authenticate/> (XEP-0388) with mechanism,
+// initial response and extra child elements, and returns what comes back:
+// <success/>, <failure/> or <challenge/>. On success, JID is set from the
+// authorization identifier and, if no Bind2 was asked for, the stream
+// features that follow are read into StreamFeatures.
+func (c *Client) Authenticate2(mech string, initial []byte, extra string) (*xmlstream.Element, error) {
+	ir := ""
+	if initial != nil {
+		ir = "<initial-response>" + base64.StdEncoding.EncodeToString(initial) + "</initial-response>"
+	}
+	if err := c.Send("<authenticate xmlns='urn:xmpp:sasl:2' mechanism='" + mech + "'>" + ir + extra + "</authenticate>"); err != nil {
+		return nil, err
+	}
+	e, err := c.Next()
+	if err != nil || e.Local != "success" {
+		return e, err
+	}
+	c.JID = e.Child("urn:xmpp:sasl:2", "authorization-identifier").Text()
+	if !strings.Contains(c.JID, "/") && e.Child("urn:xmpp:sm:3", "resumed") == nil {
+		f, err := c.Next()
+		if err != nil {
+			return e, err
+		}
+		c.StreamFeatures = f
+	}
+	if r := e.Child("urn:xmpp:sm:3", "resumed"); r != nil {
+		c.SM = true
+	}
+	if b := e.Child("urn:xmpp:bind:0", "bound"); b != nil && b.Child(nsSM, "enabled") != nil {
+		c.SM, c.Handled = true, 0
+	}
+	return e, nil
+}
+
+// TLSExporter returns the tls-exporter channel binding (RFC 9266) of a TCP
+// connection.
+func (c *Client) TLSExporter() []byte {
+	tc, ok := c.conn.(*tls.Conn)
+	if !ok {
+		return nil
+	}
+	cs := tc.ConnectionState()
+	b, _ := cs.ExportKeyingMaterial("EXPORTER-Channel-Binding", nil, 32)
+	return b
+}
+
+// Bind binds Options.Resource, or a server-chosen one.
+func (c *Client) Bind() error {
 	res := ""
 	if c.o.Resource != "" {
 		res = "<resource>" + c.o.Resource + "</resource>"
@@ -295,6 +405,110 @@ func (c *Client) setDeadline() {
 
 // Next returns the next top-level element. A stream error becomes *StreamError.
 func (c *Client) Next() (*xmlstream.Element, error) {
+	for {
+		e, err := c.next()
+		if err != nil || c.Features == nil || e.Local != "iq" || e.Attr("type") != "get" {
+			return e, err
+		}
+		q := e.Child("http://jabber.org/protocol/disco#info", "query")
+		if q == nil {
+			return e, err
+		}
+		c.DiscoQueries++
+		var b strings.Builder
+		b.WriteString("<iq type='result' id='" + e.Attr("id") + "' to='" + e.Attr("from") + "'><query xmlns='http://jabber.org/protocol/disco#info' node='" + q.Attr("node") + "'>")
+		b.WriteString("<identity category='client' type='pc'/>")
+		for _, f := range c.Features {
+			b.WriteString("<feature var='" + f + "'/>")
+		}
+		b.WriteString("</query></iq>")
+		if err := c.Send(b.String()); err != nil {
+			return nil, err
+		}
+	}
+}
+
+// Caps returns a XEP-0115 <c/> element for c.Features.
+func (c *Client) Caps() string {
+	f := slices.Clone(c.Features)
+	sort.Strings(f)
+	s := "client/pc//<"
+	for _, x := range f {
+		s += x + "<"
+	}
+	h := sha1.Sum([]byte(s))
+	return "<c xmlns='http://jabber.org/protocol/caps' hash='sha-1' node='https://xmppd.test' ver='" + base64.StdEncoding.EncodeToString(h[:]) + "'/>"
+}
+
+const nsSM = "urn:xmpp:sm:3"
+
+// EnableSM enables stream management and returns the resumption id (empty
+// without resume).
+func (c *Client) EnableSM(resume bool) (string, error) {
+	r := ""
+	if resume {
+		r = " resume='true'"
+	}
+	if err := c.Send("<enable xmlns='urn:xmpp:sm:3'" + r + "/>"); err != nil {
+		return "", err
+	}
+	e, err := c.Expect(func(e *xmlstream.Element) bool { return e.Space == nsSM })
+	if err != nil {
+		return "", err
+	}
+	if e.Local != "enabled" {
+		return "", fmt.Errorf("enable: %s", e)
+	}
+	c.SM, c.Handled = true, 0
+	return e.Attr("id"), nil
+}
+
+// Resume sends <resume/> after Authenticate, with Handled as h, and returns
+// the server's <resumed/> or <failed/>.
+func (c *Client) Resume(previd string, h uint32) (*xmlstream.Element, error) {
+	if err := c.Send(fmt.Sprintf("<resume xmlns='urn:xmpp:sm:3' previd='%s' h='%d'/>", previd, h)); err != nil {
+		return nil, err
+	}
+	e, err := c.Next()
+	if err != nil {
+		return nil, err
+	}
+	if e.Local == "resumed" {
+		c.SM, c.Handled = true, h
+	}
+	return e, nil
+}
+
+// Drop closes the connection without ending the stream, as when a mobile
+// network goes away.
+func (c *Client) Drop() {
+	if c.ws != nil {
+		c.ws.CloseNow()
+		return
+	}
+	c.conn.Close()
+}
+
+func (c *Client) next() (*xmlstream.Element, error) {
+	for {
+		e, err := c.next1()
+		if err != nil || !c.SM {
+			return e, err
+		}
+		switch {
+		case e.Space == nsSM && e.Local == "r" && !c.NoAutoAck:
+			if err := c.Send(fmt.Sprintf("<a xmlns='urn:xmpp:sm:3' h='%d'/>", c.Handled)); err != nil {
+				return nil, err
+			}
+			continue
+		case e.Space == xmlstream.NSClient && (e.Local == "message" || e.Local == "presence" || e.Local == "iq"):
+			c.Handled++
+		}
+		return e, nil
+	}
+}
+
+func (c *Client) next1() (*xmlstream.Element, error) {
 	c.setDeadline()
 	tok, err := c.dec.Next()
 	if err != nil {
@@ -333,6 +547,16 @@ func (c *Client) Expect(pred func(*xmlstream.Element) bool) (*xmlstream.Element,
 			return e, nil
 		}
 	}
+}
+
+// Online sends initial presence and waits for the server's echo of it
+// (RFC 6121 §4.2.2); after that, messages to the bare JID reach this client.
+func (c *Client) Online() error {
+	if err := c.Send(`<presence/>`); err != nil {
+		return err
+	}
+	_, err := c.Expect(func(e *xmlstream.Element) bool { return e.Local == "presence" && e.Attr("from") == c.JID })
+	return err
 }
 
 // IQ sends an iq and waits for its response.

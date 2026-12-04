@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"errors"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -40,6 +41,56 @@ func (s *RosterStore) SetNameGroups(ctx context.Context, owner, contact, name st
 		RETURNING name, subscription, ask, groups`, owner, contact, name, groups).
 		Scan(&it.Name, &it.Subscription, &it.Ask, &it.Groups)
 	return it, err
+}
+
+func (s *RosterStore) Item(ctx context.Context, owner, contact string) (roster.Item, bool, error) {
+	it := roster.Item{JID: contact}
+	err := s.pool.QueryRow(ctx, `
+		SELECT name, subscription, ask, groups FROM roster_items WHERE owner = $1 AND contact = $2`, owner, contact).
+		Scan(&it.Name, &it.Subscription, &it.Ask, &it.Groups)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return roster.Item{}, false, nil
+	}
+	return it, err == nil, err
+}
+
+func (s *RosterStore) Put(ctx context.Context, owner string, it roster.Item) error {
+	groups := it.Groups
+	if groups == nil {
+		groups = []string{}
+	}
+	_, err := s.pool.Exec(ctx, `
+		INSERT INTO roster_items (owner, contact, name, subscription, ask, groups) VALUES ($1, $2, $3, $4, $5, $6)
+		ON CONFLICT (owner, contact) DO UPDATE SET name = EXCLUDED.name, subscription = EXCLUDED.subscription,
+			ask = EXCLUDED.ask, groups = EXCLUDED.groups, updated_at = now()`,
+		owner, it.JID, it.Name, it.Subscription, it.Ask, groups)
+	return err
+}
+
+func (s *RosterStore) AddPending(ctx context.Context, owner, contact string, stanza []byte) error {
+	_, err := s.pool.Exec(ctx, `
+		INSERT INTO presence_pending (owner, contact, stanza) VALUES ($1, $2, $3)
+		ON CONFLICT (owner, contact) DO UPDATE SET stanza = EXCLUDED.stanza, created_at = now()`, owner, contact, string(stanza))
+	return err
+}
+
+func (s *RosterStore) RemovePending(ctx context.Context, owner, contact string) (bool, error) {
+	tag, err := s.pool.Exec(ctx, `DELETE FROM presence_pending WHERE owner = $1 AND contact = $2`, owner, contact)
+	return tag.RowsAffected() > 0, err
+}
+
+func (s *RosterStore) Pending(ctx context.Context, owner string) ([]roster.Pending, error) {
+	rows, err := s.pool.Query(ctx, `SELECT contact, stanza FROM presence_pending WHERE owner = $1 ORDER BY contact`, owner)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (roster.Pending, error) {
+		var p roster.Pending
+		var st string
+		err := r.Scan(&p.Contact, &st)
+		p.Stanza = []byte(st)
+		return p, err
+	})
 }
 
 func (s *RosterStore) Remove(ctx context.Context, owner, contact string) (bool, error) {

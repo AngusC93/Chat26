@@ -1,0 +1,33 @@
+# Development bootstrap file. `make deploy/dev/xmppd.toml` fills in @DIR@.
+
+[database]
+dsn = "postgres://xmppd:xmppd-dev-only@127.0.0.1:55432/xmppd?sslmode=disable"
+
+[admin]
+listen = "127.0.0.1:8443"
+tls_cert_file = "@DIR@/deploy/dev/certs/xmpp.crt"
+tls_key_file  = "@DIR@/deploy/dev/certs/xmpp.key"
+
+[admin.oidc]
+issuer             = "https://localhost:5556/dex"
+client_id          = "xmppd-admin"
+client_secret_file = "@DIR@/deploy/dev/oidc-client-secret"
+redirect_url       = "https://localhost:8443/auth/callback"
+scopes             = ["openid", "profile", "email", "groups"]
+role_claim         = "groups"
+ca_file            = "@DIR@/deploy/dev/certs/ca.crt"
+
+[admin.roles]
+admin    = ["xmpp-admins"]     # alice
+operator = ["xmpp-operators"]  # bob
+viewer   = ["engineering"]     # carol
+
+[secrets]
+key_file = "@DIR@/deploy/dev/secrets.key"
+
+[break_glass]
+enabled = false
+
+[log]
+level  = "info"
+format = "text"

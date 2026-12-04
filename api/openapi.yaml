@@ -1,0 +1,1142 @@
+openapi: 3.1.0
+info:
+  title: xmppd admin API
+  version: 1.0.0
+  description: |
+    Administration API for xmppd. It is served on the admin listener only
+    (`[admin] listen` in the bootstrap file, loopback by default) together with
+    the admin UI.
+
+    **Authentication.** Either:
+    - a session cookie from signing in at `/auth/login` (the admin UI), or
+    - `Authorization: Bearer <token>`: an OIDC access token or ID token from the
+      configured issuer whose audience is `admin.oidc.api_audience`.
+
+    The caller's role comes from the configured role claim: `viewer` reads,
+    `operator` also moderates and reads the audit log, `admin` also changes
+    configuration. Each operation states the least role it needs.
+
+    **CSRF.** Requests made with the session cookie that change state must send
+    `X-Requested-With: xmppd-admin`. Cross-site browser requests are refused.
+
+    **Errors** use RFC 9457 problem details (`application/problem+json`).
+
+    **Secrets** in the configuration are never returned. A secret appears as
+    `{"set": true}` or `{}`. When sending a configuration, a secret may be
+    `{"set": true}` or omitted (keep the stored value), `{"plain": "..."}`
+    (replace it) or `{"clear": true}` (remove it).
+servers:
+  - url: /
+security:
+  - session: []
+  - bearer: []
+
+tags:
+  - name: Session
+  - name: Configuration
+  - name: Monitoring
+  - name: Federation
+  - name: Directory
+  - name: Group chat
+  - name: Moderation
+  - name: Audit
+
+paths:
+  /api/v1/me:
+    get:
+      tags: [Session]
+      summary: The signed-in user
+      description: "Role: viewer."
+      operationId: getMe
+      responses:
+        "200":
+          description: The caller.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+        "401": { $ref: "#/components/responses/Problem" }
+
+  /api/v1/config:
+    get:
+      tags: [Configuration]
+      summary: The active runtime configuration
+      description: "Role: viewer. The ETag is the version; send it back in If-Match to change the configuration."
+      operationId: getConfig
+      responses:
+        "200":
+          description: The active configuration, secrets redacted.
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ConfigResponse" }
+        "401": { $ref: "#/components/responses/Problem" }
+    put:
+      tags: [Configuration]
+      summary: Save and activate a new configuration version
+      description: |
+        Role: admin. The new version takes effect at once; settings marked
+        `x-reload: restart` in the schema take effect after a restart and are
+        listed in `pending_restart`.
+      operationId: putConfig
+      parameters:
+        - $ref: "#/components/parameters/IfMatch"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ConfigRequest" }
+      responses:
+        "200":
+          description: The new active configuration.
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ConfigResponse" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "412":
+          $ref: "#/components/responses/Problem"
+        "422":
+          description: Invalid or unchanged configuration; `errors` lists each problem.
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "428": { $ref: "#/components/responses/Problem" }
+
+  /api/v1/config/preview:
+    post:
+      tags: [Configuration]
+      summary: Validate and diff a configuration without saving it
+      description: "Role: admin."
+      operationId: previewConfig
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ConfigRequest" }
+      responses:
+        "200":
+          description: What saving would change, and any validation errors.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Preview" }
+        "400": { $ref: "#/components/responses/Problem" }
+
+  /api/v1/config/schema:
+    get:
+      tags: [Configuration]
+      summary: JSON Schema of the runtime configuration
+      description: |
+        Role: viewer. A JSON Schema (2020-12) with UI annotations: `title` and
+        `description` for labels and help, `x-order` (property order),
+        `x-reload: restart`, `x-secret`, `x-unit`, and `format: duration` for
+        Go durations such as `90s` or `1h30m`.
+      operationId: getConfigSchema
+      responses:
+        "200":
+          description: The schema.
+          content:
+            application/json:
+              schema: { type: object }
+
+  /api/v1/config/versions:
+    get:
+      tags: [Configuration]
+      summary: Configuration history, newest first
+      description: "Role: viewer."
+      operationId: listConfigVersions
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Before"
+      responses:
+        "200":
+          description: A page of versions.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [versions]
+                properties:
+                  versions:
+                    type: array
+                    items: { $ref: "#/components/schemas/VersionInfo" }
+
+  /api/v1/config/versions/{id}:
+    get:
+      tags: [Configuration]
+      summary: One version, with its changes from the version it was based on
+      description: "Role: viewer."
+      operationId: getConfigVersion
+      parameters:
+        - $ref: "#/components/parameters/VersionId"
+      responses:
+        "200":
+          description: The version.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VersionDetail" }
+        "404": { $ref: "#/components/responses/Problem" }
+
+  /api/v1/config/versions/{id}/activate:
+    post:
+      tags: [Configuration]
+      summary: Roll back to an earlier version
+      description: "Role: admin. Activates a copy of version `id` as a new version, so history is never rewritten."
+      operationId: activateConfigVersion
+      parameters:
+        - $ref: "#/components/parameters/VersionId"
+        - $ref: "#/components/parameters/IfMatch"
+      responses:
+        "200":
+          description: The new active configuration.
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ConfigResponse" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "412": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+        "428": { $ref: "#/components/responses/Problem" }
+
+  /api/v1/audit:
+    get:
+      tags: [Audit]
+      summary: The audit log, newest first
+      description: "Role: operator."
+      operationId: listAudit
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Before"
+        - name: actor
+          in: query
+          description: Only entries by this subject.
+          schema: { type: string }
+        - name: action
+          in: query
+          description: An action such as `config.update`, or a prefix ending in `.` such as `config.`.
+          schema: { type: string }
+      responses:
+        "200":
+          description: A page of entries.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [entries]
+                properties:
+                  entries:
+                    type: array
+                    items: { $ref: "#/components/schemas/AuditEntry" }
+        "403": { $ref: "#/components/responses/Problem" }
+
+  /api/v1/stats:
+    get:
+      tags: [Monitoring]
+      summary: Recent per-second samples and lifetime totals
+      description: "Role: viewer."
+      operationId: getStats
+      responses:
+        "200":
+          description: Statistics.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Stats" }
+
+  /api/v1/stats/stream:
+    get:
+      tags: [Monitoring]
+      summary: Live statistics (Server-Sent Events)
+      description: |
+        Role: viewer. Events:
+        - `history`: array of `Sample`, the last five minutes, sent first
+        - `sample`: one `Sample`, every second
+        - `health`: `Health`, at connect and every 15 seconds
+        - `expired`: the session ended; sign in again
+      operationId: streamStats
+      responses:
+        "200":
+          description: An event stream.
+          content:
+            text/event-stream:
+              schema: { type: string }
+
+  /api/v1/health:
+    get:
+      tags: [Monitoring]
+      summary: Health of the server's dependencies
+      description: "Role: viewer. Checked every 15 seconds."
+      operationId: getHealth
+      responses:
+        "200":
+          description: Health.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Health" }
+
+  /api/v1/certificates:
+    get:
+      tags: [Monitoring]
+      summary: Loaded TLS certificates
+      description: "Role: viewer."
+      operationId: listCertificates
+      responses:
+        "200":
+          description: Certificates.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Certificates" }
+
+  /api/v1/certificates/reload:
+    post:
+      tags: [Monitoring]
+      summary: Re-read certificate files from disk
+      description: "Role: admin. If any file is invalid, nothing changes and the current certificates stay in use."
+      operationId: reloadCertificates
+      responses:
+        "200":
+          description: The reloaded certificates.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Certificates" }
+        "422": { $ref: "#/components/responses/Problem" }
+
+  /api/v1/directory:
+    get:
+      tags: [Directory]
+      summary: LDAP provisioning sync and shared roster groups
+      description: |
+        Role: viewer. The result of the last syncs and every group found.
+        Groups with more members than `shared_group_max_size` are not turned
+        into shared rosters.
+      operationId: getDirectory
+      responses:
+        "200":
+          description: Directory status.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Directory" }
+
+  /api/v1/directory/sync:
+    post:
+      tags: [Directory]
+      summary: Sync with the directory now
+      description: |
+        Role: operator. Starts a sync in the background; poll
+        `GET /api/v1/directory` for the result. A full sync also finds deleted
+        accounts; an incremental one only entries changed since the last sync.
+        Recorded in the audit log as `directory.sync`.
+      operationId: syncDirectory
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                full: { type: boolean, default: false }
+      responses:
+        "202": { description: Sync started. }
+        "409": { $ref: "#/components/responses/Problem" }
+
+  /api/v1/federation:
+    get:
+      tags: [Federation]
+      summary: Server-to-server connections and policy
+      description: |
+        Role: viewer. Every connection to or from another server, the policy
+        in force, and failure counters. A `version` TLS failure means a server
+        that does not support TLS 1.3 tried to connect, or was dialled.
+      operationId: getFederation
+      responses:
+        "200":
+          description: Federation status.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Federation" }
+
+  /api/v1/federation/links/{id}/disconnect:
+    post:
+      tags: [Federation]
+      summary: Close a server-to-server connection
+      description: |
+        Role: operator. The stream ends with `<policy-violation/>`. The remote
+        server may connect again; block its domain in the configuration to
+        keep it out. Recorded in the audit log as `federation.disconnect`.
+      operationId: disconnectLink
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "204": { description: Disconnected. }
+        "404": { $ref: "#/components/responses/Problem" }
+
+  /api/v1/rooms:
+    get:
+      tags: [Group chat]
+      summary: Every group chat room
+      description: |
+        Role: viewer. Persistent rooms, and temporary rooms while someone is
+        in them, on every `conference.<domain>` service.
+      operationId: listRooms
+      responses:
+        "200":
+          description: The rooms.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Rooms" }
+
+  /api/v1/rooms/{jid}:
+    parameters:
+      - name: jid
+        in: path
+        required: true
+        description: The room's address, e.g. `lounge@conference.example.com`.
+        schema: { type: string }
+    get:
+      tags: [Group chat]
+      summary: One room, with its occupants and configuration
+      description: "Role: viewer. The room password is never returned; `has_password` says whether there is one."
+      operationId: getRoom
+      responses:
+        "200":
+          description: The room.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Room" }
+        "404": { $ref: "#/components/responses/Problem" }
+    delete:
+      tags: [Group chat]
+      summary: Destroy a room
+      description: |
+        Role: operator. Occupants are told the room is gone, with the reason,
+        and a persistent room is deleted with its affiliations. Anyone may
+        create a room of the same name later. Recorded in the audit log as
+        `muc.destroy`.
+      operationId: destroyRoom
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Reason" }
+      responses:
+        "204": { description: Destroyed. }
+        "404": { $ref: "#/components/responses/Problem" }
+
+  /api/v1/rooms/{jid}/occupants/{nick}/kick:
+    post:
+      tags: [Group chat]
+      summary: Kick an occupant
+      description: |
+        Role: operator. Every session of the occupant leaves the room (status
+        307). They may rejoin; to keep them out, ban them from a client as a
+        room owner. Recorded in the audit log as `muc.kick`.
+      operationId: kickOccupant
+      parameters:
+        - { name: jid, in: path, required: true, schema: { type: string } }
+        - { name: nick, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Reason" }
+      responses:
+        "204": { description: Kicked. }
+        "404": { $ref: "#/components/responses/Problem" }
+
+  /api/v1/sessions:
+    get:
+      tags: [Moderation]
+      summary: Client sessions
+      description: |
+        Role: viewer. Every bound client session, including those waiting to
+        be resumed after a dropped connection (state `waiting`), and web
+        client sessions relayed to other servers (transport `relay`).
+      operationId: listSessions
+      parameters:
+        - { name: q, in: query, required: false, schema: { type: string }, description: "Filter by address or IP (substring)." }
+      responses:
+        "200":
+          description: The sessions.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Sessions" }
+
+  /api/v1/sessions/{jid}:
+    delete:
+      tags: [Moderation]
+      summary: End a session
+      description: |
+        Role: operator. Ends one session (it cannot be resumed). The client may
+        sign in again. Recorded in the audit log as `session.kick`.
+      operationId: kickSession
+      parameters:
+        - { name: jid, in: path, required: true, schema: { type: string }, description: The full JID. }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Reason" }
+      responses:
+        "204": { description: Ended. }
+        "404": { $ref: "#/components/responses/Problem" }
+
+  /api/v1/users/{jid}/sign-out:
+    post:
+      tags: [Moderation]
+      summary: Sign a user out everywhere
+      description: |
+        Role: operator. Ends every session of the account and revokes its
+        FAST tokens, so each client must sign in with the password again.
+        Recorded in the audit log as `user.sign_out`.
+      operationId: signOutUser
+      parameters:
+        - { name: jid, in: path, required: true, schema: { type: string }, description: The bare JID. }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Reason" }
+      responses:
+        "200":
+          description: Signed out.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [sessions_ended]
+                properties:
+                  sessions_ended: { type: integer }
+        "400": { $ref: "#/components/responses/Problem" }
+
+  /api/v1/bans:
+    get:
+      tags: [Moderation]
+      summary: Bans
+      description: "Role: viewer. Active bans; with `expired=true`, expired ones too."
+      operationId: listBans
+      parameters:
+        - { name: expired, in: query, required: false, schema: { type: boolean } }
+      responses:
+        "200":
+          description: The bans.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [bans]
+                properties:
+                  bans: { type: array, items: { $ref: "#/components/schemas/Ban" } }
+    post:
+      tags: [Moderation]
+      summary: Add a ban
+      description: |
+        Role: operator. An `ip` ban refuses client and server connections from
+        an address or CIDR prefix; an `account` ban refuses logins to a local
+        account. Sessions the ban covers end at once. A ban that would cover
+        the caller's own address is refused. Recorded as `ban.add`.
+      operationId: addBan
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind, target]
+              properties:
+                kind: { type: string, enum: [ip, account] }
+                target: { type: string, example: 203.0.113.0/24 }
+                reason: { type: string, maxLength: 500 }
+                duration: { type: string, description: "How long, such as 30m or 24h; omit for a permanent ban.", example: 24h }
+      responses:
+        "201":
+          description: The ban.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Ban" }
+        "400": { $ref: "#/components/responses/Problem" }
+
+  /api/v1/bans/{id}:
+    delete:
+      tags: [Moderation]
+      summary: Lift a ban
+      description: "Role: operator. Recorded as `ban.remove`."
+      operationId: removeBan
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Reason" }
+      responses:
+        "204": { description: Lifted. }
+        "404": { $ref: "#/components/responses/Problem" }
+
+  /api/v1/reports:
+    get:
+      tags: [Moderation]
+      summary: Abuse and spam reports
+      description: |
+        Role: operator. Reports users filed when blocking someone (XEP-0377),
+        newest first, with the reported messages from the reporter's archive.
+        Open reports only, unless `state=all`.
+      operationId: listReports
+      parameters:
+        - { name: state, in: query, required: false, schema: { type: string, enum: [open, all] } }
+      responses:
+        "200":
+          description: The reports.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [reports]
+                properties:
+                  reports: { type: array, items: { $ref: "#/components/schemas/Report" } }
+
+  /api/v1/reports/{id}/resolve:
+    post:
+      tags: [Moderation]
+      summary: Resolve a report
+      description: "Role: operator. Marks the report handled. Recorded as `report.resolve`."
+      operationId: resolveReport
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "204": { description: Resolved. }
+        "404": { $ref: "#/components/responses/Problem" }
+
+  /api/v1/broadcast:
+    post:
+      tags: [Moderation]
+      summary: Send an announcement
+      description: |
+        Role: operator. Sends a message from the server's domain to every
+        available session. Recorded as `broadcast`.
+      operationId: broadcast
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [text]
+              properties:
+                text: { type: string, maxLength: 4000 }
+      responses:
+        "200":
+          description: Sent.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [recipients]
+                properties:
+                  recipients: { type: integer }
+        "400": { $ref: "#/components/responses/Problem" }
+
+  /api/v1/ldap/test:
+    post:
+      tags: [Configuration]
+      summary: Test directory settings
+      description: |
+        Role: admin. Connects and performs the service bind. With a body, tests
+        the given `ldap` section (secrets follow the usual rules, so
+        `{"set": true}` uses the stored password); without one, tests the
+        active settings.
+      operationId: testLdap
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ldap: { type: object, description: "The `ldap` section of the configuration." }
+      responses:
+        "200":
+          description: The result (a failed connection is still a 200).
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, duration_ms]
+                properties:
+                  ok: { type: boolean }
+                  duration_ms: { type: integer }
+                  error: { type: string }
+
+components:
+  securitySchemes:
+    session:
+      type: apiKey
+      in: cookie
+      name: __Host-xmppd_admin
+    bearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    IfMatch:
+      name: If-Match
+      in: header
+      required: true
+      description: The ETag of the version being replaced, e.g. `"12"`.
+      schema: { type: string }
+    VersionId:
+      name: id
+      in: path
+      required: true
+      schema: { type: integer, format: int64 }
+    Limit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+    Before:
+      name: before
+      in: query
+      description: Return items with a smaller id than this (the last id of the previous page).
+      schema: { type: integer, format: int64 }
+
+  headers:
+    ETag:
+      description: The configuration version, quoted.
+      schema: { type: string }
+
+  responses:
+    Problem:
+      description: An error.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+
+  schemas:
+    Problem:
+      type: object
+      required: [status, title]
+      properties:
+        status: { type: integer }
+        title: { type: string }
+        detail: { type: string }
+        errors:
+          type: array
+          items: { $ref: "#/components/schemas/FieldError" }
+
+    FieldError:
+      type: object
+      required: [message]
+      properties:
+        path: { type: string, description: "Configuration path, e.g. `limits.c2s_stanza_rate`." }
+        message: { type: string }
+
+    Role:
+      type: string
+      enum: [viewer, operator, admin]
+
+    Me:
+      type: object
+      required: [subject, name, role]
+      properties:
+        subject: { type: string }
+        name: { type: string }
+        email: { type: string }
+        role: { $ref: "#/components/schemas/Role" }
+
+    RuntimeConfig:
+      type: object
+      description: The runtime configuration. Its full schema is served by GET /api/v1/config/schema.
+      additionalProperties: true
+
+    ConfigResponse:
+      type: object
+      required: [version, config, pending_restart]
+      properties:
+        version: { type: integer, format: int64 }
+        config: { $ref: "#/components/schemas/RuntimeConfig" }
+        pending_restart:
+          type: array
+          description: Restart-only settings whose active value differs from what the running process started with.
+          items: { type: string }
+
+    ConfigRequest:
+      type: object
+      required: [config]
+      properties:
+        config: { $ref: "#/components/schemas/RuntimeConfig" }
+        comment: { type: string, maxLength: 500 }
+
+    Change:
+      type: object
+      required: [path, old, new, restart]
+      properties:
+        path: { type: string }
+        old: { description: "Previous value; null if absent. Secrets show as (set), (not set) or (changed)." }
+        new: { description: "New value; null if absent." }
+        restart: { type: boolean, description: Applies only after a restart. }
+
+    Preview:
+      type: object
+      required: [changes, errors, pending_restart]
+      properties:
+        changes:
+          type: array
+          items: { $ref: "#/components/schemas/Change" }
+        errors:
+          type: array
+          items: { $ref: "#/components/schemas/FieldError" }
+        pending_restart:
+          type: array
+          items: { type: string }
+
+    VersionInfo:
+      type: object
+      required: [id, author, author_name, comment, based_on, created_at, active]
+      properties:
+        id: { type: integer, format: int64 }
+        author: { type: string, description: "OIDC subject, or cli / bootstrap." }
+        author_name: { type: string }
+        comment: { type: string }
+        based_on: { type: [integer, "null"], format: int64 }
+        created_at: { type: string, format: date-time }
+        active: { type: boolean }
+
+    VersionDetail:
+      allOf:
+        - $ref: "#/components/schemas/VersionInfo"
+        - type: object
+          required: [config, changes]
+          properties:
+            config: { $ref: "#/components/schemas/RuntimeConfig" }
+            changes:
+              type: array
+              items: { $ref: "#/components/schemas/Change" }
+
+    AuditEntry:
+      type: object
+      required: [id, at, actor, actor_name, action, target]
+      properties:
+        id: { type: integer, format: int64 }
+        at: { type: string, format: date-time }
+        actor: { type: string }
+        actor_name: { type: string }
+        ip: { type: string }
+        action: { type: string, description: "e.g. config.update, config.rollback, admin.login, admin.login_denied, certificates.reload" }
+        target: { type: string }
+        changes:
+          type: array
+          description: For configuration actions.
+          items: { $ref: "#/components/schemas/Change" }
+        details: { type: object, description: "For other actions." }
+
+    Latency:
+      type: object
+      description: A latency distribution in microseconds.
+      required: [count, mean_us, p50_us, p99_us, p999_us, max_us]
+      properties:
+        count: { type: integer }
+        mean_us: { type: number }
+        p50_us: { type: number }
+        p99_us: { type: number }
+        p999_us: { type: number }
+        max_us: { type: number }
+
+    Sample:
+      type: object
+      description: One second of activity.
+      required: [t, sessions, stanzas_per_sec, logins_per_sec, auth_failures_per_sec, dropped_per_sec, ingress, egress,
+        goroutines, heap_bytes, gc_per_sec, gc_pause_max_us, s2s_links, db_conns, db_conns_in_use, config_version]
+      properties:
+        t: { type: integer, description: Unix milliseconds at the end of the second. }
+        sessions: { type: integer }
+        stanzas_per_sec: { type: number }
+        logins_per_sec: { type: number }
+        auth_failures_per_sec: { type: number }
+        dropped_per_sec: { type: number }
+        ingress:
+          $ref: "#/components/schemas/Latency"
+          description: From reading a stanza to queuing it for its recipients.
+        egress:
+          $ref: "#/components/schemas/Latency"
+          description: From queuing a stanza to writing it to the socket.
+        goroutines: { type: integer }
+        heap_bytes: { type: integer }
+        gc_per_sec: { type: number }
+        gc_pause_max_us: { type: number }
+        s2s_links: { type: integer, description: Established server-to-server connections. }
+        db_conns: { type: integer }
+        db_conns_in_use: { type: integer }
+        config_version: { type: integer, format: int64 }
+
+    Stats:
+      type: object
+      required: [started_at, history, lifetime]
+      properties:
+        started_at: { type: string, format: date-time }
+        history:
+          type: array
+          items: { $ref: "#/components/schemas/Sample" }
+        lifetime:
+          type: object
+          required: [ingress, egress, logins, auth_failures, dropped]
+          properties:
+            ingress: { $ref: "#/components/schemas/Latency" }
+            egress: { $ref: "#/components/schemas/Latency" }
+            logins: { type: integer }
+            auth_failures: { type: integer }
+            dropped: { type: integer }
+
+    Check:
+      type: object
+      required: [name, status, detail]
+      properties:
+        name: { type: string }
+        status: { type: string, enum: [ok, warn, fail] }
+        detail: { type: string }
+
+    Health:
+      type: object
+      required: [status, checked_at, checks]
+      properties:
+        status: { type: string, enum: [ok, warn, fail] }
+        checked_at: { type: string, format: date-time }
+        checks:
+          type: array
+          items: { $ref: "#/components/schemas/Check" }
+
+    Certificate:
+      type: object
+      required: [names, issuer, not_after, file, days_left]
+      properties:
+        names: { type: array, items: { type: string } }
+        issuer: { type: string }
+        not_after: { type: string, format: date-time }
+        file: { type: string }
+        days_left: { type: integer }
+
+    Certificates:
+      type: object
+      required: [certificates]
+      properties:
+        certificates:
+          type: array
+          items: { $ref: "#/components/schemas/Certificate" }
+
+    Directory:
+      type: object
+      required: [configured, status, shared_group_max_size, sync_interval, groups]
+      properties:
+        configured: { type: boolean }
+        shared_group_max_size: { type: integer }
+        sync_interval: { type: string, example: 5m0s }
+        status:
+          type: object
+          properties:
+            last_sync: { type: string, format: date-time }
+            last_full: { type: string, format: date-time }
+            duration_ns: { type: integer }
+            last_error: { type: string }
+            last_error_at: { type: string, format: date-time }
+            users: { type: integer }
+            groups: { type: integer }
+            shared_groups: { type: integer }
+            oversized_groups: { type: array, items: { type: string } }
+            removed_last_sync: { type: integer }
+            running: { type: boolean }
+        groups:
+          type: array
+          items:
+            type: object
+            required: [name, dn, members, shared]
+            properties:
+              name: { type: string }
+              dn: { type: string }
+              members: { type: integer }
+              shared: { type: boolean }
+    Reason:
+      type: object
+      properties:
+        reason: { type: string, maxLength: 500 }
+    Sessions:
+      type: object
+      required: [sessions]
+      properties:
+        sessions:
+          type: array
+          items:
+            type: object
+            required: [jid, ip, transport, available, priority, state, stream_management, resumable, unacked, carbons, connected_for]
+            properties:
+              jid: { type: string }
+              ip: { type: string }
+              transport:
+                type: string
+                enum: [tcp, websocket, relay]
+                description: |
+                  `relay`: a web client session relayed to another server
+                  (chat_client.relay). Its jid is the user's address with the
+                  resource `relay-<id>`; ending it closes the relayed connection.
+              available: { type: boolean }
+              priority: { type: integer }
+              state: { type: string, enum: [active, inactive, waiting] }
+              stream_management: { type: boolean }
+              resumable: { type: boolean }
+              unacked: { type: integer }
+              carbons: { type: boolean }
+              connected_for: { type: string, example: 1h2m3s }
+              relay: { type: string, description: "Where a relayed session goes, e.g. example.org via xmpp.example.org:5222.", example: example.org }
+    Ban:
+      type: object
+      required: [id, kind, target, reason, by, created]
+      properties:
+        id: { type: integer }
+        kind: { type: string, enum: [ip, account] }
+        target: { type: string }
+        reason: { type: string }
+        by: { type: string }
+        created: { type: string, format: date-time }
+        expires: { type: string, format: date-time }
+    Report:
+      type: object
+      required: [id, reporter, reported, reason, messages, created]
+      properties:
+        id: { type: integer }
+        reporter: { type: string }
+        reported: { type: string }
+        reason: { type: string, enum: [spam, abuse, other] }
+        text: { type: string }
+        messages: { type: array, items: { type: string }, description: The reported stanzas as XML. }
+        created: { type: string, format: date-time }
+        resolved: { type: string, format: date-time }
+        resolved_by: { type: string }
+    Rooms:
+      type: object
+      required: [enabled, hosts, rooms]
+      properties:
+        enabled: { type: boolean }
+        hosts: { type: array, items: { type: string }, example: [conference.example.com] }
+        rooms:
+          type: array
+          items:
+            type: object
+            required: [jid, name, subject, occupants, public, persistent, members_only, has_password, created]
+            properties:
+              jid: { type: string }
+              name: { type: string }
+              subject: { type: string }
+              occupants: { type: integer }
+              public: { type: boolean }
+              persistent: { type: boolean }
+              members_only: { type: boolean }
+              has_password: { type: boolean }
+              created: { type: string, format: date-time }
+    Room:
+      type: object
+      required: [jid, config, subject, created, occupants, owners, members, banned, has_password]
+      properties:
+        jid: { type: string }
+        subject: { type: string }
+        created: { type: string, format: date-time }
+        has_password: { type: boolean }
+        owners: { type: array, items: { type: string } }
+        members: { type: integer, description: Members and admins. }
+        banned: { type: integer }
+        config:
+          type: object
+          properties:
+            name: { type: string }
+            description: { type: string }
+            public: { type: boolean }
+            persistent: { type: boolean }
+            members_only: { type: boolean }
+            moderated: { type: boolean }
+            whois: { type: string, enum: [moderators, anyone] }
+            max_occupants: { type: integer }
+            allow_invites: { type: boolean }
+            change_subject: { type: boolean }
+            allow_pm: { type: string, enum: [anyone, participants, moderators, none] }
+            history_length: { type: integer }
+        occupants:
+          type: array
+          items:
+            type: object
+            required: [nick, jid, role, affiliation, sessions]
+            properties:
+              nick: { type: string }
+              jid: { type: string, description: The occupant's real bare JID. }
+              role: { type: string, enum: [moderator, participant, visitor] }
+              affiliation: { type: string, enum: [owner, admin, member, none] }
+              sessions: { type: integer }
+    Federation:
+      type: object
+      required: [policy, listeners, summary, links]
+      properties:
+        policy:
+          type: object
+          required: [enabled, allow_domains, deny_domains, require_valid_certs, dialback_fallback, static_routes]
+          properties:
+            enabled: { type: boolean }
+            allow_domains: { type: array, items: { type: string } }
+            deny_domains: { type: array, items: { type: string } }
+            require_valid_certs: { type: array, items: { type: string } }
+            dialback_fallback: { type: boolean }
+            static_routes: { type: object, additionalProperties: { type: string } }
+        listeners:
+          type: object
+          description: The addresses the running process listens on (empty when disabled).
+          required: [s2s, s2s_direct_tls]
+          properties:
+            s2s: { type: string }
+            s2s_direct_tls: { type: string }
+        summary:
+          type: object
+          required: [links_in, links_out, connect_failures, dialback_verified, dialback_failures, tls_failures]
+          properties:
+            links_in: { type: integer }
+            links_out: { type: integer }
+            connect_failures: { type: integer }
+            dialback_verified: { type: integer }
+            dialback_failures: { type: integer }
+            tls_failures:
+              type: object
+              description: Counts by reason (version, certificate, other).
+              additionalProperties: { type: integer }
+        links:
+          type: array
+          items: { $ref: "#/components/schemas/Link" }
+
+    Link:
+      type: object
+      required: [id, direction, local, remote, domains, established, bidi, direct_tls, tls_version, cipher, cert_valid,
+        addr, since, last_active, stanzas_in, stanzas_out]
+      properties:
+        id: { type: string }
+        direction: { type: string, enum: [in, out] }
+        local: { type: string, description: Our domain on this stream. }
+        remote: { type: string, description: "The other server's domain (empty until it says)." }
+        domains:
+          type: array
+          description: Domain pairs authenticated on this stream and how.
+          items:
+            type: object
+            required: [local, remote, method]
+            properties:
+              local: { type: string }
+              remote: { type: string }
+              method: { type: string, enum: [certificate, dialback] }
+        established: { type: boolean, description: At least one domain pair is authenticated. }
+        bidi: { type: boolean, description: "Stanzas flow both ways on this stream (XEP-0288)." }
+        direct_tls: { type: boolean }
+        tls_version: { type: string }
+        cipher: { type: string }
+        cert_valid: { type: boolean, description: "The peer's certificate is trusted and names its domain." }
+        addr: { type: string, description: "The peer's IP address and port." }
+        since: { type: string, format: date-time }
+        last_active: { type: string, format: date-time }
+        stanzas_in: { type: integer }
+        stanzas_out: { type: integer }

@@ -2,9 +2,14 @@ package c2s
 
 import (
 	"context"
+	"slices"
+	"strings"
 	"time"
+	"xmppd/internal/vcard"
 
 	"xmppd/internal/jid"
+	"xmppd/internal/mam"
+	"xmppd/internal/relay"
 	"xmppd/internal/roster"
 	"xmppd/internal/stanza"
 	"xmppd/internal/xmlstream"
@@ -18,21 +23,29 @@ const (
 )
 
 // serverFeatures are advertised in disco#info on each served domain.
-var serverFeatures = []string{nsDiscoInfo, nsDiscoItems, nsPing}
+var serverFeatures = []string{nsDiscoInfo, nsDiscoItems, nsPing, vcard.NS, nsOffline, nsCarbons, nsBlocking}
 
 // --- presence ---
 
 // onBroadcastPresence handles presence without 'to' (RFC 6121 §4.2, §4.5).
-// Phase 5 adds the subscription-based fan-out to contacts. For now, presence
-// is shared between the user's own resources.
+// Presence goes to the user's other resources and to subscribed contacts.
 func (ss *session) onBroadcastPresence(st *stanza.Stanza) {
 	switch st.Type {
 	case "":
+		st = ss.srv.withAvatarHash(st, ss.jid.Bare())
 		ss.priority.Store(parsePriority(st))
 		ss.lastPresence.Store(st)
 		first := !ss.available.Swap(true)
-		ss.broadcastOwn(st)
+		ver := capsOf(st)
+		if prev := ss.capsVer.Swap(&ver); first || prev == nil || *prev != ver {
+			// The user's own PEP items for the new (or changed) client.
+			ss.srv.sendLastItems(ss.jid.Bare(), ss.jid, ver)
+		}
+		ss.broadcastOwn(st, true)
+		ss.presenceToContacts(st, first)
+		ss.deliverOffline()
 		if first {
+			ss.sendMOTD()
 			// Tell the new resource about the user's other available resources.
 			for _, r := range ss.srv.Router.Table.Resources(ss.jid) {
 				if o, ok := r.(*session); ok && o != ss && o.available.Load() {
@@ -45,17 +58,21 @@ func (ss *session) onBroadcastPresence(st *stanza.Stanza) {
 	case "unavailable":
 		if ss.available.Swap(false) {
 			ss.lastPresence.Store(nil)
-			ss.broadcastOwn(st)
+			ss.broadcastOwn(st, true)
+			ss.presenceToContacts(st, false)
+			ss.unavailableToDirected()
 		}
 	default:
 		// Subscription requests and probes without 'to' are meaningless; ignore.
 	}
 }
 
-// broadcastOwn sends presence from ss to the user's other available resources.
-func (ss *session) broadcastOwn(st *stanza.Stanza) {
+// broadcastOwn sends presence from ss to the user's other available
+// resources and, if self, back to ss: RFC 6121 §4.2.2 and §4.5.2 require
+// the echo, which tells the client its presence took effect.
+func (ss *session) broadcastOwn(st *stanza.Stanza, self bool) {
 	for _, r := range ss.srv.Router.Table.Resources(ss.jid) {
-		if r != ss && r.Available() {
+		if (r == ss && self) || (r != ss && r.Available()) {
 			r.Deliver(withTo(st, r.JID()))
 		}
 	}
@@ -79,10 +96,18 @@ func withTo(st *stanza.Stanza, to jid.JID) *stanza.Stanza {
 
 // Server handles stanzas to a served domain.
 func (srv *Server) Server(st *stanza.Stanza) {
-	if st.Name != "iq" || st.Type == "result" || st.Type == "error" {
+	if st.Name == "iq" && (st.Type == "result" || st.Type == "error") {
+		srv.capsResult(st) // answers to the server's own queries
+		return
+	}
+	if st.Name != "iq" {
 		return // messages and presence to the server are dropped
 	}
-	if st.To.Resource() != "" {
+	if srv.uploadHost(st.To.Domain()) && st.To.Resource() == "" {
+		srv.uploadIQ(st)
+		return
+	}
+	if st.To.Resource() != "" || !srv.servesDomain(st.To.Domain()) {
 		srv.replyError(st, stanza.ServiceUnavailable)
 		return
 	}
@@ -92,6 +117,14 @@ func (srv *Server) Server(st *stanza.Stanza) {
 	}
 	switch {
 	case child.Space == nsDiscoInfo && st.Type == "get":
+		if n := child.Attr("node"); n == nsCommands || strings.HasPrefix(n, nsAdmin+"#") {
+			q := xmlstream.NewElement(nsDiscoInfo, "query", "node", n).Add(
+				xmlstream.NewElement(nsDiscoInfo, "identity", "category", "automation", "type", pick(n == nsCommands, "command-list", "command-node")),
+				xmlstream.NewElement(nsDiscoInfo, "feature", "var", nsCommands),
+				xmlstream.NewElement(nsDiscoInfo, "feature", "var", nsDataForms))
+			srv.Router.DeliverTo(st.From, stanza.IQResult(st, st.To, q))
+			return
+		}
 		if child.Attr("node") != "" {
 			srv.replyError(st, stanza.ItemNotFound)
 			return
@@ -101,13 +134,37 @@ func (srv *Server) Server(st *stanza.Stanza) {
 		for _, f := range serverFeatures {
 			q.Add(xmlstream.NewElement(nsDiscoInfo, "feature", "var", f))
 		}
+		srv.serverInfo(q)
 		srv.Router.DeliverTo(st.From, stanza.IQResult(st, st.To, q))
+	case child.Space == nsDiscoItems && st.Type == "get" && child.Attr("node") == nsCommands:
+		srv.Router.DeliverTo(st.From, stanza.IQResult(st, st.To, srv.commandItems(st)))
+	case child.Space == nsCommands:
+		srv.commandIQ(st, child)
 	case child.Space == nsDiscoItems && st.Type == "get":
-		srv.Router.DeliverTo(st.From, stanza.IQResult(st, st.To, xmlstream.NewElement(nsDiscoItems, "query")))
+		q := xmlstream.NewElement(nsDiscoItems, "query")
+		if it := srv.uploadItem(st.To.Domain()); it != nil {
+			q.Add(it)
+		}
+		if m := srv.Config.Load().MUC; m.Enabled && srv.MUC != nil {
+			q.Add(xmlstream.NewElement(nsDiscoItems, "item", "jid", m.Host(st.To.Domain()), "name", "Group chat"))
+		}
+		if srv.Components != nil {
+			// Connected components under this domain (only they can answer disco#info).
+			ds := srv.Components.Connected()
+			slices.Sort(ds)
+			for _, d := range ds {
+				if strings.HasSuffix(d, "."+st.To.Domain()) {
+					q.Add(xmlstream.NewElement(nsDiscoItems, "item", "jid", d))
+				}
+			}
+		}
+		srv.Router.DeliverTo(st.From, stanza.IQResult(st, st.To, q))
 	case child.Space == nsPing && st.Type == "get":
 		srv.Router.DeliverTo(st.From, stanza.IQResult(st, st.To, nil))
 	case child.Space == nsSession && st.Type == "set":
 		srv.Router.DeliverTo(st.From, stanza.IQResult(st, st.To, nil))
+	case child.Space == relay.NS && srv.Relay != nil:
+		srv.relayTicket(st, child)
 	default:
 		_ = e
 		srv.replyError(st, stanza.ServiceUnavailable)
@@ -117,11 +174,14 @@ func (srv *Server) Server(st *stanza.Stanza) {
 // Account handles iq and presence addressed to a local user's bare JID.
 func (srv *Server) Account(st *stanza.Stanza) {
 	if st.Name == "presence" {
-		// Subscription handling and probes arrive in phase 5.
-		srv.Log.Debug("ignoring presence to account", "type", st.Type, "from", st.From.String(), "to", st.To.String())
+		srv.inboundPresence(st)
 		return
 	}
-	if st.Name != "iq" || st.Type == "result" || st.Type == "error" {
+	if st.Name != "iq" {
+		return
+	}
+	if st.Type == "result" || st.Type == "error" {
+		srv.pushReply(st) // answers to notifications sent on the user's behalf
 		return
 	}
 	owner := st.From.Bare().Equal(st.To.Bare())
@@ -134,14 +194,32 @@ func (srv *Server) Account(st *stanza.Stanza) {
 		srv.rosterIQ(st, child)
 	case child.Space == nsSession && owner && st.Type == "set":
 		srv.Router.DeliverTo(st.From, stanza.IQResult(st, jid.JID{}, nil))
+	case child.Space == nsBlocking && owner:
+		srv.blockingIQ(st, child)
+	case child.Space == nsCarbons && owner:
+		srv.carbonsIQ(st, child)
+	case child.Space == vcard.NS:
+		srv.vcardIQ(st, child, owner)
 	case child.Space == nsPing && owner && st.Type == "get":
 		srv.Router.DeliverTo(st.From, stanza.IQResult(st, st.To, nil))
 	case child.Space == nsDiscoInfo && st.Type == "get" && child.Attr("node") == "":
 		q := xmlstream.NewElement(nsDiscoInfo, "query").
 			Add(xmlstream.NewElement(nsDiscoInfo, "identity", "category", "account", "type", "registered"))
+		pepDisco(q)
+		for _, f := range append([]string{featureBookmarks, nsPEPVCardConversion, nsPush, mam.NSSID}, mam.Features...) {
+			q.Add(xmlstream.NewElement(nsDiscoInfo, "feature", "var", f))
+		}
 		srv.Router.DeliverTo(st.From, stanza.IQResult(st, st.To, q))
-	case child.Space == nsDiscoItems && st.Type == "get":
-		srv.Router.DeliverTo(st.From, stanza.IQResult(st, st.To, xmlstream.NewElement(nsDiscoItems, "query")))
+	case child.Space == nsDiscoItems && st.Type == "get" && child.Attr("node") == "":
+		srv.Router.DeliverTo(st.From, stanza.IQResult(st, st.To, srv.pepDiscoItems(st)))
+	case child.Space == nsPubSub || child.Space == nsPubSubOwner:
+		srv.pepIQ(st, child, owner)
+	case child.Space == mam.NS && owner:
+		srv.mamIQ(st, child)
+	case child.Space == nsPush && owner:
+		srv.pushIQ(st, child)
+	case child.Space == nsPrivate && owner:
+		srv.privateIQ(st, child)
 	default:
 		srv.replyError(st, stanza.ServiceUnavailable)
 	}
@@ -208,6 +286,11 @@ func (srv *Server) rosterIQ(st *stanza.Stanza, q *xmlstream.Element) {
 		var pushed roster.Item
 		switch sub := it.Attr("subscription"); sub {
 		case "remove":
+			old, _, _ := srv.Roster.Item(ctx, owner, contactStr)
+			if old.Shared {
+				srv.replyError(st, stanza.NotAllowed)
+				return
+			}
 			if ok, err := srv.Roster.Remove(ctx, owner, contactStr); err != nil {
 				srv.Log.Error("roster remove", "err", err)
 				srv.replyError(st, stanza.InternalServerError)
@@ -217,6 +300,21 @@ func (srv *Server) rosterIQ(st *stanza.Stanza, q *xmlstream.Element) {
 				return
 			}
 			pushed = roster.Item{JID: contactStr, Subscription: "remove"}
+			// RFC 6121 §2.5.2: cancel the subscriptions in both directions.
+			user := st.To.Bare()
+			if old.HasTo() || old.Ask != "" {
+				srv.Router.Route(presence("unsubscribe", user, contact.Bare()))
+			}
+			if old.HasFrom() {
+				srv.Router.Route(presence("unsubscribed", user, contact.Bare()))
+				// §3.2.2: the contact stops seeing the user, so tell it the user is offline.
+				for _, r := range srv.Router.Table.Resources(user) {
+					if r.Available() {
+						srv.Router.Route(presence("unavailable", r.JID(), contact.Bare()))
+					}
+				}
+			}
+			srv.Roster.RemovePending(ctx, owner, contactStr)
 		case "", "none", "to", "from", "both":
 			// Clients cannot set subscription state; the attribute is ignored (RFC 6121 §2.1.2.5).
 			var groups []string
