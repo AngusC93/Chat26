@@ -4,8 +4,8 @@
     "listeners": {
       "c2s": "127.0.0.1:5222",
       "c2s_direct_tls": "127.0.0.1:5223",
-      "s2s": "",
-      "s2s_direct_tls": "",
+      "s2s": "127.0.0.1:5269",
+      "s2s_direct_tls": "127.0.0.1:5270",
       "https": "127.0.0.1:5443"
     }
   },
@@ -13,7 +13,7 @@
     "certificates": [
       {"cert_file": "deploy/dev/certs/xmpp.crt", "key_file": "deploy/dev/certs/xmpp.key"}
     ],
-    "extra_roots_file": ""
+    "extra_roots_file": "deploy/dev/peer/ca.crt"
   },
   "limits": {
     "max_stanza_bytes_c2s": 262144,
@@ -25,12 +25,13 @@
     "login_rate_per_ip": 5
   },
   "federation": {
-    "enabled": false,
+    "enabled": true,
     "allow_domains": null,
     "deny_domains": null,
     "require_valid_certs": null,
     "dialback_fallback": true,
-    "idle_timeout": "10m0s"
+    "idle_timeout": "10m0s",
+    "static_routes": {"prosody.test": "127.0.0.1:5369"}
   },
   "file_transfer": {
     "enabled": true,

@@ -8,7 +8,8 @@ A low-latency XMPP server in Go, targeting [XEP-0479](https://xmpp.org/extension
 - Stanzas are forwarded without re-serialization: about 2 µs p50 and 30 µs p99 from receiving a stanza to queuing it
   (1,600 msg/s through the real binary, with configuration being changed during the run).
 
-Status: phases 1–3 of 7 are done (foundations; client connections, LDAP login, routing, roster; admin API and console).
+Status: phases 1–4 of 7 are done (foundations; client connections, LDAP login, routing, roster; admin API and
+console; federation).
 See [docs/compliance.md](docs/compliance.md) for per-specification status.
 
 ## Development
@@ -36,6 +37,9 @@ needs to trust the dev CA, `deploy/dev/certs/ca.crt`, for `localhost:8443` and D
 - **Settings**: every runtime setting, with help text, validation, and a review of the changes before saving.
   Most settings apply immediately; those marked with the restart icon apply after a restart. Secrets
   (the LDAP bind password) are write-only. "Test connection" checks LDAP settings before you save them.
+- **Federation**: connections to other servers (direction, how each was authenticated, TLS details, traffic),
+  the policy in force, and servers refused for lacking TLS 1.3 or a valid certificate. Operators can disconnect a
+  server; the policy itself (allowed, blocked, certificate requirements, static routes) is under Settings.
 - **History**: every saved version with what changed, and roll back to any of them.
 - **Audit**: who changed what, sign-ins, and refused sign-ins.
 
@@ -50,6 +54,26 @@ imported version at once:
 go run ./cmd/xmppd -config deploy/dev/xmppd.toml config export -redact > cfg.json
 go run ./cmd/xmppd -config deploy/dev/xmppd.toml config import -f cfg.json -comment "from file"
 ```
+
+### Federation
+
+Server-to-server connections use TLS 1.3 only (STARTTLS on 5269, Direct TLS on 5270). A server is
+authenticated by its certificate (SASL EXTERNAL); one whose certificate does not verify is checked by
+dialback instead, unless `federation.require_valid_certs` names it or `federation.dialback_fallback` is off.
+Connections are reused in both directions and stay open until `federation.idle_timeout`. Remote servers are
+found through `_xmpps-server` / `_xmpp-server` SRV records (cached for their TTL), or
+`federation.static_routes`.
+
+The dev stack includes a Prosody peer serving `prosody.test` (user `pat` / `pat-dev-pw`):
+
+```sh
+make dev-federation        # start Prosody (also runs make dev-up)
+make dev-run               # in another terminal
+make dev-federation-smoke  # alice@localhost and pat@prosody.test exchange messages
+```
+
+Run `make dev-init` once more first if your dev database predates federation: the dev runtime config adds the
+s2s listeners, the static route to Prosody and Prosody's CA.
 
 ### Load testing
 

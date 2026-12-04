@@ -26,6 +26,7 @@ import (
 	"xmppd/internal/c2s"
 	"xmppd/internal/certs"
 	"xmppd/internal/config"
+	"xmppd/internal/s2s"
 	"xmppd/internal/storage"
 )
 
@@ -120,10 +121,13 @@ func serve(ctx context.Context, boot *config.Bootstrap, pool *pgxpool.Pool, stor
 			slog.Warn("no certificate covers domain; clients will reject the connection", "domain", d)
 		}
 	}
-	reloadCertsOnHUP(ctx, cs)
 
 	authn := &auth.LDAP{Config: holder, Secrets: sealer}
 	srv := c2s.New(holder, cs, authn, storage.NewRosterStore(pool), slog.Default())
+	fed, err := s2s.New(holder, cs, srv.Router, slog.Default())
+	if err != nil {
+		return fmt.Errorf("federation: %w", err)
+	}
 
 	holder.OnChange(func(old, cur *config.Snapshot) {
 		var paths []string
@@ -146,16 +150,19 @@ func serve(ctx context.Context, boot *config.Bootstrap, pool *pgxpool.Pool, stor
 		}
 	}, func(err error) { slog.Warn("configuration watch interrupted; reconnecting", "err", err) })
 
+	reloadCertsOnHUP(ctx, cs, fed)
+
 	stats := admin.NewCollector(admin.Sources{
 		Ingress: &srv.Metrics.Ingress, Egress: &srv.Metrics.Egress, Sessions: &srv.Metrics.Sessions,
 		Logins: &srv.Metrics.Logins, AuthFailures: &srv.Metrics.Failures, Dropped: &srv.Router.Dropped,
+		Federation: &fed.Metrics,
 	}, holder, pool, admin.DefaultChecks(pool, authn, cs, holder))
 	go stats.Run(ctx)
 
 	adm, err := admin.New(ctx, admin.Options{
 		Boot: boot, Config: holder, Store: store, Audit: storage.NewAuditStore(pool),
 		Sessions: storage.NewAdminSessionStore(pool), Sealer: sealer, Pool: pool, Certs: cs, LDAP: authn,
-		Stats: stats, Log: slog.Default(), UI: ui.FS(),
+		Federation: fed, Stats: stats, Log: slog.Default(), UI: ui.FS(),
 	})
 	if err != nil {
 		return err
@@ -163,19 +170,24 @@ func serve(ctx context.Context, boot *config.Bootstrap, pool *pgxpool.Pool, stor
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	errc := make(chan error, 2)
-	go func() { errc <- adm.ListenAndServe(ctx) }()
-	go func() { errc <- srv.ListenAndServe(ctx) }()
+	services := []func(context.Context) error{adm.ListenAndServe, srv.ListenAndServe, fed.ListenAndServe}
+	errc := make(chan error, len(services))
+	for _, run := range services {
+		go func() { errc <- run(ctx) }()
+	}
 	err = <-errc
-	cancel() // one stopped: stop the other
-	if err2 := <-errc; err == nil {
-		err = err2
+	cancel() // one stopped: stop the others
+	for range len(services) - 1 {
+		if err2 := <-errc; err == nil {
+			err = err2
+		}
 	}
 	return err
 }
 
-// reloadCertsOnHUP re-reads certificate files on SIGHUP.
-func reloadCertsOnHUP(ctx context.Context, cs *certs.Store) {
+// reloadCertsOnHUP re-reads certificate files, and the CAs trusted for
+// federation, on SIGHUP.
+func reloadCertsOnHUP(ctx context.Context, cs *certs.Store, fed *s2s.Server) {
 	ch := make(chan os.Signal, 1)
 	signal.Notify(ch, syscall.SIGHUP)
 	go func() {
@@ -188,6 +200,9 @@ func reloadCertsOnHUP(ctx context.Context, cs *certs.Store) {
 					slog.Error("certificate reload failed; keeping current certificates", "err", err)
 				} else {
 					slog.Info("certificates reloaded")
+				}
+				if err := fed.ReloadTrust(); err != nil {
+					slog.Error("reloading the CAs trusted for federation failed; keeping the current ones", "err", err)
 				}
 			}
 		}

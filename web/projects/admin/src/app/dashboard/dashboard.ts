@@ -89,6 +89,7 @@ import { Stats } from '../stats';
           <dt>Memory (heap)</dt><dd>{{ bytes(latest()?.heap_bytes) }}</dd>
           <dt>Goroutines</dt><dd>{{ count(latest()?.goroutines) }}</dd>
           <dt>Garbage collection</dt><dd>{{ gcText() }}</dd>
+          <dt>Server connections</dt><dd><a routerLink="/federation">{{ latest()?.s2s_links ?? '–' }}</a></dd>
           <dt>Database connections</dt><dd>{{ latest()?.db_conns_in_use ?? '–' }} busy of {{ latest()?.db_conns ?? '–' }}</dd>
         </dl>
       </div>

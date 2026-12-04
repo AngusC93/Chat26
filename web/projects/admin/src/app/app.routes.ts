@@ -2,6 +2,7 @@ import { Routes } from '@angular/router';
 
 export const routes: Routes = [
   { path: '', title: 'Dashboard', loadComponent: () => import('./dashboard/dashboard').then((m) => m.Dashboard) },
+  { path: 'federation', title: 'Federation', loadComponent: () => import('./federation/federation').then((m) => m.Federation) },
   {
     path: 'config',
     title: 'Settings',

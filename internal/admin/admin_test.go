@@ -31,6 +31,7 @@ import (
 
 	"xmppd/internal/config"
 	"xmppd/internal/obs"
+	"xmppd/internal/s2s"
 	"xmppd/internal/storage"
 )
 
@@ -137,6 +138,7 @@ type harness struct {
 	ts     *httptest.Server
 	holder *config.Holder
 	sealer *config.Sealer
+	fed    *fakeFederation
 	src    Sources
 	ins    struct {
 		in, eg       obs.Histogram
@@ -179,6 +181,33 @@ func testPool(t *testing.T) *pgxpool.Pool {
 	return pool
 }
 
+type fakeFederation struct {
+	mu    sync.Mutex
+	links []s2s.Link
+}
+
+func (f *fakeFederation) Links() []s2s.Link {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]s2s.Link{}, f.links...)
+}
+
+func (f *fakeFederation) Disconnect(id string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i, l := range f.links {
+		if l.ID == id {
+			f.links = append(f.links[:i], f.links[i+1:]...)
+			return true
+		}
+	}
+	return false
+}
+
+func (f *fakeFederation) Summary() s2s.Summary {
+	return s2s.Summary{LinksIn: 1, TLSFailures: map[string]uint64{"version": 2, "certificate": 0, "other": 0}}
+}
+
 type fakeLDAP struct{ got config.LDAPConfig }
 
 func (f *fakeLDAP) TestConfig(_ context.Context, c config.LDAPConfig) error {
@@ -217,10 +246,13 @@ func newHarness(t *testing.T) *harness {
 			Scopes: []string{"openid", "groups"}, RoleClaim: "groups", CAFile: caFile, APIAudience: "xmppd-api"},
 		Roles: config.RoleMapBootstrap{Admin: []string{"admins"}, Operator: []string{"ops"}, Viewer: []string{"staff"}},
 	}}
+	h.fed = &fakeFederation{links: []s2s.Link{{ID: "l1", Direction: "in", Local: "example.com", Remote: "peer.example",
+		Domains: []s2s.LinkDomain{{Local: "example.com", Remote: "peer.example", Method: s2s.AuthDialback}}, Established: true}}}
 	h.srv, err = New(ctx, Options{Boot: boot, Config: h.holder, Store: store, Audit: storage.NewAuditStore(pool),
 		Sessions: storage.NewAdminSessionStore(pool), Sealer: h.sealer, Pool: pool, LDAP: &fakeLDAP{}, Stats: stats,
-		Log: testLogger(),
-		UI:  fstest.MapFS{"index.html": {Data: []byte(`<adm-root ngCspNonce="__CSP_NONCE__"></adm-root>`)}}})
+		Federation: h.fed,
+		Log:        testLogger(),
+		UI:         fstest.MapFS{"index.html": {Data: []byte(`<adm-root ngCspNonce="__CSP_NONCE__"></adm-root>`)}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -438,6 +470,35 @@ func TestAdminRoles(t *testing.T) {
 	anon := &http.Client{Transport: h.ts.Client().Transport}
 	if r := h.do(anon, "GET", "/api/v1/config", ""); r.Status != 401 {
 		t.Fatalf("anonymous: %d", r.Status)
+	}
+}
+
+func TestAdminFederation(t *testing.T) {
+	h := newHarness(t)
+	viewer := h.browser(map[string]any{"sub": "v", "groups": []string{"staff"}})
+	r := h.do(viewer, "GET", "/api/v1/federation", "")
+	if r.Status != 200 || !strings.Contains(r.Raw, `"remote":"peer.example"`) || !strings.Contains(r.Raw, `"version":2`) {
+		t.Fatalf("get: %d %s", r.Status, r.Raw)
+	}
+	if !strings.Contains(r.Raw, `"deny_domains":[]`) || !strings.Contains(r.Raw, `"static_routes":{}`) {
+		t.Fatalf("policy lists must be empty arrays, not null: %s", r.Raw)
+	}
+	if r := h.do(viewer, "POST", "/api/v1/federation/links/l1/disconnect", "", csrf...); r.Status != 403 {
+		t.Fatalf("viewer disconnect: %d", r.Status)
+	}
+	op := h.browser(map[string]any{"sub": "o", "name": "Olive", "groups": []string{"ops"}})
+	if r := h.do(op, "POST", "/api/v1/federation/links/l1/disconnect", ""); r.Status != 403 {
+		t.Fatalf("disconnect without the CSRF header: %d", r.Status)
+	}
+	if r := h.do(op, "POST", "/api/v1/federation/links/l1/disconnect", "", csrf...); r.Status != 204 {
+		t.Fatalf("operator disconnect: %d %s", r.Status, r.Raw)
+	}
+	if r := h.do(op, "POST", "/api/v1/federation/links/l1/disconnect", "", csrf...); r.Status != 404 {
+		t.Fatalf("second disconnect: %d", r.Status)
+	}
+	r = h.do(op, "GET", "/api/v1/audit?action=federation.disconnect", "")
+	if !strings.Contains(r.Raw, `"target":"peer.example"`) || !strings.Contains(r.Raw, `"actor_name":"Olive"`) {
+		t.Fatalf("not audited: %s", r.Raw)
 	}
 }
 

@@ -13,6 +13,7 @@ const ACTIONS: Record<string, { label: string; icon: string }> = {
   'admin.logout': { label: 'Signed out', icon: 'logout' },
   'admin.login_denied': { label: 'Sign-in refused (no role)', icon: 'block' },
   'certificates.reload': { label: 'Reloaded certificates', icon: 'encrypted' },
+  'federation.disconnect': { label: 'Disconnected a server', icon: 'link_off' },
 };
 
 /** Who did what, newest first. */
@@ -28,6 +29,7 @@ const ACTIONS: Record<string, { label: string; icon: string }> = {
         <mat-button-toggle value="config.">Settings</mat-button-toggle>
         <mat-button-toggle value="admin.">Sign-ins</mat-button-toggle>
         <mat-button-toggle value="certificates.">Certificates</mat-button-toggle>
+        <mat-button-toggle value="federation.">Federation</mat-button-toggle>
       </mat-button-toggle-group>
     </div>
     @if (problem(); as p) {<div class="ds-card" role="alert"><strong>{{ p.title }}</strong> {{ p.detail }}</div>}

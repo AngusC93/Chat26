@@ -15,6 +15,7 @@ import (
 	"xmppd/internal/certs"
 	"xmppd/internal/config"
 	"xmppd/internal/obs"
+	"xmppd/internal/s2s"
 )
 
 // Sources are the hot-path instruments the collector reads. It only loads
@@ -25,6 +26,8 @@ type Sources struct {
 	Logins          *obs.Counter
 	AuthFailures    *obs.Counter
 	Dropped         *obs.Counter
+	// Federation is optional (nil when server-to-server is not running).
+	Federation *s2s.Metrics
 }
 
 // Latency is a latency distribution in microseconds.
@@ -53,14 +56,16 @@ type Sample struct {
 	// Ingress: from a stanza being read to it being queued for its recipients.
 	Ingress Latency `json:"ingress"`
 	// Egress: from a stanza being queued to it being written to the socket.
-	Egress        Latency `json:"egress"`
-	Goroutines    uint64  `json:"goroutines"`
-	HeapBytes     uint64  `json:"heap_bytes"`
-	GCPerSec      float64 `json:"gc_per_sec"`
-	GCPauseMaxUs  float64 `json:"gc_pause_max_us"`
-	DBConns       int32   `json:"db_conns"`
-	DBConnsInUse  int32   `json:"db_conns_in_use"`
-	ConfigVersion int64   `json:"config_version"`
+	Egress       Latency `json:"egress"`
+	Goroutines   uint64  `json:"goroutines"`
+	HeapBytes    uint64  `json:"heap_bytes"`
+	GCPerSec     float64 `json:"gc_per_sec"`
+	GCPauseMaxUs float64 `json:"gc_pause_max_us"`
+	// S2SLinks counts established server-to-server connections (both directions).
+	S2SLinks      int64 `json:"s2s_links"`
+	DBConns       int32 `json:"db_conns"`
+	DBConnsInUse  int32 `json:"db_conns_in_use"`
+	ConfigVersion int64 `json:"config_version"`
 }
 
 // Check is the result of one health check.
@@ -145,6 +150,9 @@ func (c *Collector) Run(ctx context.Context) {
 			s.AuthFailuresPerSec = float64(cur[1]-prev[1]) / secs
 			s.DroppedPerSec = float64(cur[2]-prev[2]) / secs
 			s.Goroutines, s.HeapBytes, s.GCPerSec, s.GCPauseMaxUs = gc.read(secs)
+			if f := c.src.Federation; f != nil {
+				s.S2SLinks = f.LinksIn.Value() + f.LinksOut.Value()
+			}
 			if c.pool != nil {
 				st := c.pool.Stat()
 				s.DBConns, s.DBConnsInUse = st.TotalConns(), st.AcquiredConns()
@@ -466,6 +474,22 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 		fmt.Sprintf("xmppd_delivery_dropped_total %d", src.Dropped.Value()))
 	summary("xmppd_ingress_latency_seconds", "From reading a stanza to queuing it for its recipients.", src.Ingress.Snapshot())
 	summary("xmppd_egress_latency_seconds", "From queuing a stanza to writing it to the socket.", src.Egress.Snapshot())
+	if f := src.Federation; f != nil {
+		metric("xmppd_s2s_links", "gauge", "Established server-to-server connections.",
+			fmt.Sprintf(`xmppd_s2s_links{direction="in"} %d`, f.LinksIn.Value()),
+			fmt.Sprintf(`xmppd_s2s_links{direction="out"} %d`, f.LinksOut.Value()))
+		metric("xmppd_s2s_tls_handshake_failures_total", "counter", "Server-to-server TLS failures; reason=version means the peer lacks TLS 1.3.",
+			fmt.Sprintf(`xmppd_s2s_tls_handshake_failures_total{reason="version"} %d`, f.TLSFailures.Version.Value()),
+			fmt.Sprintf(`xmppd_s2s_tls_handshake_failures_total{reason="certificate"} %d`, f.TLSFailures.Certificate.Value()),
+			fmt.Sprintf(`xmppd_s2s_tls_handshake_failures_total{reason="other"} %d`, f.TLSFailures.Other.Value()))
+		metric("xmppd_s2s_connect_failures_total", "counter", "Outgoing server connections that could not be established.",
+			fmt.Sprintf("xmppd_s2s_connect_failures_total %d", f.ConnectFailures.Value()))
+		metric("xmppd_s2s_dialback_total", "counter", "Dialback verifications of connecting servers.",
+			fmt.Sprintf(`xmppd_s2s_dialback_total{result="valid"} %d`, f.DialbackVerified.Value()),
+			fmt.Sprintf(`xmppd_s2s_dialback_total{result="failed"} %d`, f.DialbackFailures.Value()))
+		summary("xmppd_s2s_ingress_latency_seconds", "From reading a stanza from another server to queuing it.", f.Ingress.Snapshot())
+		summary("xmppd_s2s_egress_latency_seconds", "From queuing a stanza for another server to writing it.", f.Egress.Snapshot())
+	}
 	metric("xmppd_config_version", "gauge", "Active runtime configuration version.",
 		fmt.Sprintf("xmppd_config_version %d", s.Config.Load().Version))
 	if s.Certs != nil {
