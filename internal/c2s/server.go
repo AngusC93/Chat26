@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"hash/maphash"
 	"log/slog"
 	"net"
 	"net/http"
@@ -48,6 +49,7 @@ type Server struct {
 	NegotiationTimeout time.Duration
 
 	loginLimiter limits.PerIP
+	locks        ownerLocks
 	mu           sync.Mutex
 	all          map[*session]struct{} // every live session, for shutdown
 	wg           sync.WaitGroup
@@ -59,6 +61,7 @@ type Server struct {
 func New(cfg *config.Holder, cs *certs.Store, a auth.Authenticator, rs roster.Store, log *slog.Logger) *Server {
 	s := &Server{Config: cfg, Certs: cs, Auth: a, Roster: rs, Log: log, NegotiationTimeout: 60 * time.Second,
 		all: map[*session]struct{}{}}
+	s.locks.seed = maphash.MakeSeed()
 	s.Router = &router.Router{Table: router.NewTable(), Local: s, IsLocal: s.isLocal}
 	return s
 }
