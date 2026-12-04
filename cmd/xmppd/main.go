@@ -129,6 +129,7 @@ func serve(ctx context.Context, boot *config.Bootstrap, pool *pgxpool.Pool, stor
 	dir := &directory.Directory{}
 	srv := c2s.New(holder, cs, authn, roster.Merged{Store: storage.NewRosterStore(pool), Shared: dir}, slog.Default())
 	srv.UserData, srv.Directory, srv.OfflineStore = storage.NewUserDataStore(pool), dir, storage.NewOfflineStore(pool)
+	srv.PEP = storage.NewPEPStore(pool)
 	syncer := &directory.Syncer{Dir: dir, Source: authn, Config: holder, Log: slog.Default().With("component", "directory"),
 		OnChange: func(ch directory.Changes) {
 			for _, l := range ch.Removed {

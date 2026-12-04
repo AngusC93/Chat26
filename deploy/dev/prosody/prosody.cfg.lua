@@ -9,7 +9,7 @@ pidfile = "/var/run/prosody/prosody.pid"
 log = { { levels = { min = "info" }, to = "console" } }
 
 modules_enabled = {
-	"roster"; "saslauth"; "tls"; "dialback"; "disco"; "ping"; "carbons"; "s2s_bidi";
+	"roster"; "saslauth"; "tls"; "dialback"; "disco"; "ping"; "carbons"; "s2s_bidi"; "pep";
 }
 
 authentication = "internal_hashed"

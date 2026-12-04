@@ -28,9 +28,15 @@ var serverFeatures = []string{nsDiscoInfo, nsDiscoItems, nsPing, vcard.NS, nsOff
 func (ss *session) onBroadcastPresence(st *stanza.Stanza) {
 	switch st.Type {
 	case "":
+		st = ss.srv.withAvatarHash(st, ss.jid.Bare())
 		ss.priority.Store(parsePriority(st))
 		ss.lastPresence.Store(st)
 		first := !ss.available.Swap(true)
+		ver := capsOf(st)
+		if prev := ss.capsVer.Swap(&ver); first || prev == nil || *prev != ver {
+			// The user's own PEP items for the new (or changed) client.
+			ss.srv.sendLastItems(ss.jid.Bare(), ss.jid, ver)
+		}
 		ss.broadcastOwn(st, true)
 		ss.presenceToContacts(st, first)
 		ss.deliverOffline()
@@ -85,7 +91,11 @@ func withTo(st *stanza.Stanza, to jid.JID) *stanza.Stanza {
 
 // Server handles stanzas to a served domain.
 func (srv *Server) Server(st *stanza.Stanza) {
-	if st.Name != "iq" || st.Type == "result" || st.Type == "error" {
+	if st.Name == "iq" && (st.Type == "result" || st.Type == "error") {
+		srv.capsResult(st) // answers to the server's own queries
+		return
+	}
+	if st.Name != "iq" {
 		return // messages and presence to the server are dropped
 	}
 	if st.To.Resource() != "" {
@@ -150,9 +160,14 @@ func (srv *Server) Account(st *stanza.Stanza) {
 	case child.Space == nsDiscoInfo && st.Type == "get" && child.Attr("node") == "":
 		q := xmlstream.NewElement(nsDiscoInfo, "query").
 			Add(xmlstream.NewElement(nsDiscoInfo, "identity", "category", "account", "type", "registered"))
+		pepDisco(q)
 		srv.Router.DeliverTo(st.From, stanza.IQResult(st, st.To, q))
-	case child.Space == nsDiscoItems && st.Type == "get":
-		srv.Router.DeliverTo(st.From, stanza.IQResult(st, st.To, xmlstream.NewElement(nsDiscoItems, "query")))
+	case child.Space == nsDiscoItems && st.Type == "get" && child.Attr("node") == "":
+		srv.Router.DeliverTo(st.From, stanza.IQResult(st, st.To, srv.pepDiscoItems(st)))
+	case child.Space == nsPubSub || child.Space == nsPubSubOwner:
+		srv.pepIQ(st, child, owner)
+	case child.Space == nsPrivate && owner:
+		srv.privateIQ(st, child)
 	default:
 		srv.replyError(st, stanza.ServiceUnavailable)
 	}

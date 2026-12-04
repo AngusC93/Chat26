@@ -769,3 +769,54 @@ func TestFederatedSubscription(t *testing.T) {
 		t.Fatalf("unavailable on disconnect: %v", err)
 	}
 }
+
+// TestFederatedPEP: a PEP notification crosses federation, after the
+// publisher's server has asked the remote client for its caps over s2s.
+func TestFederatedPEP(t *testing.T) {
+	f := newFixture(t)
+	a := f.newNode(t, "a.example", nil, nil)
+	b := f.newNode(t, "b.example", nil, nil)
+	a.route(t, b, false)
+	b.route(t, a, false)
+	pres := func(from, typ string) func(*xmlstream.Element) bool {
+		return func(e *xmlstream.Element) bool {
+			return e.Local == "presence" && e.Attr("from") == from && e.Attr("type") == typ
+		}
+	}
+	alice := a.connect(t, "alice", "laptop")
+	bob := b.connect(t, "bob", "phone")
+	bob.Features = []string{"http://jabber.org/protocol/nick+notify"}
+	alice.Send(`<presence/>`)
+	bob.Send(`<presence>` + bob.Caps() + `</presence>`)
+	// Mutual subscription.
+	for _, step := range []struct {
+		from, to  *xmpptest.Client
+		bare, typ string
+	}{
+		{alice, bob, "bob@b.example", "subscribe"}, {bob, alice, "alice@a.example", "subscribed"},
+		{bob, alice, "alice@a.example", "subscribe"}, {alice, bob, "bob@b.example", "subscribed"},
+	} {
+		step.from.Send(`<presence to='` + step.bare + `' type='` + step.typ + `'/>`)
+		if _, err := step.to.Expect(pres(strings.Split(step.from.JID, "/")[0], step.typ)); err != nil {
+			t.Fatalf("%s: %v", step.typ, err)
+		}
+	}
+	// Bob's presence (with caps) now reaches alice's server.
+	bob.Send(`<presence>` + bob.Caps() + `</presence>`)
+	if _, err := alice.Expect(pres("bob@b.example/phone", "")); err != nil {
+		t.Fatal(err)
+	}
+	r, err := alice.IQ("set", "", "p", `<pubsub xmlns='http://jabber.org/protocol/pubsub'><publish node='http://jabber.org/protocol/nick'><item id='current'><nick xmlns='http://jabber.org/protocol/nick'>Al</nick></item></publish></pubsub>`)
+	if err != nil || r.Attr("type") != "result" {
+		t.Fatalf("publish: %v %v", r, err)
+	}
+	m, err := bob.Expect(func(e *xmlstream.Element) bool {
+		return e.Local == "message" && e.Attr("from") == "alice@a.example" && e.Child("http://jabber.org/protocol/pubsub#event", "event") != nil
+	})
+	if err != nil || !strings.Contains(m.String(), ">Al<") {
+		t.Fatalf("event: %v %v", m, err)
+	}
+	if bob.DiscoQueries == 0 {
+		t.Fatal("alice's server never asked for bob's caps")
+	}
+}
