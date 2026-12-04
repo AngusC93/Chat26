@@ -26,6 +26,7 @@ type Runtime struct {
 	Limits       LimitsConfig       `json:"limits" label:"Limits" help:"Size and rate limits that protect the server from abusive or buggy clients."`
 	Federation   FederationConfig   `json:"federation" label:"Federation" help:"Connections to other XMPP servers."`
 	FileTransfer FileTransferConfig `json:"file_transfer" label:"File transfer" help:"HTTP upload and peer-to-peer file transfer."`
+	MUC          MUCConfig          `json:"muc" label:"Group chat" help:"Multi-user chat rooms (XEP-0045)."`
 	LDAP         LDAPConfig         `json:"ldap" label:"LDAP" help:"The directory that holds every account. Users sign in with their directory password."`
 	MAM          MAMConfig          `json:"mam" label:"Message archive" help:"Server-side message history (XEP-0313)."`
 	Stream       StreamConfig       `json:"stream" label:"Sessions" help:"Stream management, fast reconnects and client state indication."`
@@ -103,6 +104,27 @@ type FileTransferConfig struct {
 	PublicURL    string   `json:"public_url" label:"Public URL" help:"https:// address clients use for uploads and downloads, e.g. https://chat.example.com. Empty: the first domain and the HTTPS listener's port."`
 }
 
+type MUCConfig struct {
+	Enabled bool `json:"enabled" label:"Group chat enabled" help:"When off, the rooms service stops answering; persistent rooms are kept."`
+	// Subdomain: rooms are room@<subdomain>.<domain> for each served domain.
+	Subdomain     string `json:"subdomain" reload:"restart" label:"Service name" help:"Rooms are addressed room@<name>.<domain>. Default conference. The TLS certificate must cover it for federation."`
+	RoomCreation  string `json:"room_creation" enum:"local,anyone,admins" label:"Who can create rooms" help:"local: users of this server. anyone: also users on other servers. admins: nobody over XMPP."`
+	MaxOccupants  int    `json:"max_occupants" label:"Max occupants per room" help:"Upper limit for every room; owners can set a lower one."`
+	HistoryLength int    `json:"history_length" label:"History on join" unit:"messages" help:"Recent messages sent to people as they join. At most 100."`
+	DefaultPublic bool   `json:"default_public" label:"New rooms are listed" help:"Whether new rooms appear in the room directory."`
+	// DefaultPersistent rooms survive their last occupant leaving.
+	DefaultPersistent bool `json:"default_persistent" label:"New rooms are persistent" help:"Persistent rooms remain after everyone leaves."`
+}
+
+// Host returns the MUC service domain for a served domain.
+func (m MUCConfig) Host(domain string) string {
+	sub := m.Subdomain
+	if sub == "" {
+		sub = "conference"
+	}
+	return sub + "." + domain
+}
+
 type LDAPConfig struct {
 	URLs         []string `json:"urls" label:"Server URLs" help:"ldaps://host:636, or ldap://host:389 with StartTLS. Tried in order."`
 	StartTLS     bool     `json:"start_tls" label:"StartTLS" help:"Required for ldap:// URLs."`
@@ -173,6 +195,8 @@ func Defaults(domain string) *Runtime {
 			Enabled: true, MaxFileBytes: 100 << 20, SlotTTL: Duration(5 * time.Minute),
 			StoragePath: "/var/lib/xmppd/upload",
 		},
+		MUC: MUCConfig{Enabled: true, Subdomain: "conference", RoomCreation: "local", MaxOccupants: 500,
+			HistoryLength: 20, DefaultPublic: true, DefaultPersistent: true},
 		LDAP: LDAPConfig{
 			UsernameAttr: "uid", MemberAttr: "member", GroupNameAttr: "cn",
 			SyncInterval: Duration(5 * time.Minute), SharedGroupMaxSize: 500,
@@ -298,6 +322,18 @@ func (r *Runtime) Validate() error {
 	}
 	if ld.ArchiveOnRemoval != "keep" && ld.ArchiveOnRemoval != "purge" {
 		add("ldap.archive_on_removal: must be keep or purge")
+	}
+
+	switch r.MUC.RoomCreation {
+	case "", "local", "anyone", "admins":
+	default:
+		add("muc.room_creation: must be local, anyone or admins")
+	}
+	if sub := r.MUC.Subdomain; sub != "" && (strings.ContainsAny(sub, "./@ ") || len(sub) > 63) {
+		add("muc.subdomain: must be a single DNS label")
+	}
+	if r.MUC.MaxOccupants < 0 || r.MUC.HistoryLength < 0 || r.MUC.HistoryLength > 100 {
+		add("muc: max_occupants must not be negative and history_length must be 0 to 100")
 	}
 
 	switch r.MAM.DefaultPolicy {

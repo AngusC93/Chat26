@@ -174,3 +174,14 @@ func TestFullQueueCountsDrop(t *testing.T) {
 		t.Fatal("drop not counted")
 	}
 }
+
+func TestPresenceErrorToFullJID(t *testing.T) {
+	r, l := setup()
+	bob := sess("bob@example.com/phone", 0, true)
+	r.Table.Bind(bob)
+	// For example a MUC join refusal (RFC 6121 §8.5.3.1: delivered).
+	r.Route(st("presence", "error", "room@muc.example.com/nick", "bob@example.com/phone"))
+	if got := bob.names(); len(got) != 1 || got[0] != "presence/error" || len(l.account) != 0 {
+		t.Fatalf("bob got %v, account %d", got, len(l.account))
+	}
+}

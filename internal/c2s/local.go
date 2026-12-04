@@ -127,6 +127,9 @@ func (srv *Server) Server(st *stanza.Stanza) {
 		if it := srv.uploadItem(st.To.Domain()); it != nil {
 			q.Add(it)
 		}
+		if m := srv.Config.Load().MUC; m.Enabled && srv.MUC != nil {
+			q.Add(xmlstream.NewElement(nsDiscoItems, "item", "jid", m.Host(st.To.Domain()), "name", "Group chat"))
+		}
 		srv.Router.DeliverTo(st.From, stanza.IQResult(st, st.To, q))
 	case child.Space == nsPing && st.Type == "get":
 		srv.Router.DeliverTo(st.From, stanza.IQResult(st, st.To, nil))

@@ -34,8 +34,8 @@ Status key: `todo` · `wip` · `done` (meaning a test or compliance-tester resul
 | vcard-temp | XEP-0054 | ✓ | ✓ | done | User vCards merged with fields mapped from LDAP, which are read-only |
 | Outbound message sync | XEP-0280 | ✓ | ✓ | done | Sent and received carbons; private, no-copy and chat-state-only messages excluded; tested with Prosody |
 | User blocking | XEP-0191 | – | ✓ | done | JID, bare, domain and domain/resource items; pushes; presence on block/unblock; tested over federation |
-| Group chat | XEP-0045, XEP-0249 | ✓ | ✓ | todo | XEP-0249 invites pass through unchanged |
-| Advanced group chat | XEP-0048, XEP-0313 (MUC), XEP-0402 (+`#compat`), XEP-0410 | – | ✓ | todo | Advertise `urn:xmpp:bookmarks:1#compat` and convert legacy bookmarks |
+| Group chat | XEP-0045, XEP-0249 | ✓ | ✓ | done | `conference.<domain>`: join with history and subject, nick changes, multi-session occupants, private messages, mediated invites and declines, password and members-only rooms, kick/ban/role/affiliation lists, owner configuration and destroy, persistent rooms in Postgres, public room directory. Rooms are instant (no locked state at creation); no nickname registration or voice requests. XEP-0249 invites pass through unchanged. Tested locally and across two servers |
+| Advanced group chat | XEP-0048, XEP-0313 (MUC), XEP-0402 (+`#compat`), XEP-0410 | – | ✓ | wip | XEP-0410 self-ping done (answered by the room, with `#self-ping-optimization`). To do: room archives (XEP-0313, with MAM in phase 6); advertise `urn:xmpp:bookmarks:1#compat` and convert legacy bookmarks |
 | Private data via PubSub | XEP-0223 | – | ✓ | done | Whitelist access with publish-options |
 | Private XML storage | XEP-0049 | – | ✓ | done | Any non-reserved namespace; not yet synchronised with XEP-0402 bookmarks |
 | Stream management | XEP-0198 | – | ✓ | todo | Also required by the Mobile category |
@@ -56,7 +56,7 @@ disabled does not affect server compliance.
 ## Beyond the suite (planned)
 
 - XEP-0388 SASL2, XEP-0386 Bind2, XEP-0484 FAST: faster logins and reconnects.
-- XEP-0359 stanza IDs, XEP-0421 occupant IDs.
+- XEP-0359 stanza IDs. XEP-0421 occupant IDs are done: stable per room and user, and forged ones are stripped.
 - XEP-0050 / XEP-0133 admin ad-hoc commands, XEP-0377 spam reporting, XEP-0157 contact addresses.
 - Federation (done, phase 4): XEP-0220 dialback (fallback for servers whose certificate does not verify, unless
   `federation.require_valid_certs` lists them), XEP-0344 (a valid certificate skips the dialback callback),

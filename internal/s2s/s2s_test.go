@@ -78,7 +78,7 @@ func (f *fixture) newNode(t *testing.T, domain string, issuer *certs.DevCA, muta
 	if issuer == nil {
 		issuer = f.ca
 	}
-	src, err := issuer.WriteFiles(f.dir, domain, domain)
+	src, err := issuer.WriteFiles(f.dir, domain, domain, "conference."+domain)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -843,5 +843,56 @@ func TestFileTransferBlockedOverFederation(t *testing.T) {
 	alice.Send(`<iq type='set' to='bob@b.example/phone' id='call'><jingle xmlns='urn:xmpp:jingle:1' action='session-initiate' sid='c'><content creator='initiator' name='v'><description xmlns='urn:xmpp:jingle:apps:rtp:1' media='audio'/></content></jingle></iq>`)
 	if _, err := bob.Expect(func(e *xmlstream.Element) bool { return e.Attr("id") == "call" }); err != nil {
 		t.Fatalf("call: %v", err)
+	}
+}
+
+// TestFederatedMUC: bob on b.example joins a room on conference.a.example.
+// The room's stanzas travel on their own conference.a.example link.
+func TestFederatedMUC(t *testing.T) {
+	f := newFixture(t)
+	a := f.newNode(t, "a.example", nil, nil)
+	b := f.newNode(t, "b.example", nil, nil)
+	a.route(t, b, false)
+	b.route(t, a, false)
+	b.update(t, func(rt *config.Runtime) { rt.Federation.StaticRoutes["conference.a.example"] = a.s2sAddr })
+	alice := a.connect(t, "alice", "laptop")
+	bob := b.connect(t, "bob", "phone")
+	const room = "lobby@conference.a.example"
+	inRoom := func(nick string) func(*xmlstream.Element) bool {
+		return func(e *xmlstream.Element) bool { return e.Local == "presence" && e.Attr("from") == room+"/"+nick }
+	}
+	subject := func(e *xmlstream.Element) bool {
+		return e.Local == "message" && e.Child("jabber:client", "subject") != nil
+	}
+
+	alice.Send(`<presence to='` + room + `/Alice'><x xmlns='http://jabber.org/protocol/muc'/></presence>`)
+	if _, err := alice.Expect(subject); err != nil {
+		t.Fatal(err)
+	}
+	// Remote users may join but not create rooms (room_creation = local).
+	bob.Send(`<presence to='other@conference.a.example/Bob'><x xmlns='http://jabber.org/protocol/muc'/></presence>`)
+	if p, err := bob.Expect(func(e *xmlstream.Element) bool { return e.Local == "presence" && e.Attr("type") == "error" }); err != nil || errorCondition(p) != "not-allowed" {
+		t.Fatalf("remote creation: %v %v", p, err)
+	}
+	bob.Send(`<presence to='` + room + `/Bob'><x xmlns='http://jabber.org/protocol/muc'/></presence>`)
+	if _, err := bob.Expect(inRoom("Bob")); err != nil {
+		t.Fatalf("bob's self-presence: %v", err)
+	}
+	if _, err := bob.Expect(subject); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := alice.Expect(inRoom("Bob")); err != nil {
+		t.Fatal(err)
+	}
+	bob.Send(`<message to='` + room + `' type='groupchat' id='g'><body>hi from b</body></message>`)
+	for _, c := range []*xmpptest.Client{alice, bob} {
+		if m, err := c.Expect(func(e *xmlstream.Element) bool { return e.Attr("id") == "g" }); err != nil || m.Attr("from") != room+"/Bob" {
+			t.Fatalf("%s groupchat: %v %v", c.JID, m, err)
+		}
+	}
+	// Bob's server tells the room when he goes offline.
+	bob.Close()
+	if p, err := alice.Expect(inRoom("Bob")); err != nil || p.Attr("type") != "unavailable" {
+		t.Fatalf("bob offline: %v %v", p, err)
 	}
 }

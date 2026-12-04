@@ -52,6 +52,9 @@ type Router struct {
 	// with not-allowed and FilterText (the file-transfer switch).
 	Filter     func(s *stanza.Stanza) bool
 	FilterText string
+	// Component, if set, returns the handler for a service domain (such
+	// as the MUC service), which then gets every stanza addressed to it.
+	Component func(domain string) func(s *stanza.Stanza)
 }
 
 // Route delivers s. s.To must be set; stanzas without 'to' are handled by the
@@ -71,6 +74,12 @@ func (r *Router) Route(s *stanza.Stanza) {
 			r.Bounce(s, cond)
 		}
 		return
+	}
+	if r.Component != nil {
+		if h := r.Component(to.Domain()); h != nil {
+			h(s)
+			return
+		}
 	}
 	if to.Local() != "" && !r.Local.Allow(s) {
 		return
@@ -119,7 +128,7 @@ func (r *Router) toBare(s *stanza.Stanza) {
 func (r *Router) toFull(s *stanza.Stanza) {
 	if sess := r.Table.Lookup(s.To); sess != nil {
 		if s.Name == "presence" {
-			if s.Type != "" && s.Type != "unavailable" {
+			if s.Type != "" && s.Type != "unavailable" && s.Type != "error" {
 				r.Local.Account(s) // subscription states are bare-JID business
 				return
 			}

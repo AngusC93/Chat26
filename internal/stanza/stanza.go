@@ -235,3 +235,19 @@ func IQResult(req *Stanza, from jid.JID, payload *xmlstream.Element) *Stanza {
 
 // String is for logs and tests.
 func (s *Stanza) String() string { return strings.TrimSpace(string(s.Raw)) }
+
+// WithTo returns a copy of s addressed to 'to'. s must not have a 'to'
+// attribute: this splices one in without re-serialising, so one stanza can
+// be fanned out to many recipients cheaply.
+func WithTo(s *Stanza, to jid.JID) *Stanza {
+	n := 1 + len(s.Name)
+	raw := make([]byte, 0, len(s.Raw)+len(to.String())+8)
+	raw = append(raw, s.Raw[:n]...)
+	raw = append(raw, " to='"...)
+	raw = xmlstream.EscapeAttr(raw, to.String())
+	raw = append(raw, '\'')
+	raw = append(raw, s.Raw[n:]...)
+	c := *s
+	c.To, c.Raw = to, raw
+	return &c
+}
