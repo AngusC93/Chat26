@@ -13,6 +13,9 @@ type Local interface {
 	// Account handles iq and presence addressed to a local user's bare JID,
 	// which the server processes on the user's behalf (roster, vCard, probes).
 	Account(s *stanza.Stanza)
+	// Offline handles a chat or normal message for a local user with no
+	// available resource: it stores it or bounces it (XEP-0160).
+	Offline(s *stanza.Stanza)
 }
 
 // Remote sends stanzas to other domains (s2s). A nil Remote makes every
@@ -74,8 +77,7 @@ func (r *Router) toBare(s *stanza.Stanza) {
 			return
 		}
 		if !r.deliverAvailable(s) && s.Type != "headline" {
-			// Phase 5 stores chat/normal messages offline instead.
-			r.Bounce(s, stanza.ServiceUnavailable)
+			r.Local.Offline(s)
 		}
 	case "presence":
 		switch s.Type {

@@ -136,6 +136,9 @@ func (s *Snapshot) shared(owner string) map[string]roster.Item {
 // Directory holds the current snapshot. It implements roster.SharedSource.
 type Directory struct{ snap atomic.Pointer[Snapshot] }
 
+// Store replaces the snapshot. The Syncer uses it; tests may too.
+func (d *Directory) Store(s *Snapshot) { d.snap.Store(s) }
+
 // Load returns the current snapshot, or nil before the first sync.
 func (d *Directory) Load() *Snapshot { return d.snap.Load() }
 

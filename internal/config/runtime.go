@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/url"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -60,13 +61,22 @@ type CertSource struct {
 }
 
 type LimitsConfig struct {
-	MaxStanzaBytesC2S int     `json:"max_stanza_bytes_c2s" label:"Max stanza size (clients)" unit:"bytes" help:"Applies to new connections. At least 10000."`
-	MaxStanzaBytesS2S int     `json:"max_stanza_bytes_s2s" label:"Max stanza size (servers)" unit:"bytes" help:"Applies to new connections. At least 10000."`
-	C2SStanzaRate     float64 `json:"c2s_stanza_rate" label:"Stanza rate per connection" unit:"per second" help:"Sustained rate. Clients that exceed it are slowed down, not disconnected."`
-	C2SStanzaBurst    int     `json:"c2s_stanza_burst" label:"Stanza burst per connection" help:"Stanzas a client may send at once before the rate limit applies."`
-	MaxConnsPerIP     int     `json:"max_conns_per_ip" label:"Max connections per IP"`
-	OutboundQueueLen  int     `json:"outbound_queue_len" label:"Outbound queue length" unit:"stanzas" help:"Per session. A client that falls this far behind is disconnected. Applies to new sessions."`
-	LoginRatePerIP    float64 `json:"login_rate_per_ip" label:"Login rate per IP" unit:"per second" help:"Password attempts allowed per address (IPv6 per /64), with bursts of up to one second's worth."`
+	MaxStanzaBytesC2S  int     `json:"max_stanza_bytes_c2s" label:"Max stanza size (clients)" unit:"bytes" help:"Applies to new connections. At least 10000."`
+	MaxStanzaBytesS2S  int     `json:"max_stanza_bytes_s2s" label:"Max stanza size (servers)" unit:"bytes" help:"Applies to new connections. At least 10000."`
+	C2SStanzaRate      float64 `json:"c2s_stanza_rate" label:"Stanza rate per connection" unit:"per second" help:"Sustained rate. Clients that exceed it are slowed down, not disconnected."`
+	C2SStanzaBurst     int     `json:"c2s_stanza_burst" label:"Stanza burst per connection" help:"Stanzas a client may send at once before the rate limit applies."`
+	MaxConnsPerIP      int     `json:"max_conns_per_ip" label:"Max connections per IP"`
+	OutboundQueueLen   int     `json:"outbound_queue_len" label:"Outbound queue length" unit:"stanzas" help:"Per session. A client that falls this far behind is disconnected. Applies to new sessions."`
+	LoginRatePerIP     float64 `json:"login_rate_per_ip" label:"Login rate per IP" unit:"per second" help:"Password attempts allowed per address (IPv6 per /64), with bursts of up to one second's worth."`
+	OfflineMaxMessages int     `json:"offline_max_messages" label:"Offline messages per user" unit:"messages" help:"Messages kept for a user who is offline. Further messages are returned to the sender. 0 means 1000."`
+}
+
+// OfflineMax returns the offline message limit, applying the default.
+func (l LimitsConfig) OfflineMax() int {
+	if l.OfflineMaxMessages <= 0 {
+		return 1000
+	}
+	return l.OfflineMaxMessages
 }
 
 type FederationConfig struct {
@@ -117,6 +127,11 @@ type LDAPConfig struct {
 	SCRAMCacheMaxAge Duration `json:"scram_cache_max_age" label:"SCRAM cache max age"`
 }
 
+// VCardFields are the vCard (XEP-0054) fields ldap.vcard_map can fill.
+// FAMILY, GIVEN and MIDDLE are parts of N; ORGNAME and ORGUNIT of ORG.
+var VCardFields = []string{"FN", "NICKNAME", "FAMILY", "GIVEN", "MIDDLE", "EMAIL", "TEL",
+	"ORGNAME", "ORGUNIT", "TITLE", "ROLE", "URL", "DESC", "BDAY", "PHOTO"}
+
 type MAMConfig struct {
 	DefaultPolicy string   `json:"default_policy" label:"Default policy" enum:"roster,always,never" help:"Which messages are archived for users who have not chosen."`
 	Retention     Duration `json:"retention" label:"Retention" help:"0s keeps history forever."`
@@ -150,7 +165,7 @@ func Defaults(domain string) *Runtime {
 		Limits: LimitsConfig{
 			MaxStanzaBytesC2S: 256 << 10, MaxStanzaBytesS2S: 512 << 10,
 			C2SStanzaRate: 50, C2SStanzaBurst: 200, MaxConnsPerIP: 64,
-			OutboundQueueLen: 1024, LoginRatePerIP: 1,
+			OutboundQueueLen: 1024, LoginRatePerIP: 1, OfflineMaxMessages: 1000,
 		},
 		Federation: FederationConfig{Enabled: true, DialbackFallback: true, IdleTimeout: Duration(10 * time.Minute)},
 		FileTransfer: FileTransferConfig{
@@ -211,6 +226,9 @@ func (r *Runtime) Validate() error {
 	if lim.C2SStanzaRate <= 0 || lim.C2SStanzaBurst <= 0 {
 		add("limits: c2s_stanza_rate and c2s_stanza_burst must be positive")
 	}
+	if lim.OfflineMaxMessages < 0 {
+		add("limits.offline_max_messages: must not be negative")
+	}
 	if lim.OutboundQueueLen < 16 {
 		add("limits.outbound_queue_len: must be at least 16")
 	}
@@ -268,6 +286,14 @@ func (r *Runtime) Validate() error {
 	}
 	if ld.SharedGroupMaxSize <= 0 {
 		add("ldap.shared_group_max_size: must be positive")
+	}
+	for field, attr := range ld.VCardMap {
+		if !slices.Contains(VCardFields, field) {
+			add("ldap.vcard_map: unknown vCard field %q (supported: %s)", field, strings.Join(VCardFields, ", "))
+		}
+		if attr == "" {
+			add("ldap.vcard_map.%s: LDAP attribute is empty", field)
+		}
 	}
 	if ld.ArchiveOnRemoval != "keep" && ld.ArchiveOnRemoval != "purge" {
 		add("ldap.archive_on_removal: must be keep or purge")

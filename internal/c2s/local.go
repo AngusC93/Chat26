@@ -3,6 +3,7 @@ package c2s
 import (
 	"context"
 	"time"
+	"xmppd/internal/vcard"
 
 	"xmppd/internal/jid"
 	"xmppd/internal/roster"
@@ -18,7 +19,7 @@ const (
 )
 
 // serverFeatures are advertised in disco#info on each served domain.
-var serverFeatures = []string{nsDiscoInfo, nsDiscoItems, nsPing}
+var serverFeatures = []string{nsDiscoInfo, nsDiscoItems, nsPing, vcard.NS, nsOffline}
 
 // --- presence ---
 
@@ -32,6 +33,7 @@ func (ss *session) onBroadcastPresence(st *stanza.Stanza) {
 		first := !ss.available.Swap(true)
 		ss.broadcastOwn(st, true)
 		ss.presenceToContacts(st, first)
+		ss.deliverOffline()
 		if first {
 			// Tell the new resource about the user's other available resources.
 			for _, r := range ss.srv.Router.Table.Resources(ss.jid) {
@@ -137,6 +139,8 @@ func (srv *Server) Account(st *stanza.Stanza) {
 		srv.rosterIQ(st, child)
 	case child.Space == nsSession && owner && st.Type == "set":
 		srv.Router.DeliverTo(st.From, stanza.IQResult(st, jid.JID{}, nil))
+	case child.Space == vcard.NS:
+		srv.vcardIQ(st, child, owner)
 	case child.Space == nsPing && owner && st.Type == "get":
 		srv.Router.DeliverTo(st.From, stanza.IQResult(st, st.To, nil))
 	case child.Space == nsDiscoInfo && st.Type == "get" && child.Attr("node") == "":
