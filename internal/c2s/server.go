@@ -14,8 +14,11 @@ import (
 	"sync"
 	"time"
 	"xmppd/internal/directory"
+	"xmppd/internal/jid"
+	"xmppd/internal/muc"
 	"xmppd/internal/offline"
 	"xmppd/internal/pep"
+	"xmppd/internal/stanza"
 	"xmppd/internal/upload"
 	"xmppd/internal/userdata"
 
@@ -57,6 +60,8 @@ type Server struct {
 	Upload *upload.Service
 	// TransferFilter blocks peer-to-peer file transfer while transfer is off.
 	TransferFilter *upload.Filter
+	// MUC is the group chat service (conference.<domain>).
+	MUC *muc.Service
 	// Directory is the synced LDAP data; nil without one (tests).
 	Directory *directory.Directory
 	Router    *router.Router
@@ -90,11 +95,18 @@ func New(cfg *config.Holder, cs *certs.Store, a auth.Authenticator, rs roster.St
 		OnPresence: s.onPresenceSeen}
 	s.TransferFilter = &upload.Filter{Config: cfg}
 	s.Router.Filter, s.Router.FilterText = s.TransferFilter.Block, upload.Disabled
+	s.MUC = muc.New(cfg, s.Router, muc.NewMemory(), func(j jid.JID) bool { return j.Local() != "" && s.servesDomain(j.Domain()) }, log)
+	s.Router.Component = func(domain string) func(*stanza.Stanza) {
+		if s.MUC != nil && s.MUC.IsHost(domain) {
+			return s.MUC.Handle
+		}
+		return nil
+	}
 	return s
 }
 
 func (s *Server) isLocal(domain string) bool {
-	return s.servesDomain(domain) || s.uploadHost(domain)
+	return s.servesDomain(domain) || s.uploadHost(domain) || (s.MUC != nil && s.MUC.IsHost(domain))
 }
 
 // servesDomain reports whether domain is one of the XMPP domains.

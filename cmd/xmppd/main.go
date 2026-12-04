@@ -132,6 +132,10 @@ func serve(ctx context.Context, boot *config.Bootstrap, pool *pgxpool.Pool, stor
 	srv := c2s.New(holder, cs, authn, roster.Merged{Store: storage.NewRosterStore(pool), Shared: dir}, slog.Default())
 	srv.UserData, srv.Directory, srv.OfflineStore = storage.NewUserDataStore(pool), dir, storage.NewOfflineStore(pool)
 	srv.PEP = storage.NewPEPStore(pool)
+	srv.MUC.Store = storage.NewMUCStore(pool)
+	if err := srv.MUC.Load(ctx); err != nil {
+		return fmt.Errorf("loading rooms: %w", err)
+	}
 	srv.Upload = upload.New(holder, storage.NewUploadStore(pool), uploadBaseURL(holder), slog.Default().With("component", "upload"))
 	syncer := &directory.Syncer{Dir: dir, Source: authn, Config: holder, Log: slog.Default().With("component", "directory"),
 		OnChange: func(ch directory.Changes) {
