@@ -80,6 +80,49 @@ disabled does not affect server compliance.
 - Not yet: XEP-0198 on server-to-server streams. Stanzas queued on a link that drops are bounced to their
   senders (`remote-server-timeout`) rather than lost silently.
 - XEP-0077 in-band registration is **disabled**, because accounts come from LDAP.
+- Single sign-on for the web chat client: SASL OAUTHBEARER (RFC 7628), offered while `chat_client.sso` names an
+  OIDC provider. The token (an ID token, or a JWT access token) must be signed by that provider, unexpired, for an
+  accepted audience (`audiences`, default the client ID), and name a directory account in `username_claim`
+  (default `preferred_username`); bans apply. With SASL2 the client requests a FAST token, so reconnects never
+  return to the provider. Discovery follows XEP-0493 (0.1.1): a missing or rejected token is answered with RFC
+  7628's JSON challenge naming the provider's `openid-configuration` and scopes. Where XEP-0493 differs: clients
+  are pre-registered public clients (PKCE, no secret) listed in `/.well-known/xmpp-login.json` with a label and
+  client ID, rather than registering dynamically (RFC 7591); and `xmpp:client:normal` is not requested by
+  default, because providers that do not know it (Dex) reject it. XEP-0494 client access management is not done.
+
+## Web chat client (`/chat/`, phases C1–C6)
+
+Target: XEP-0479 (2023) Core + IM + Web + Mobile, **Advanced Client**. Server support for it (phase C1): the client
+is served at `/chat/` while `chat_client.enabled` is on, with a CSP whose `frame-ancestors` follow
+`web.frame_ancestors` live; `/.well-known/xmpp-login.json` lists the sign-in methods (single sign-on and/or the
+password, `chat_client.sso_only`) for clients on any origin; HTTP upload allows any origin (slot URLs are signed
+capabilities, no cookies). Accounts on other servers are added in the client by host name or IP; when the browser
+cannot reach one directly, the optional relay carries the session (see [relay.md](relay.md)).
+
+| Feature | Spec | Client | Adv. Client | Status | Notes |
+|---|---|---|---|---|---|
+| Core | RFC 6120, RFC 7590 | ✓ | ✓ | todo | |
+| Direct TLS | XEP-0368 | – | ✓ | n/a | Browsers cannot open raw TLS sockets; the web client uses WebSocket over HTTPS |
+| Feature discovery / broadcasts | XEP-0030, XEP-0115 | ✓ | ✓ | todo | |
+| Event publishing | XEP-0163 | – | ✓ | todo | |
+| Web connection | RFC 7395, XEP-0156 | ✓ | ✓ | todo | |
+| IM core | RFC 6121, XEP-0245 | ✓ | ✓ | todo | |
+| vCard, avatars | XEP-0054, XEP-0084, XEP-0153 + XEP-0398 | ✓ | ✓ | todo | 0084/0153 Advanced only |
+| Carbons | XEP-0280 | ✓ | ✓ | todo | |
+| Blocking | XEP-0191 | – | ✓ | todo | |
+| Group chat | XEP-0045, XEP-0249 | ✓ | ✓ | todo | |
+| Advanced group chat | XEP-0048/0402, XEP-0313, XEP-0410, XEP-0049 fallback | – | ✓ | todo | |
+| Private PEP storage | XEP-0223 | – | ✓ | todo | |
+| Stream management | XEP-0198 | ✓ | ✓ | todo | Required by Mobile; Advanced in IM |
+| Receipts, chat states, corrections | XEP-0184, XEP-0085, XEP-0308 | – | ✓ | todo | |
+| History | XEP-0313 | – | ✓ | todo | |
+| File upload | XEP-0363 | ✓ | ✓ | todo | Hidden while file transfer is off |
+| Jingle file transfer | XEP-0234 + XEP-0261 | – | ✓ | todo | Refused by the server while file transfer is off |
+| Client state indication | XEP-0352 | ✓ | ✓ | todo | |
+| Push | XEP-0357 | – | ✓ | n/a | Only for platforms without background connections; a browser tab keeps its connection |
+
+Beyond the suite, planned: SASL2/Bind2/FAST and OAUTHBEARER sign-in, multiple accounts on any server, OMEMO
+(XEP-0384, `eu.siacs.conversations.axolotl`), message styling (XEP-0393), consistent colours (XEP-0392).
 
 ## Operations (not part of the suite)
 

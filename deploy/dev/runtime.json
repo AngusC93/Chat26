@@ -64,5 +64,11 @@
   "mam": {"default_policy": "roster", "retention": "0s", "flush_interval": "10ms", "flush_batch": 500},
   "stream": {"sm_resume_timeout": "5m0s", "sm_max_queue": 5000, "fast_token_ttl": "336h0m0s", "csi": true},
   "web": {"allowed_origins": null, "frame_ancestors": null},
+  "chat_client": {
+    "enabled": true,
+    "sso": {"label": "Sign in with Dex", "issuer": "https://localhost:5556/dex", "client_id": "xmppd-chat", "ca_file": "deploy/dev/certs/ca.crt"},
+    "sso_only": false,
+    "relay": {"enabled": true, "allowed": ["127.0.0.1/32"], "ports": [5322], "ca_file": "deploy/dev/peer/ca.crt"}
+  },
   "motd": ""
 }

@@ -12,8 +12,8 @@ import { ReviewData, ReviewDialog, ReviewResult } from './review-dialog';
 import { changedPaths, ordered, setAt } from './schema';
 
 const ICONS: Record<string, string> = {
-  server: 'dns', tls: 'encrypted', limits: 'speed', federation: 'hub', file_transfer: 'attach_file', ldap: 'badge',
-  mam: 'inventory_2', stream: 'swap_horiz', web: 'language', motd: 'campaign',
+  server: 'dns', tls: 'encrypted', limits: 'speed', federation: 'hub', file_transfer: 'attach_file', muc: 'groups', ldap: 'badge',
+  mam: 'inventory_2', stream: 'swap_horiz', web: 'language', chat_client: 'forum', components: 'extension', motd: 'campaign',
 };
 
 /** The runtime configuration, edited section by section and saved as a new version. */

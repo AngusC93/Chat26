@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"xmppd/internal/jid"
+	"xmppd/internal/relay"
 	"xmppd/internal/stanza"
 	"xmppd/internal/xmlstream"
 )
@@ -43,6 +44,9 @@ func (srv *Server) isAdmin(j jid.JID) bool {
 func (srv *Server) serverInfo(q *xmlstream.Element) {
 	for _, f := range []string{nsCommands, nsReporting} {
 		q.Add(xmlstream.NewElement(nsDiscoInfo, "feature", "var", f))
+	}
+	if srv.Relay.Enabled() {
+		q.Add(xmlstream.NewElement(nsDiscoInfo, "feature", "var", relay.NS))
 	}
 	c := srv.Config.Load().Server.Contacts
 	x := xmlstream.NewElement(nsDataForms, "x", "type", "result").Add(

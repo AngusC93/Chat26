@@ -1,0 +1,195 @@
+// Package chat serves the web chat client and its sign-in discovery on the
+// HTTPS listener, next to /xmpp-websocket and file upload.
+//
+//   - /chat/ is the client (and /chat/widget the embeddable widget's
+//     isolated mode), served only while chat_client.enabled is on. Its CSP
+//     lets the sites in web.frame_ancestors embed it, read live.
+//   - /.well-known/xmpp-login.json lists the sign-in methods the client
+//     offers for this server (single sign-on and/or the password), for any
+//     client on any origin.
+package chat
+
+import (
+	"bytes"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"io/fs"
+	"net/http"
+	"path"
+	"regexp"
+	"strings"
+
+	"xmppd/internal/config"
+)
+
+// Prefix is where the client is served.
+const Prefix = "/chat/"
+
+// noncePlaceholder in index.html is replaced per response with the CSP
+// nonce (Angular reads it from the ngCspNonce attribute).
+const noncePlaceholder = "__CSP_NONCE__"
+
+// hashed matches build outputs with a content hash in the name, which can
+// be cached forever.
+var hashed = regexp.MustCompile(`-[A-Za-z0-9_]{8,}\.(js|css|woff2?|svg|png)$`)
+
+// Handler serves the client from fsys (nil: not built into this binary).
+type Handler struct {
+	Config *config.Holder
+	fsys   fs.FS
+	index  []byte
+	files  http.Handler
+}
+
+// New returns the handler for the client in fsys, which may be nil.
+func New(cfg *config.Holder, fsys fs.FS) (*Handler, error) {
+	h := &Handler{Config: cfg, fsys: fsys}
+	if fsys == nil {
+		return h, nil
+	}
+	idx, err := fs.ReadFile(fsys, "index.html")
+	if err != nil {
+		return nil, err
+	}
+	h.index, h.files = idx, http.FileServerFS(fsys)
+	return h, nil
+}
+
+// Register adds the client and discovery routes to mux.
+func (h *Handler) Register(mux *http.ServeMux) {
+	mux.Handle(Prefix, h)
+	mux.HandleFunc("GET /chat", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, Prefix, http.StatusMovedPermanently)
+	})
+	mux.HandleFunc("GET /.well-known/xmpp-login.json", h.serveLogin)
+	mux.HandleFunc("OPTIONS /.well-known/xmpp-login.json", h.serveLogin)
+}
+
+func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if !h.Config.Load().ChatClient.Enabled {
+		http.NotFound(w, r)
+		return
+	}
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	nonce := newNonce()
+	h.securityHeaders(w, nonce)
+	if h.fsys == nil {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.WriteHeader(http.StatusNotFound)
+		w.Write([]byte(`<!doctype html><meta charset="utf-8"><title>Chat</title>` +
+			`<p>The web chat client has not been built into this server. Run <code>make ui</code> and rebuild.</p>`))
+		return
+	}
+	p := strings.TrimPrefix(path.Clean("/"+strings.TrimPrefix(r.URL.Path, Prefix)), "/")
+	if p != "" && p != "index.html" {
+		if fi, err := fs.Stat(h.fsys, p); err == nil && !fi.IsDir() {
+			if hashed.MatchString(p) {
+				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+			} else {
+				w.Header().Set("Cache-Control", "no-cache")
+			}
+			r2 := r.Clone(r.Context())
+			r2.URL.Path = "/" + p
+			h.files.ServeHTTP(w, r2)
+			return
+		}
+		if path.Ext(p) != "" {
+			http.NotFound(w, r)
+			return
+		}
+	}
+	// Client-side routes (/chat/widget, /chat/c/…) get index.html.
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Write(bytes.ReplaceAll(h.index, []byte(noncePlaceholder), []byte(nonce)))
+}
+
+// securityHeaders is the client's CSP. Unlike the admin console it may
+// connect anywhere over TLS (other servers' WebSocket and host-meta, OIDC
+// providers, uploads) and show images and media from them, and it may be
+// framed by the sites in web.frame_ancestors.
+func (h *Handler) securityHeaders(w http.ResponseWriter, nonce string) {
+	ancestors := "'self'"
+	for _, o := range h.Config.Load().Web.FrameAncestors {
+		ancestors += " " + o
+	}
+	hd := w.Header()
+	hd.Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'nonce-"+nonce+"'; "+
+		"img-src 'self' data: blob: https:; media-src 'self' blob: https:; font-src 'self'; "+
+		"connect-src 'self' https: wss:; worker-src 'self' blob:; frame-src 'self'; object-src 'none'; "+
+		"base-uri 'self'; form-action 'self'; frame-ancestors "+ancestors)
+	hd.Set("X-Content-Type-Options", "nosniff")
+	hd.Set("Referrer-Policy", "no-referrer")
+	// Sign-in popups return to this origin through the IdP, so the opener
+	// must survive cross-origin navigation in the popup.
+	hd.Set("Cross-Origin-Opener-Policy", "same-origin-allow-popups")
+	hd.Set("Strict-Transport-Security", "max-age=31536000")
+}
+
+// LoginMethod is one entry of /.well-known/xmpp-login.json.
+type LoginMethod struct {
+	Name     string   `json:"name"`
+	Kind     string   `json:"kind"`
+	Label    string   `json:"label"`
+	Issuer   string   `json:"issuer,omitempty"`
+	ClientID string   `json:"client_id,omitempty"`
+	Scopes   []string `json:"scopes,omitempty"`
+}
+
+// LoginInfo is the body of /.well-known/xmpp-login.json.
+type LoginInfo struct {
+	// Methods are the sign-in options, in the order to show them.
+	Methods []LoginMethod `json:"methods"`
+	// Client is the URL of this server's web client, when it serves one.
+	Client string `json:"client,omitempty"`
+}
+
+// serveLogin lists the sign-in methods. It is public (no secrets: OIDC web
+// clients are public PKCE clients) and readable from any origin, so a
+// client served elsewhere can add an account on this server.
+func (h *Handler) serveLogin(w http.ResponseWriter, r *http.Request) {
+	hd := w.Header()
+	hd.Set("Access-Control-Allow-Origin", "*")
+	hd.Set("Access-Control-Allow-Methods", "GET")
+	hd.Set("Cache-Control", "max-age=300")
+	if r.Method == http.MethodOptions {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	cc := h.Config.Load().ChatClient
+	info := LoginInfo{Methods: []LoginMethod{}}
+	if sso := cc.SSO; sso.Configured() {
+		label := sso.Label
+		if label == "" {
+			label = "Single sign-on"
+		}
+		info.Methods = append(info.Methods, LoginMethod{Name: "sso", Kind: "oidc", Label: label,
+			Issuer: sso.Issuer, ClientID: sso.ClientID, Scopes: Scopes(sso)})
+	}
+	if !cc.SSOOnly || !cc.SSO.Configured() {
+		info.Methods = append(info.Methods, LoginMethod{Name: "password", Kind: "password", Label: "Password"})
+	}
+	if cc.Enabled {
+		info.Client = "https://" + r.Host + Prefix
+	}
+	hd.Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(info)
+}
+
+// Scopes are the scopes the web client asks for at the SSO provider.
+func Scopes(m config.SSOConfig) []string {
+	if len(m.Scopes) > 0 {
+		return m.Scopes
+	}
+	return []string{"openid", "profile"}
+}
+
+func newNonce() string {
+	b := make([]byte, 16)
+	rand.Read(b)
+	return base64.RawURLEncoding.EncodeToString(b)
+}

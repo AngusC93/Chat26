@@ -16,6 +16,7 @@ import (
 	"xmppd/internal/certs"
 	"xmppd/internal/config"
 	"xmppd/internal/obs"
+	"xmppd/internal/relay"
 	"xmppd/internal/s2s"
 )
 
@@ -31,6 +32,8 @@ type Sources struct {
 	Resumed *obs.Counter
 	// PushSent counts push notifications; optional.
 	PushSent *obs.Counter
+	// Relay is the web client's relay to other servers; optional.
+	Relay *relay.Metrics
 	// Federation is optional (nil when server-to-server is not running).
 	Federation *s2s.Metrics
 	// Transfer and Upload are optional.
@@ -485,6 +488,14 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	if src.PushSent != nil {
 		metric("xmppd_push_notifications_total", "counter", "Push notifications sent to app servers (XEP-0357).",
 			fmt.Sprintf("xmppd_push_notifications_total %d", src.PushSent.Value()))
+	}
+	if r := src.Relay; r != nil {
+		metric("xmppd_relay_connections", "gauge", "Web client sessions relayed to other servers.",
+			fmt.Sprintf("xmppd_relay_connections %d", r.Connections.Value()))
+		metric("xmppd_relay_bytes_total", "counter", "Bytes relayed to and from other servers.",
+			fmt.Sprintf("xmppd_relay_bytes_total %d", r.Bytes.Value()))
+		metric("xmppd_relay_refused_total", "counter", "Relay connections refused (ticket, ban, destination or connect failure).",
+			fmt.Sprintf("xmppd_relay_refused_total %d", r.Refused.Value()))
 	}
 	metric("xmppd_delivery_dropped_total", "counter", "Stanzas dropped because a recipient's queue was full.",
 		fmt.Sprintf("xmppd_delivery_dropped_total %d", src.Dropped.Value()))

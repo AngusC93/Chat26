@@ -9,6 +9,7 @@ import (
 
 	"xmppd/internal/jid"
 	"xmppd/internal/mam"
+	"xmppd/internal/relay"
 	"xmppd/internal/roster"
 	"xmppd/internal/stanza"
 	"xmppd/internal/xmlstream"
@@ -162,6 +163,8 @@ func (srv *Server) Server(st *stanza.Stanza) {
 		srv.Router.DeliverTo(st.From, stanza.IQResult(st, st.To, nil))
 	case child.Space == nsSession && st.Type == "set":
 		srv.Router.DeliverTo(st.From, stanza.IQResult(st, st.To, nil))
+	case child.Space == relay.NS && srv.Relay != nil:
+		srv.relayTicket(st, child)
 	default:
 		_ = e
 		srv.replyError(st, stanza.ServiceUnavailable)
