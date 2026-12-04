@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -194,6 +195,23 @@ var secretType = reflect.TypeOf(Secret{})
 func walkSecrets(v reflect.Value, path string, fn func(string, *Secret)) {
 	if v.Type() == secretType {
 		fn(path, v.Addr().Interface().(*Secret))
+		return
+	}
+	if v.Kind() == reflect.Slice {
+		// Elements are named by their key field (tagged key:"true") rather
+		// than their index, so reordering a list keeps its sealed values.
+		for i := 0; i < v.Len(); i++ {
+			e := v.Index(i)
+			key := strconv.Itoa(i)
+			if e.Kind() == reflect.Struct {
+				for j := 0; j < e.NumField(); j++ {
+					if e.Type().Field(j).Tag.Get("key") == "true" {
+						key = e.Field(j).String()
+					}
+				}
+			}
+			walkSecrets(e, path+"["+key+"]", fn)
+		}
 		return
 	}
 	if v.Kind() != reflect.Struct {

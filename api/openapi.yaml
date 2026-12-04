@@ -38,6 +38,7 @@ tags:
   - name: Federation
   - name: Directory
   - name: Group chat
+  - name: Moderation
   - name: Audit
 
 paths:
@@ -447,6 +448,197 @@ paths:
         "204": { description: Kicked. }
         "404": { $ref: "#/components/responses/Problem" }
 
+  /api/v1/sessions:
+    get:
+      tags: [Moderation]
+      summary: Client sessions
+      description: |
+        Role: viewer. Every bound client session, including those waiting to
+        be resumed after a dropped connection (state `waiting`).
+      operationId: listSessions
+      parameters:
+        - { name: q, in: query, required: false, schema: { type: string }, description: "Filter by address or IP (substring)." }
+      responses:
+        "200":
+          description: The sessions.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Sessions" }
+
+  /api/v1/sessions/{jid}:
+    delete:
+      tags: [Moderation]
+      summary: End a session
+      description: |
+        Role: operator. Ends one session (it cannot be resumed). The client may
+        sign in again. Recorded in the audit log as `session.kick`.
+      operationId: kickSession
+      parameters:
+        - { name: jid, in: path, required: true, schema: { type: string }, description: The full JID. }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Reason" }
+      responses:
+        "204": { description: Ended. }
+        "404": { $ref: "#/components/responses/Problem" }
+
+  /api/v1/users/{jid}/sign-out:
+    post:
+      tags: [Moderation]
+      summary: Sign a user out everywhere
+      description: |
+        Role: operator. Ends every session of the account and revokes its
+        FAST tokens, so each client must sign in with the password again.
+        Recorded in the audit log as `user.sign_out`.
+      operationId: signOutUser
+      parameters:
+        - { name: jid, in: path, required: true, schema: { type: string }, description: The bare JID. }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Reason" }
+      responses:
+        "200":
+          description: Signed out.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [sessions_ended]
+                properties:
+                  sessions_ended: { type: integer }
+        "400": { $ref: "#/components/responses/Problem" }
+
+  /api/v1/bans:
+    get:
+      tags: [Moderation]
+      summary: Bans
+      description: "Role: viewer. Active bans; with `expired=true`, expired ones too."
+      operationId: listBans
+      parameters:
+        - { name: expired, in: query, required: false, schema: { type: boolean } }
+      responses:
+        "200":
+          description: The bans.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [bans]
+                properties:
+                  bans: { type: array, items: { $ref: "#/components/schemas/Ban" } }
+    post:
+      tags: [Moderation]
+      summary: Add a ban
+      description: |
+        Role: operator. An `ip` ban refuses client and server connections from
+        an address or CIDR prefix; an `account` ban refuses logins to a local
+        account. Sessions the ban covers end at once. A ban that would cover
+        the caller's own address is refused. Recorded as `ban.add`.
+      operationId: addBan
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind, target]
+              properties:
+                kind: { type: string, enum: [ip, account] }
+                target: { type: string, example: 203.0.113.0/24 }
+                reason: { type: string, maxLength: 500 }
+                duration: { type: string, description: "How long, such as 30m or 24h; omit for a permanent ban.", example: 24h }
+      responses:
+        "201":
+          description: The ban.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Ban" }
+        "400": { $ref: "#/components/responses/Problem" }
+
+  /api/v1/bans/{id}:
+    delete:
+      tags: [Moderation]
+      summary: Lift a ban
+      description: "Role: operator. Recorded as `ban.remove`."
+      operationId: removeBan
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Reason" }
+      responses:
+        "204": { description: Lifted. }
+        "404": { $ref: "#/components/responses/Problem" }
+
+  /api/v1/reports:
+    get:
+      tags: [Moderation]
+      summary: Abuse and spam reports
+      description: |
+        Role: operator. Reports users filed when blocking someone (XEP-0377),
+        newest first, with the reported messages from the reporter's archive.
+        Open reports only, unless `state=all`.
+      operationId: listReports
+      parameters:
+        - { name: state, in: query, required: false, schema: { type: string, enum: [open, all] } }
+      responses:
+        "200":
+          description: The reports.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [reports]
+                properties:
+                  reports: { type: array, items: { $ref: "#/components/schemas/Report" } }
+
+  /api/v1/reports/{id}/resolve:
+    post:
+      tags: [Moderation]
+      summary: Resolve a report
+      description: "Role: operator. Marks the report handled. Recorded as `report.resolve`."
+      operationId: resolveReport
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "204": { description: Resolved. }
+        "404": { $ref: "#/components/responses/Problem" }
+
+  /api/v1/broadcast:
+    post:
+      tags: [Moderation]
+      summary: Send an announcement
+      description: |
+        Role: operator. Sends a message from the server's domain to every
+        available session. Recorded as `broadcast`.
+      operationId: broadcast
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [text]
+              properties:
+                text: { type: string, maxLength: 4000 }
+      responses:
+        "200":
+          description: Sent.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [recipients]
+                properties:
+                  recipients: { type: integer }
+        "400": { $ref: "#/components/responses/Problem" }
+
   /api/v1/ldap/test:
     post:
       tags: [Configuration]
@@ -769,6 +961,51 @@ components:
       type: object
       properties:
         reason: { type: string, maxLength: 500 }
+    Sessions:
+      type: object
+      required: [sessions]
+      properties:
+        sessions:
+          type: array
+          items:
+            type: object
+            required: [jid, ip, transport, available, priority, state, stream_management, resumable, unacked, carbons, connected_for]
+            properties:
+              jid: { type: string }
+              ip: { type: string }
+              transport: { type: string, enum: [tcp, websocket] }
+              available: { type: boolean }
+              priority: { type: integer }
+              state: { type: string, enum: [active, inactive, waiting] }
+              stream_management: { type: boolean }
+              resumable: { type: boolean }
+              unacked: { type: integer }
+              carbons: { type: boolean }
+              connected_for: { type: string, example: 1h2m3s }
+    Ban:
+      type: object
+      required: [id, kind, target, reason, by, created]
+      properties:
+        id: { type: integer }
+        kind: { type: string, enum: [ip, account] }
+        target: { type: string }
+        reason: { type: string }
+        by: { type: string }
+        created: { type: string, format: date-time }
+        expires: { type: string, format: date-time }
+    Report:
+      type: object
+      required: [id, reporter, reported, reason, messages, created]
+      properties:
+        id: { type: integer }
+        reporter: { type: string }
+        reported: { type: string }
+        reason: { type: string, enum: [spam, abuse, other] }
+        text: { type: string }
+        messages: { type: array, items: { type: string }, description: The reported stanzas as XML. }
+        created: { type: string, format: date-time }
+        resolved: { type: string, format: date-time }
+        resolved_by: { type: string }
     Rooms:
       type: object
       required: [enabled, hosts, rooms]

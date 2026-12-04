@@ -19,6 +19,7 @@ import (
 	"os/signal"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -27,8 +28,10 @@ import (
 	"xmppd/internal/auth"
 	"xmppd/internal/c2s"
 	"xmppd/internal/certs"
+	"xmppd/internal/component"
 	"xmppd/internal/config"
 	"xmppd/internal/directory"
+	"xmppd/internal/limits"
 	"xmppd/internal/roster"
 	"xmppd/internal/s2s"
 	"xmppd/internal/storage"
@@ -38,7 +41,7 @@ import (
 func main() {
 	cfgPath := flag.String("config", "/etc/xmppd/xmppd.toml", "bootstrap configuration file")
 	flag.Usage = func() {
-		fmt.Fprintf(os.Stderr, "usage: xmppd [-config FILE] [serve | migrate | init -domain D | config import -f FILE | config export [-redact]]\n")
+		fmt.Fprintf(os.Stderr, "usage: xmppd [-config FILE] [serve | migrate | init -domain D | config import -f FILE | config export [-redact] |\n\tadmin login -reason TEXT [-role R] | admin versions | admin rollback -to N]\n")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
@@ -64,7 +67,7 @@ func run(ctx context.Context, cfgPath, cmd string, args []string) error {
 	slog.SetDefault(newLogger(boot.Log))
 
 	switch cmd {
-	case "serve", "migrate", "init", "config":
+	case "serve", "migrate", "init", "config", "admin":
 	default:
 		return fmt.Errorf("unknown command %q", cmd)
 	}
@@ -91,6 +94,8 @@ func run(ctx context.Context, cfgPath, cmd string, args []string) error {
 		return initConfig(ctx, store, args)
 	case "config":
 		return configCmd(ctx, boot, store, args)
+	case "admin":
+		return adminCmd(ctx, boot, store, storage.NewAdminSessionStore(pool), args)
 	}
 	return serve(ctx, boot, pool, store)
 }
@@ -109,7 +114,7 @@ func serve(ctx context.Context, boot *config.Bootstrap, pool *pgxpool.Pool, stor
 	}
 	holder, err := config.NewHolder(version, rt)
 	if err != nil {
-		return fmt.Errorf("stored config version %d is invalid: %w (roll back with the break-glass CLI)", version, err)
+		return fmt.Errorf("stored config version %d is invalid: %w (roll back with `xmppd admin rollback` if [break_glass] is enabled, or restore the config_versions table)", version, err)
 	}
 	slog.Info("configuration loaded", "version", version, "domains", rt.Server.Domains)
 
@@ -135,6 +140,20 @@ func serve(ctx context.Context, boot *config.Bootstrap, pool *pgxpool.Pool, stor
 	srv.MUC.Store = storage.NewMUCStore(pool)
 	srv.MAM.Store = storage.NewMAMStore(pool)
 	srv.FAST, srv.FASTKey = storage.NewFASTStore(pool), sealer.Derive("fast-tokens")
+	srv.Components = &component.Service{Config: holder, Sealer: sealer, Router: srv.Router,
+		Log: slog.Default().With("component", "components")}
+	srv.Bans, srv.Reports = &limits.Bans{Store: storage.NewBanStore(pool)}, storage.NewReportStore(pool)
+	if err := srv.Bans.Load(ctx); err != nil {
+		return fmt.Errorf("loading bans: %w", err)
+	}
+	auditStore := storage.NewAuditStore(pool)
+	srv.Audit = func(actor, action, target string, details map[string]any) {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := auditStore.Record(ctx, storage.Actor{Subject: "xmpp:" + actor, Name: actor}, action, target, details); err != nil {
+			slog.Error("recording audit entry", "action", action, "err", err)
+		}
+	}
 	if err := srv.MUC.Load(ctx); err != nil {
 		return fmt.Errorf("loading rooms: %w", err)
 	}
@@ -158,6 +177,7 @@ func serve(ctx context.Context, boot *config.Bootstrap, pool *pgxpool.Pool, stor
 	if err != nil {
 		return fmt.Errorf("federation: %w", err)
 	}
+	fed.Bans = srv.Bans
 
 	holder.OnChange(func(old, cur *config.Snapshot) {
 		var paths []string
@@ -196,9 +216,9 @@ func serve(ctx context.Context, boot *config.Bootstrap, pool *pgxpool.Pool, stor
 	go stats.Run(ctx)
 
 	adm, err := admin.New(ctx, admin.Options{
-		Boot: boot, Config: holder, Store: store, Audit: storage.NewAuditStore(pool),
+		Boot: boot, Config: holder, Store: store, Audit: auditStore,
 		Sessions: storage.NewAdminSessionStore(pool), Sealer: sealer, Pool: pool, Certs: cs, LDAP: authn,
-		Directory: syncer, DirectoryData: dir, Rooms: srv.MUC,
+		Directory: syncer, DirectoryData: dir, Rooms: srv.MUC, XMPP: srv, Bans: srv.Bans, Reports: srv.Reports,
 		Federation: fed, Stats: stats, Log: slog.Default(), UI: ui.FS(),
 	})
 	if err != nil {
@@ -207,7 +227,7 @@ func serve(ctx context.Context, boot *config.Bootstrap, pool *pgxpool.Pool, stor
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	services := []func(context.Context) error{adm.ListenAndServe, srv.ListenAndServe, fed.ListenAndServe}
+	services := []func(context.Context) error{adm.ListenAndServe, srv.ListenAndServe, fed.ListenAndServe, srv.Components.ListenAndServe}
 	errc := make(chan error, len(services))
 	for _, run := range services {
 		go func() { errc <- run(ctx) }()

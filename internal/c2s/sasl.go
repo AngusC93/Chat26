@@ -355,9 +355,16 @@ func encodeSASL(b []byte) string {
 	return base64.StdEncoding.EncodeToString(b)
 }
 
-// loginAllowed is checked after every successful authentication, whatever
-// the mechanism.
+// loginAllowed refuses banned accounts, whatever the mechanism.
 func (ss *session) loginAllowed(local string) error {
+	if b := ss.srv.banned(local, ss.domain); b != nil {
+		ss.log.Info("login refused: account banned", "user", local+"@"+ss.domain, "ban", b.ID)
+		text := "This account is suspended."
+		if b.Reason != "" {
+			text += " " + b.Reason
+		}
+		return failed("account-disabled", text)
+	}
 	return nil
 }
 

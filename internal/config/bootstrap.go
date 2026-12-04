@@ -73,8 +73,12 @@ type SecretsBootstrap struct {
 	KeyFile string `toml:"key_file"`
 }
 
+// BreakGlassBootstrap controls emergency access that bypasses the identity
+// provider: the `xmppd admin` commands (one-time console sign-in links,
+// listing and rolling back config versions from the shell) and the
+// /auth/break-glass sign-in page. Off by default.
 type BreakGlassBootstrap struct {
-	Socket string `toml:"socket"` // Unix socket for `xmppd admin`, mode 0600
+	Enabled bool `toml:"enabled"`
 }
 
 type LogBootstrap struct {
@@ -115,9 +119,6 @@ func (b *Bootstrap) applyDefaults() {
 	}
 	if b.Admin.OIDC.RoleClaim == "" {
 		b.Admin.OIDC.RoleClaim = "groups"
-	}
-	if b.BreakGlass.Socket == "" {
-		b.BreakGlass.Socket = "/run/xmppd/admin.sock"
 	}
 	if b.Log.Level == "" {
 		b.Log.Level = "info"

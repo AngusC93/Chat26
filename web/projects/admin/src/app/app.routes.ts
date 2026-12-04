@@ -5,6 +5,8 @@ export const routes: Routes = [
   { path: 'federation', title: 'Federation', loadComponent: () => import('./federation/federation').then((m) => m.Federation) },
   { path: 'rooms', title: 'Group chat', loadComponent: () => import('./rooms/rooms').then((m) => m.RoomsPage) },
   { path: 'rooms/:jid', title: 'Room', loadComponent: () => import('./rooms/room-detail').then((m) => m.RoomDetail) },
+  { path: 'sessions', title: 'Sessions', loadComponent: () => import('./moderation/sessions').then((m) => m.SessionsPage) },
+  { path: 'moderation', title: 'Moderation', loadComponent: () => import('./moderation/moderation').then((m) => m.ModerationPage) },
   { path: 'directory', title: 'Directory', loadComponent: () => import('./directory/directory').then((m) => m.DirectoryPage) },
   {
     path: 'config',

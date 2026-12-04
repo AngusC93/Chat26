@@ -18,9 +18,12 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -30,8 +33,11 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"xmppd/internal/c2s"
 	"xmppd/internal/config"
+	"xmppd/internal/limits"
 	"xmppd/internal/obs"
+	"xmppd/internal/reports"
 	"xmppd/internal/s2s"
 	"xmppd/internal/storage"
 )
@@ -141,6 +147,7 @@ type harness struct {
 	sealer *config.Sealer
 	fed    *fakeFederation
 	rooms  *fakeRooms
+	xmpp   *fakeXMPP
 	src    Sources
 	ins    struct {
 		in, eg       obs.Histogram
@@ -255,6 +262,47 @@ func (f *fakeRooms) KickOccupant(j, nick, reason string) bool {
 	return false
 }
 
+type fakeXMPP struct {
+	mu        sync.Mutex
+	sessions  []c2s.SessionInfo
+	bans      *limits.Bans
+	reports   *storage.ReportStore
+	broadcast []string
+}
+
+func (f *fakeXMPP) Sessions() []c2s.SessionInfo {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.sessions)
+}
+
+func (f *fakeXMPP) KickSession(full, _ string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := len(f.sessions)
+	f.sessions = slices.DeleteFunc(f.sessions, func(s c2s.SessionInfo) bool { return s.JID == full })
+	return len(f.sessions) < n
+}
+
+func (f *fakeXMPP) KickUser(_ context.Context, bare string) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := len(f.sessions)
+	f.sessions = slices.DeleteFunc(f.sessions, func(s c2s.SessionInfo) bool { return strings.HasPrefix(s.JID, bare+"/") })
+	return n - len(f.sessions), nil
+}
+
+func (f *fakeXMPP) Broadcast(text string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.broadcast = append(f.broadcast, text)
+	return len(f.sessions)
+}
+
+func (f *fakeXMPP) AddBan(ctx context.Context, b limits.Ban) (limits.Ban, error) {
+	return f.bans.Add(ctx, b)
+}
+
 type fakeLDAP struct{ got config.LDAPConfig }
 
 func (f *fakeLDAP) TestConfig(_ context.Context, c config.LDAPConfig) error {
@@ -293,14 +341,21 @@ func newHarness(t *testing.T) *harness {
 			Scopes: []string{"openid", "groups"}, RoleClaim: "groups", CAFile: caFile, APIAudience: "xmppd-api"},
 		Roles: config.RoleMapBootstrap{Admin: []string{"admins"}, Operator: []string{"ops"}, Viewer: []string{"staff"}},
 	}}
+	boot.BreakGlass.Enabled = true
 	h.rooms = &fakeRooms{rooms: map[string]muc.Info{"lounge@conference.example.com": {JID: "lounge@conference.example.com",
 		Config: muc.Config{Name: "Lounge", Public: true}, Owners: []string{"alice@example.com"},
 		Occupants: []muc.Occupied{{Nick: "Ann/1", JID: "alice@example.com", Role: "moderator", Affiliation: "owner", Sessions: 1}}}}}
+	h.xmpp = &fakeXMPP{bans: &limits.Bans{Store: storage.NewBanStore(pool)}, reports: storage.NewReportStore(pool),
+		sessions: []c2s.SessionInfo{{JID: "alice@example.com/phone", IP: "198.51.100.7", Transport: "tcp", State: "active"},
+			{JID: "bob@example.com/pc", IP: "203.0.113.9", Transport: "websocket", State: "waiting"}}}
+	if err := h.xmpp.bans.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
 	h.fed = &fakeFederation{links: []s2s.Link{{ID: "l1", Direction: "in", Local: "example.com", Remote: "peer.example",
 		Domains: []s2s.LinkDomain{{Local: "example.com", Remote: "peer.example", Method: s2s.AuthDialback}}, Established: true}}}
 	h.srv, err = New(ctx, Options{Boot: boot, Config: h.holder, Store: store, Audit: storage.NewAuditStore(pool),
 		Sessions: storage.NewAdminSessionStore(pool), Sealer: h.sealer, Pool: pool, LDAP: &fakeLDAP{}, Stats: stats,
-		Federation: h.fed, Rooms: h.rooms,
+		Federation: h.fed, Rooms: h.rooms, XMPP: h.xmpp, Bans: h.xmpp.bans, Reports: h.xmpp.reports,
 		Log: testLogger(),
 		UI:  fstest.MapFS{"index.html": {Data: []byte(`<adm-root ngCspNonce="__CSP_NONCE__"></adm-root>`)}}})
 	if err != nil {
@@ -740,4 +795,164 @@ func testLogger() *slog.Logger {
 		return slog.New(slog.NewTextHandler(os.Stderr, nil))
 	}
 	return slog.New(slog.NewTextHandler(io.Discard, nil))
+}
+
+func TestAdminModeration(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	viewer := h.browser(map[string]any{"sub": "v", "groups": []string{"staff"}})
+	op := h.browser(map[string]any{"sub": "o", "name": "Olive", "groups": []string{"ops"}})
+
+	r := h.do(viewer, "GET", "/api/v1/sessions", "")
+	if r.Status != 200 || !strings.Contains(r.Raw, `"jid":"bob@example.com/pc"`) || !strings.Contains(r.Raw, `"state":"waiting"`) {
+		t.Fatalf("sessions: %d %s", r.Status, r.Raw)
+	}
+	if r = h.do(viewer, "GET", "/api/v1/sessions?q=198.51", ""); strings.Contains(r.Raw, "bob@") || !strings.Contains(r.Raw, "alice@") {
+		t.Fatalf("filtered sessions: %s", r.Raw)
+	}
+	if r = h.do(viewer, "DELETE", "/api/v1/sessions/alice@example.com%2Fphone", "", csrf...); r.Status != 403 {
+		t.Fatalf("viewer kick: %d", r.Status)
+	}
+	if r = h.do(viewer, "GET", "/api/v1/reports", ""); r.Status != 403 {
+		t.Fatalf("viewer reports: %d", r.Status)
+	}
+	if r = h.do(op, "DELETE", "/api/v1/sessions/alice@example.com%2Fphone", `{"reason":"testing"}`, csrf...); r.Status != 204 {
+		t.Fatalf("kick: %d %s", r.Status, r.Raw)
+	}
+	if r = h.do(op, "DELETE", "/api/v1/sessions/alice@example.com%2Fphone", "", csrf...); r.Status != 404 {
+		t.Fatalf("second kick: %d", r.Status)
+	}
+	if r = h.do(op, "POST", "/api/v1/users/bob@example.com/sign-out", "", csrf...); r.Status != 200 || r.Body["sessions_ended"] != 1.0 {
+		t.Fatalf("sign out: %d %s", r.Status, r.Raw)
+	}
+
+	// Bans: validation, add, list, remove.
+	for _, bad := range []string{`{"kind":"ip","target":"nonsense"}`, `{"kind":"account","target":"alice"}`,
+		`{"kind":"ip","target":"10.0.0.1","duration":"-1h"}`, `{"kind":"ip","target":"127.0.0.0/8"}`, `{"kind":"x","target":"y","extra":1}`} {
+		if r = h.do(op, "POST", "/api/v1/bans", bad, csrf...); r.Status != 400 {
+			t.Errorf("ban %s: %d %s", bad, r.Status, r.Raw)
+		}
+	}
+	r = h.do(op, "POST", "/api/v1/bans", `{"kind":"ip","target":"203.0.113.9","reason":"flood","duration":"1h"}`, csrf...)
+	if r.Status != 201 || r.Body["target"] != "203.0.113.9/32" || r.Body["by"] != "Olive" || r.Body["expires"] == nil {
+		t.Fatalf("add ban: %d %s", r.Status, r.Raw)
+	}
+	id := int64(r.Body["id"].(float64))
+	if h.xmpp.bans.IP(netip.MustParseAddr("203.0.113.9")) == nil {
+		t.Fatal("ban not in effect")
+	}
+	if r = h.do(viewer, "GET", "/api/v1/bans", ""); !strings.Contains(r.Raw, "203.0.113.9/32") {
+		t.Fatalf("list bans: %s", r.Raw)
+	}
+	if r = h.do(op, "DELETE", "/api/v1/bans/"+strconv.FormatInt(id, 10), "", csrf...); r.Status != 204 {
+		t.Fatalf("remove ban: %d %s", r.Status, r.Raw)
+	}
+	if r = h.do(op, "DELETE", "/api/v1/bans/"+strconv.FormatInt(id, 10), "", csrf...); r.Status != 404 {
+		t.Fatalf("second remove: %d", r.Status)
+	}
+
+	// Reports.
+	rep, err := h.xmpp.reports.Add(ctx, reports.Report{Reporter: "alice@example.com", Reported: "spam@evil.example", Reason: "spam", Messages: []string{"<message/>"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r = h.do(op, "GET", "/api/v1/reports", ""); r.Status != 200 || !strings.Contains(r.Raw, "spam@evil.example") {
+		t.Fatalf("reports: %d %s", r.Status, r.Raw)
+	}
+	if r = h.do(op, "POST", "/api/v1/reports/"+strconv.FormatInt(rep.ID, 10)+"/resolve", "", csrf...); r.Status != 204 {
+		t.Fatalf("resolve: %d %s", r.Status, r.Raw)
+	}
+	if r = h.do(op, "GET", "/api/v1/reports", ""); strings.Contains(r.Raw, "spam@evil.example") {
+		t.Fatalf("resolved report still open: %s", r.Raw)
+	}
+	if r = h.do(op, "GET", "/api/v1/reports?state=all", ""); !strings.Contains(r.Raw, `"resolved_by":"Olive"`) {
+		t.Fatalf("all reports: %s", r.Raw)
+	}
+
+	// Broadcast.
+	if r = h.do(op, "POST", "/api/v1/broadcast", `{"text":"  "}`, csrf...); r.Status != 400 {
+		t.Fatalf("empty broadcast: %d", r.Status)
+	}
+	if r = h.do(op, "POST", "/api/v1/broadcast", `{"text":"Restarting at noon"}`, csrf...); r.Status != 200 || len(h.xmpp.broadcast) != 1 {
+		t.Fatalf("broadcast: %d %s", r.Status, r.Raw)
+	}
+
+	for _, a := range []string{"session.kick", "user.sign_out", "ban.add", "ban.remove", "report.resolve", "broadcast"} {
+		if r = h.do(op, "GET", "/api/v1/audit?action="+a, ""); !strings.Contains(r.Raw, `"actor_name":"Olive"`) {
+			t.Errorf("%s not audited: %s", a, r.Raw)
+		}
+	}
+}
+
+func TestAdminBreakGlass(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	issue := func(valid time.Duration) string {
+		code := randomToken()
+		if err := h.srv.sessions.IssueBreakGlass(ctx, code, storage.BreakGlassCode{Role: "admin", Reason: "IdP outage",
+			IssuedBy: "root@host", SessionTTL: time.Hour, Expires: time.Now().Add(valid)}); err != nil {
+			t.Fatal(err)
+		}
+		return code
+	}
+	jar, _ := cookiejar.New(nil)
+	c := &http.Client{Jar: jar, Transport: h.ts.Client().Transport}
+	code := issue(time.Minute)
+
+	// Disabled (the default): neither the page nor the sign-in exists.
+	h.srv.Boot.BreakGlass.Enabled = false
+	off := h.srv.Handler()
+	h.srv.Boot.BreakGlass.Enabled = true
+	for _, m := range []string{"GET", "POST"} {
+		rec := httptest.NewRecorder()
+		off.ServeHTTP(rec, httptest.NewRequest(m, "/auth/break-glass?code="+code, nil))
+		if rec.Code != 404 {
+			t.Fatalf("disabled %s: %d", m, rec.Code)
+		}
+	}
+
+	// Opening the link does not use the code up.
+	for range 2 {
+		if r := h.do(c, "GET", "/auth/break-glass?code="+code, ""); r.Status != 200 || !strings.Contains(r.Raw, `name="code"`) {
+			t.Fatalf("page: %d %s", r.Status, r.Raw)
+		}
+	}
+	redeem := func(code string) int {
+		resp, err := c.PostForm(h.ts.URL+"/auth/break-glass", url.Values{"code": {code}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	if s := redeem(code); s != 200 {
+		t.Fatalf("redeem: %d", s)
+	}
+	me := h.do(c, "GET", "/api/v1/me", "")
+	if me.Status != 200 || me.Body["role"] != "admin" || me.Body["name"] != "Emergency access (root@host)" {
+		t.Fatalf("me: %d %s", me.Status, me.Raw)
+	}
+	// One use only; expired and unknown codes are refused.
+	other, _ := cookiejar.New(nil)
+	c.Jar = other
+	if s := redeem(code); s != 401 {
+		t.Fatalf("second use: %d", s)
+	}
+	if s := redeem(issue(-time.Second)); s != 401 {
+		t.Fatalf("expired code: %d", s)
+	}
+	if s := redeem("nonsense"); s != 401 {
+		t.Fatalf("unknown code: %d", s)
+	}
+	c.Jar = jar
+	r := h.do(c, "GET", "/api/v1/audit?action=admin.break_glass_issued", "")
+	if !strings.Contains(r.Raw, "IdP outage") || !strings.Contains(r.Raw, "root@host") {
+		t.Fatalf("issue not audited: %s", r.Raw)
+	}
+	if r = h.do(c, "GET", "/api/v1/audit?action=admin.login", ""); !strings.Contains(r.Raw, "break-glass:root@host") {
+		t.Fatalf("login not audited: %s", r.Raw)
+	}
+	if r = h.do(c, "POST", "/auth/logout", "", csrf...); r.Status != 200 || r.Body["logout_url"] != "" {
+		t.Fatalf("logout: %d %s", r.Status, r.Raw)
+	}
 }

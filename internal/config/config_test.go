@@ -352,7 +352,7 @@ func TestSchema(t *testing.T) {
 	if err := json.Unmarshal(b, &s); err != nil {
 		t.Fatal(err)
 	}
-	if s.Order[0] != "server" || len(s.Order) != 11 {
+	if s.Order[0] != "server" || len(s.Order) != 12 {
 		t.Fatalf("order = %v", s.Order)
 	}
 	ldap := s.Properties["ldap"].Properties
@@ -370,6 +370,41 @@ func TestSchema(t *testing.T) {
 			if f["title"] == nil {
 				t.Errorf("%s.%s has no label", name, field)
 			}
+		}
+	}
+}
+
+func TestComponentSecrets(t *testing.T) {
+	s, _ := NewSealer([]byte("0123456789abcdef0123456789abcdef"))
+	r := Defaults("example.com")
+	r.Components = []ComponentConfig{{Domain: "a.example.com", Secret: Secret{Plain: "one"}}, {Domain: "b.example.com", Secret: Secret{Plain: "two"}}}
+	if err := r.ResolveSecrets(nil, s); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	// Reordered, with secrets kept by {"set": true}: still open under their domain.
+	next := Defaults("example.com")
+	next.Components = []ComponentConfig{{Domain: "b.example.com", Secret: Secret{Set: true}}, {Domain: "a.example.com", Secret: Secret{Set: true}}}
+	if err := next.ResolveSecrets(r, s); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := s.Open(next.Components[0].Secret, "components[b.example.com].secret"); err != nil || v != "two" {
+		t.Fatalf("reordered secret: %q %v", v, err)
+	}
+	// Diffs never show ciphertext.
+	for _, c := range Diff(Defaults("example.com"), r) {
+		if b, _ := json.Marshal(c); strings.Contains(string(b), `"enc"`) {
+			t.Fatalf("diff exposes ciphertext: %s", b)
+		}
+	}
+	bad := Defaults("example.com")
+	bad.Components = []ComponentConfig{{Domain: "example.com"}, {Domain: "conference.example.com"}, {Domain: "x.example.com"}}
+	err := bad.Validate()
+	for _, want := range []string{`"example.com" is already served`, `"conference.example.com" is already served`, "components[x.example.com].secret"} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("validate: want %q in %v", want, err)
 		}
 	}
 }

@@ -13,9 +13,9 @@ Status key: `todo` · `wip` · `done` (meaning a test or compliance-tester resul
 | Core features | RFC 6120 | ✓ | ✓ | done | c2s: STARTTLS, SASL PLAIN, bind, stanza and stream errors, restricted XML. s2s: STARTTLS, SASL EXTERNAL, SRV lookup with fallback to port 5269, `from`/`to` checks (`invalid-from`, `host-unknown`, `improper-addressing`), no relaying; tested between two servers and against hand-written misbehaving peers. JIDs use RFC 7622 (PRECIS) |
 | TLS | RFC 7590 | ✓ | ✓ | done | TLS 1.3 only on every port, c2s and s2s, tested (TLS 1.2 refused). Peer names checked per RFC 9525 / RFC 6120 §13.7.2: DNS-ID, SRV-ID, XmppAddr. Certificates with only the serverAuth usage are accepted from connecting servers |
 | Direct TLS | XEP-0368 | – | ✓ | done | c2s (ALPN `xmpp-client`) and s2s (ALPN `xmpp-server`, `_xmpps-server` SRV records preferred at equal priority) |
-| Feature discovery | XEP-0030 | ✓ | ✓ | wip | Server and account disco#info/#items. Features are added as modules land |
+| Feature discovery | XEP-0030 | ✓ | ✓ | done | disco#info and #items for the server, accounts (bare JID answered by the server), rooms and services. Server items list group chat, upload and connected external components; the `http://jabber.org/protocol/commands` node lists the admin commands a caller may run; the server info carries the XEP-0157 form |
 | Feature broadcasts | XEP-0115 | – | ✓ | done | The server asks one client per caps hash, verifies the sha-1 hash (XEP-0115 §5.1, checked against the spec's examples) and caches the features; queried over s2s for remote contacts |
-| Server extensibility | XEP-0114 | ✓ | ✓ | todo | |
+| Server extensibility | XEP-0114 | ✓ | ✓ | done | `server.listeners.component` (meant for loopback; a warning is logged otherwise) and `components` (domain and sealed shared secret). Handshake per §3 compared in constant time; unknown domain `host-unknown`, wrong secret `not-authorized`, a second connection `conflict`, a stanza from outside the component's domain `invalid-from`. Component domains route locally and over federation; stanzas for one that is not connected are bounced with `service-unavailable` |
 | Event publishing | XEP-0163 | – | ✓ | done | Auto-create, publish-options (precondition-not-met), items, retract, create, owner configure/delete/purge; presence/open/roster/whitelist access; +notify filtering and last-item on presence; tested locally, across two servers and with Prosody in both directions. Explicit subscriptions are not supported |
 
 ## Web
@@ -67,7 +67,12 @@ disabled does not affect server compliance.
   pwdChangedTime (or modifyTimestamp) changes, after `ldap.scram_cache_max_age`, and on removal. A client that
   says it could bind but believes the server cannot (`y,,`) is refused. Not done: XEP-0474 SSDP.
 - XEP-0359 stanza IDs: done, on archived messages for users and rooms; forged IDs claiming this server, a user or a room are stripped. XEP-0421 occupant IDs are done: stable per room and user, and forged ones are stripped.
-- XEP-0050 / XEP-0133 admin ad-hoc commands, XEP-0377 spam reporting, XEP-0157 contact addresses.
+- XEP-0050 ad-hoc commands with XEP-0133 announce, get-online-users-num, get-online-users-list and
+  end-user-session: done, for the accounts in `server.admins`, audited like console actions.
+- XEP-0377 spam reporting: done. Reports attached to a block (`urn:xmpp:reporting:1` and the older `:0`) are
+  stored with the reported messages copied from the reporter's archive, and handled on the console's
+  Moderation page.
+- XEP-0157 contact addresses: done, from `server.contacts`.
 - Federation (done, phase 4): XEP-0220 dialback (fallback for servers whose certificate does not verify, unless
   `federation.require_valid_certs` lists them), XEP-0344 (a valid certificate skips the dialback callback),
   XEP-0288 bidirectional streams (only with a verified peer), XEP-0199 ping across servers. Federation with
@@ -76,3 +81,19 @@ disabled does not affect server compliance.
   senders (`remote-server-timeout`) rather than lost silently.
 - XEP-0077 in-band registration is **disabled**, because accounts come from LDAP.
 
+## Operations (not part of the suite)
+
+- Bans: address bans (IP or CIDR prefix) refuse client and server connections; account bans refuse sign-in.
+  Optional expiry. Adding a ban ends the sessions it covers. `limits.max_conns_per_ip` caps concurrent
+  connections per address.
+- Message of the day (`motd`), sent once per user per text as they come online, and announcements to everyone
+  online, from the console or XEP-0133.
+- Sessions page: every client session with its address, transport, CSI and resumption state; end one session,
+  or sign a user out everywhere (which also revokes their FAST tokens).
+- Break-glass, off unless `enabled = true` under `[break_glass]` in the bootstrap file (otherwise the commands
+  refuse to run and `/auth/break-glass` is not served): `xmppd admin login -reason …` prints a one-time console sign-in link that does not need the
+  identity provider (role and session lifetime chosen on the command line, at most 4 h); `xmppd admin versions`
+  and `xmppd admin rollback -to N` restore a configuration even while the server will not start. It works on
+  the database directly, with the service's own credentials, and everything is audited with the local user.
+- Load: `xmpp-load` checks steady traffic for loss, duplication and reordering, and with `-mode reconnect`
+  times cold, FAST and FAST-plus-resume logins.

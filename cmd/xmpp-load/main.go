@@ -5,6 +5,12 @@
 // losses. It exits non-zero if any message went missing.
 //
 //	go run ./cmd/xmpp-load -ca deploy/dev/certs/ca.crt -pairs 20 -rate 40 -duration 60s
+//
+// With -mode reconnect it instead measures how long clients take to get
+// back online: a cold password login, a FAST token login, and a FAST login
+// that resumes a dropped session.
+//
+//	go run ./cmd/xmpp-load -ca deploy/dev/certs/ca.crt -mode reconnect -n 50
 package main
 
 import (
@@ -33,6 +39,9 @@ func main() {
 	pairs := flag.Int("pairs", 10, "connection pairs (each pair is one resource of A and one of B)")
 	rate := flag.Float64("rate", 20, "messages per second sent by each connection")
 	duration := flag.Duration("duration", 30*time.Second, "how long to send")
+	mode := flag.String("mode", "traffic", "traffic, or reconnect to time logins")
+	n := flag.Int("n", 30, "reconnect: logins of each kind")
+	coldInterval := flag.Duration("cold-interval", 1100*time.Millisecond, "reconnect: pause between password logins (they are rate-limited per address)")
 	flag.Parse()
 
 	var roots *x509.CertPool
@@ -47,6 +56,11 @@ func main() {
 	split := func(s string) (string, string) { u, p, _ := strings.Cut(s, ":"); return u, p }
 	ua, pa := split(*a)
 	ub, pb := split(*b)
+	if *mode == "reconnect" {
+		reconnectBench(xmpptest.Options{Addr: *addr, Domain: *domain, RootCAs: roots, User: ua, Password: pa, Resource: "load-cold",
+			Timeout: time.Minute}, *n, *coldInterval)
+		return
+	}
 	connect := func(user, pw, res string) *xmpptest.Client {
 		c, err := xmpptest.Connect(xmpptest.Options{Addr: *addr, Domain: *domain, RootCAs: roots, User: user, Password: pw,
 			Resource: res, Timeout: time.Minute})

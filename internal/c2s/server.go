@@ -21,12 +21,14 @@ import (
 	"xmppd/internal/muc"
 	"xmppd/internal/offline"
 	"xmppd/internal/pep"
+	"xmppd/internal/reports"
 	"xmppd/internal/stanza"
 	"xmppd/internal/upload"
 	"xmppd/internal/userdata"
 
 	"xmppd/internal/auth"
 	"xmppd/internal/certs"
+	"xmppd/internal/component"
 	"xmppd/internal/config"
 	"xmppd/internal/limits"
 	"xmppd/internal/obs"
@@ -75,6 +77,14 @@ type Server struct {
 	FAST fast.Store
 	// FASTKey makes token values from stored token IDs.
 	FASTKey []byte
+	// Components are the external components (XEP-0114); nil for none.
+	Components *component.Service
+	// Bans refuses banned addresses and accounts.
+	Bans *limits.Bans
+	// Reports keeps spam and abuse reports (XEP-0377).
+	Reports reports.Store
+	// Audit, if set, records what XMPP administrators do (XEP-0133).
+	Audit func(actor, action, target string, details map[string]any)
 	// Directory is the synced LDAP data; nil without one (tests).
 	Directory *directory.Directory
 	Router    *router.Router
@@ -92,6 +102,7 @@ type Server struct {
 	PushInterval time.Duration
 
 	loginLimiter limits.PerIP
+	conns        limits.Conns
 	locks        ownerLocks
 	blockLists   blockCache
 	caps         capsCache
@@ -117,6 +128,7 @@ func New(cfg *config.Holder, cs *certs.Store, a auth.Authenticator, rs roster.St
 		OnPresence: s.onPresenceSeen}
 	s.MAM = newMAMWriter(s)
 	s.FAST, s.FASTKey = fast.NewMemory(), make([]byte, 32)
+	s.Bans, s.Reports = &limits.Bans{Store: &limits.MemoryBans{}}, &reports.Memory{}
 	rand.Read(s.FASTKey)
 	s.Router.Archive = s.archiveIncoming
 	s.TransferFilter = &upload.Filter{Config: cfg}
@@ -124,6 +136,11 @@ func New(cfg *config.Holder, cs *certs.Store, a auth.Authenticator, rs roster.St
 	s.MUC = muc.New(cfg, s.Router, muc.NewMemory(), func(j jid.JID) bool { return j.Local() != "" && s.servesDomain(j.Domain()) }, log)
 	s.MUC.MAM = s.MAM
 	s.Router.Component = func(domain string) func(*stanza.Stanza) {
+		if s.Components != nil {
+			if h := s.Components.Handler(domain); h != nil {
+				return h
+			}
+		}
 		if s.MUC != nil && s.MUC.IsHost(domain) {
 			return s.MUC.Handle
 		}
@@ -133,7 +150,8 @@ func New(cfg *config.Holder, cs *certs.Store, a auth.Authenticator, rs roster.St
 }
 
 func (s *Server) isLocal(domain string) bool {
-	return s.servesDomain(domain) || s.uploadHost(domain) || (s.MUC != nil && s.MUC.IsHost(domain))
+	return s.servesDomain(domain) || s.uploadHost(domain) || (s.MUC != nil && s.MUC.IsHost(domain)) ||
+		(s.Components != nil && s.Components.Serves(domain))
 }
 
 // servesDomain reports whether domain is one of the XMPP domains.

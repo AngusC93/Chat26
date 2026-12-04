@@ -215,7 +215,7 @@ export class RoomDetail implements OnInit {
   }
 }
 
-interface ReasonData { title: string; text: string; action: string; }
+export interface ReasonData { title: string; text: string; action: string; label?: string; }
 
 /** Confirms an action and asks for an optional reason; closes with the reason, or undefined. */
 @Component({
@@ -227,7 +227,7 @@ interface ReasonData { title: string; text: string; action: string; }
     <mat-dialog-content>
       <p>{{ data.text }}</p>
       <mat-form-field appearance="outline" class="reason">
-        <mat-label>Reason (optional, shown to occupants)</mat-label>
+        <mat-label>{{ data.label ?? 'Reason (optional, shown to occupants)' }}</mat-label>
         <input matInput [(ngModel)]="reason" maxlength="500" (keydown.enter)="ref.close(reason.trim())" />
       </mat-form-field>
     </mat-dialog-content>
@@ -238,7 +238,7 @@ interface ReasonData { title: string; text: string; action: string; }
   `,
   styles: `.reason { width: 100%; }`,
 })
-class ReasonDialog {
+export class ReasonDialog {
   protected readonly data = inject<ReasonData>(MAT_DIALOG_DATA);
   protected readonly ref = inject<MatDialogRef<ReasonDialog, string>>(MatDialogRef);
   protected reason = '';

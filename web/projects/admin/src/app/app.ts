@@ -116,6 +116,8 @@ export class App {
     { path: '/', label: 'Dashboard', icon: 'monitoring', exact: true, role: null },
     { path: '/federation', label: 'Federation', icon: 'hub', exact: false, role: null },
     { path: '/rooms', label: 'Rooms', icon: 'forum', exact: false, role: null },
+    { path: '/sessions', label: 'Sessions', icon: 'devices', exact: false, role: null },
+    { path: '/moderation', label: 'Moderation', icon: 'shield_person', exact: false, role: 'operator' as const },
     { path: '/directory', label: 'Directory', icon: 'group', exact: false, role: null },
     { path: '/config', label: 'Settings', icon: 'tune', exact: true, role: null },
     { path: '/config/versions', label: 'History', icon: 'history', exact: false, role: null },

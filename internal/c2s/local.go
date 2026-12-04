@@ -2,6 +2,8 @@ package c2s
 
 import (
 	"context"
+	"slices"
+	"strings"
 	"time"
 	"xmppd/internal/vcard"
 
@@ -42,6 +44,7 @@ func (ss *session) onBroadcastPresence(st *stanza.Stanza) {
 		ss.presenceToContacts(st, first)
 		ss.deliverOffline()
 		if first {
+			ss.sendMOTD()
 			// Tell the new resource about the user's other available resources.
 			for _, r := range ss.srv.Router.Table.Resources(ss.jid) {
 				if o, ok := r.(*session); ok && o != ss && o.available.Load() {
@@ -113,6 +116,14 @@ func (srv *Server) Server(st *stanza.Stanza) {
 	}
 	switch {
 	case child.Space == nsDiscoInfo && st.Type == "get":
+		if n := child.Attr("node"); n == nsCommands || strings.HasPrefix(n, nsAdmin+"#") {
+			q := xmlstream.NewElement(nsDiscoInfo, "query", "node", n).Add(
+				xmlstream.NewElement(nsDiscoInfo, "identity", "category", "automation", "type", pick(n == nsCommands, "command-list", "command-node")),
+				xmlstream.NewElement(nsDiscoInfo, "feature", "var", nsCommands),
+				xmlstream.NewElement(nsDiscoInfo, "feature", "var", nsDataForms))
+			srv.Router.DeliverTo(st.From, stanza.IQResult(st, st.To, q))
+			return
+		}
 		if child.Attr("node") != "" {
 			srv.replyError(st, stanza.ItemNotFound)
 			return
@@ -122,7 +133,12 @@ func (srv *Server) Server(st *stanza.Stanza) {
 		for _, f := range serverFeatures {
 			q.Add(xmlstream.NewElement(nsDiscoInfo, "feature", "var", f))
 		}
+		srv.serverInfo(q)
 		srv.Router.DeliverTo(st.From, stanza.IQResult(st, st.To, q))
+	case child.Space == nsDiscoItems && st.Type == "get" && child.Attr("node") == nsCommands:
+		srv.Router.DeliverTo(st.From, stanza.IQResult(st, st.To, srv.commandItems(st)))
+	case child.Space == nsCommands:
+		srv.commandIQ(st, child)
 	case child.Space == nsDiscoItems && st.Type == "get":
 		q := xmlstream.NewElement(nsDiscoItems, "query")
 		if it := srv.uploadItem(st.To.Domain()); it != nil {
@@ -130,6 +146,16 @@ func (srv *Server) Server(st *stanza.Stanza) {
 		}
 		if m := srv.Config.Load().MUC; m.Enabled && srv.MUC != nil {
 			q.Add(xmlstream.NewElement(nsDiscoItems, "item", "jid", m.Host(st.To.Domain()), "name", "Group chat"))
+		}
+		if srv.Components != nil {
+			// Connected components under this domain (only they can answer disco#info).
+			ds := srv.Components.Connected()
+			slices.Sort(ds)
+			for _, d := range ds {
+				if strings.HasSuffix(d, "."+st.To.Domain()) {
+					q.Add(xmlstream.NewElement(nsDiscoItems, "item", "jid", d))
+				}
+			}
 		}
 		srv.Router.DeliverTo(st.From, stanza.IQResult(st, st.To, q))
 	case child.Space == nsPing && st.Type == "get":
