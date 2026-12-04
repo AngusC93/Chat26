@@ -1,0 +1,77 @@
+# xmppd user guide
+
+This guide is for people who run xmppd. It covers the admin console, the settings for the web chat client, signing in
+with single sign-on, and the relay to other servers. The browser chat client itself is still being built; this guide
+will grow when it ships.
+
+## Signing in to the admin console
+
+Open `https://<server>:8443/` and sign in with your organisation's single sign-on. What you can do depends on your role:
+
+| Role | Can |
+|---|---|
+| Viewer | See the dashboard, sessions, rooms, the directory and the audit log. |
+| Operator | Also end sessions, sign users out, and manage bans and reports. |
+| Admin | Also change settings. |
+
+## Settings
+
+Choose **Settings** on the left, then a section. Changes apply as soon as you save, unless a field says it needs a
+restart. Every save is a new version: **history** shows who changed what, and lets you go back to an earlier version.
+
+### Web chat client
+
+| Setting | What it does |
+|---|---|
+| **Serve the web chat client** | Turns the browser client at `https://<server>:5443/chat/` on or off. |
+| **Single sign-on** | The OIDC provider your users sign in with. Leave **Issuer** empty to turn single sign-on off. |
+| **Single sign-on only** | Hides the password form in the web client. Native apps can still use the directory password. |
+| **Relay to other servers** | Lets users reach accounts on servers their browser can't connect to directly. Off by default. |
+
+**To set up single sign-on:**
+
+1. At your identity provider, register a public client (PKCE, no client secret) with
+   `https://<server>:5443/chat/` as its redirect URI.
+2. In **Single sign-on**, fill in **Issuer** (the provider's https URL) and **Client ID**.
+3. If your provider puts the username somewhere other than `preferred_username`, set **Username claim**.
+4. Save. Users whose username matches an account in the LDAP directory can now sign in. Banned and disabled accounts
+   can't.
+
+**To allow the relay:**
+
+1. Switch on **Enable the relay**.
+2. Under **Allowed destinations**, list the servers users may reach: host names (`xmpp.partner.org`), subdomain patterns
+   (`*.partner.org`), IP addresses or ranges (`10.20.0.0/16`). Private and internal addresses only work when you list
+   them as an IP or range.
+3. If a server uses its own certificate authority, put that CA's PEM file in **CA file**.
+4. Save.
+
+**Before you turn the relay on, know this:** the relay can read relayed messages that aren't end-to-end encrypted
+(OMEMO). Turn it on only for servers your organisation trusts. See [relay.md](relay.md) for the technical details.
+
+### Embedding the client in other sites
+
+Under **Web clients**, add each site that embeds the chat client:
+
+- **Allowed WebSocket origins:** sites whose pages may connect to this server, for example
+  `https://intranet.example.com`.
+- **Allowed embedders:** sites that may show the chat client in a frame.
+
+## Sessions
+
+**Sessions** lists everyone connected right now. Relayed connections show as **Relayed to** with their destination.
+From the **⋮** menu on a row, an operator can:
+
+- **End this session:** that one connection closes, and the user can sign in again.
+- **Sign the user out everywhere:** every session closes, and every device must sign in again.
+
+Banning an account or an address (**Moderation**) also closes its sessions and relayed connections straight away.
+
+## Checking that things work
+
+| Check | How |
+|---|---|
+| Health | The dashboard shows **Healthy**, or which check is failing. |
+| Sign-in methods offered | Open `https://<server>:5443/.well-known/xmpp-login.json`. |
+| Recent actions | **Audit** lists settings changes, kicks, bans and relayed connections, with who did them. |
+| Monitoring | Metrics are at `https://<server>:8443/metrics`; relay metrics start with `xmppd_relay_`. |
