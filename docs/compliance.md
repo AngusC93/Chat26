@@ -101,28 +101,29 @@ cannot reach one directly, the optional relay carries the session (see [relay.md
 
 | Feature | Spec | Client | Adv. Client | Status | Notes |
 |---|---|---|---|---|---|
-| Core | RFC 6120, RFC 7590 | ✓ | ✓ | wip | Protocol core in `web/projects/xmpp` (C2): SASL2/Bind2, SCRAM, OAUTHBEARER, FAST, legacy SASL + bind |
+| Core | RFC 6120, RFC 7590 | ✓ | ✓ | wip | Protocol core in `web/projects/xmpp`: SASL2/Bind2, SCRAM, OAUTHBEARER (single sign-on through the server's OIDC provider, PKCE, tested against Dex in the browser), FAST, legacy SASL + bind; unknown IQ requests answered with `service-unavailable` |
 | Direct TLS | XEP-0368 | – | ✓ | n/a | Browsers cannot open raw TLS sockets; the web client uses WebSocket over HTTPS |
-| Feature discovery / broadcasts | XEP-0030, XEP-0115 | ✓ | ✓ | wip | Answers disco#info, computes and sends the caps `ver` hash (C2); UI use in C3 |
-| Event publishing | XEP-0163 | – | ✓ | wip | Publish with publish-options, `+notify` interest via caps, live settings pushes (C2) |
+| Feature discovery / broadcasts | XEP-0030, XEP-0115 | ✓ | ✓ | done | Answers disco#info with its identity and features, computes and sends the caps `ver` hash; discovers upload services and peers' Jingle support |
+| Event publishing | XEP-0163 | – | ✓ | done | Publish with publish-options; `+notify` interest via caps for settings, bookmarks and avatars, each applied live |
 | Web connection | RFC 7395, XEP-0156 | ✓ | ✓ | done | WebSocket framing and host-meta discovery (JSON, then XRD); tested against xmppd and, via the relay, Prosody |
-| IM core | RFC 6121, XEP-0245 | ✓ | ✓ | wip | Roster with pushes (only from the account itself), subscriptions with approve/decline, presence per resource, 1:1 chat with optimistic sending, `/me` (C3). Roster versioning to come |
-| vCard, avatars | XEP-0054, XEP-0084, XEP-0153 + XEP-0398 | ✓ | ✓ | todo | 0084/0153 Advanced only |
+| IM core | RFC 6121, XEP-0245 | ✓ | ✓ | done | Roster with pushes (only from the account itself) and versioning where the server offers it (xmppd does not: optional for servers), subscriptions with approve/decline, presence per resource, 1:1 chat with optimistic sending, `/me` |
+| vCard, avatars | XEP-0054, XEP-0084, XEP-0153 + XEP-0398 | ✓ | ✓ | done | Contact profiles from vCard; avatars by the hash in presence (XEP-0153) or PEP notifications (XEP-0084), loaded from PEP then vCard, checked against the hash and sniffed as images; own picture scaled to 192 px and published with XEP-0084 (xmppd mirrors it to vCard) |
 | Carbons | XEP-0280 | ✓ | ✓ | done | Enabled inline in Bind2 (or by IQ on legacy servers); copies accepted only from the account's own address |
-| Blocking | XEP-0191 | – | ✓ | todo | |
-| Group chat | XEP-0045, XEP-0249 | ✓ | ✓ | wip | Join (instant room on create), group messages, leave (C2); invitations in C3 |
-| Advanced group chat | XEP-0048/0402, XEP-0313, XEP-0410, XEP-0049 fallback | – | ✓ | wip | Room MAM and self-ping done (C2); bookmarks in C3 |
+| Blocking | XEP-0191 | – | ✓ | done | Block, unblock and the blocked list, kept in step across devices; "Report spam" and "Report spam and block" send XEP-0377 reports with the archive ids of the last messages as evidence; file offers from non-contacts are declined |
+| Group chat | XEP-0045, XEP-0249 | ✓ | ✓ | done | Join (instant room on create), occupants with roles, affiliations and occupant ids (XEP-0421), subjects, kicks and bans shown with a rejoin, direct invitations sent and accepted (also mediated ones), from contacts or known rooms only |
+| Advanced group chat | XEP-0048/0402, XEP-0313, XEP-0410, XEP-0049 fallback | – | ✓ | done | Bookmarks in PEP (XEP-0402) with autojoin across devices and live updates, or XEP-0048 in private storage (XEP-0049) when the server has no `#compat`; room history from MAM; self-ping every 5 min with rejoin |
 | Private PEP storage | XEP-0223 | – | ✓ | done | Synced client settings (`urn:xmppd:chat:settings:0`, whitelist) |
 | Stream management | XEP-0198 | ✓ | ✓ | done | Inline enable/resume in Bind2/SASL2, acks, replay of unacknowledged stanzas; automatic reconnect with backoff (1 s to 1 min) resumes, else signs in again with FAST |
 | Receipts, chat states, corrections | XEP-0184, XEP-0085, XEP-0308 | – | ✓ | done | Delivery ticks, typing indicator, edit the last message with ↑; corrections accepted only from the original sender. De-duplication by XEP-0359 stanza and origin ids |
 | History | XEP-0313 | – | ✓ | done | MAM v2 with RSM paging back from the newest; results accepted only from the queried archive |
-| File upload | XEP-0363 | ✓ | ✓ | todo | Hidden while file transfer is off |
-| Jingle file transfer | XEP-0234 + XEP-0261 | – | ✓ | todo | Refused by the server while file transfer is off |
-| Client state indication | XEP-0352 | ✓ | ✓ | done | `setActive()`, offered in Bind2 or stream features; the UI ties it to page visibility (C3) |
+| File upload | XEP-0363 | ✓ | ✓ | done | Attach, drag and drop or paste; size limit from the service; shared with XEP-0066 out-of-band data; images shown inline. The button is hidden when the server offers no upload service (file transfer off) |
+| Jingle file transfer | XEP-0234 + XEP-0261 | – | ✓ | done | Send to a contact's device or accept offers, over in-band bytestreams with a SHA-256 check (XEP-0300); offers only from contacts, up to 100 MB. When the server's file-transfer switch is off the client reports "disabled by the administrator" |
+| Client state indication | XEP-0352 | ✓ | ✓ | done | Follows page visibility (`visibilitychange`), on every account |
 | Push | XEP-0357 | – | ✓ | n/a | Only for platforms without background connections; a browser tab keeps its connection |
 
-Beyond the suite, planned: SASL2/Bind2/FAST and OAUTHBEARER sign-in, multiple accounts on any server, OMEMO
-(XEP-0384, `eu.siacs.conversations.axolotl`), message styling (XEP-0393), consistent colours (XEP-0392).
+Beyond the suite, done: SASL2/Bind2/FAST and OAUTHBEARER sign-in, multiple accounts on any server (directly or
+through the relay), message styling (XEP-0393, markup kept visible), consistent colours (XEP-0392 hue, rendered in
+OKLCH for contrast on both themes). Planned: OMEMO (XEP-0384, `eu.siacs.conversations.axolotl`) in C4.
 
 ## Operations (not part of the suite)
 

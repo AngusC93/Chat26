@@ -3,6 +3,11 @@ import {
   chatMessage,
   chatStateMessage,
   Connection,
+  fileMessage,
+  FileTransfers,
+  Transfer,
+  UploadService,
+  uploadFile,
   parseMessage,
   queryArchive,
 } from '@xmppd/xmpp';
@@ -24,6 +29,14 @@ export interface Entry {
   /** Outgoing only. */
   delivery?: Delivery;
   edited: boolean;
+  /** An attached file's URL. */
+  file?: string;
+  /** For a file being uploaded: its name. */
+  uploading?: string;
+  /** The room's stable id for the sender (XEP-0421). */
+  occupantId?: string;
+  /** A file sent straight between clients (Jingle). */
+  transfer?: Transfer;
 }
 
 let keys = 0;
@@ -97,6 +110,8 @@ export class Conversation {
       stanzaId: m.stanzaId,
       delivery: m.outgoing ? 'sent' : undefined,
       edited: !!m.replaces,
+      file: m.file,
+      occupantId: m.occupantId,
     };
     this.messages.set([...list, e]);
     if (!m.outgoing && !opts.archived) this.unread.update((n) => n + 1);
@@ -127,6 +142,72 @@ export class Conversation {
     }
     // Stream management queues it while reconnecting and replays it on resume.
     c.send(chatMessage(this.peer, body, { id, type: this.kind === 'room' ? 'groupchat' : 'chat' }));
+  }
+
+  /** Uploads a file (XEP-0363) and shares its link, showing progress at once. */
+  async sendFile(file: Blob & { name?: string }, service: UploadService): Promise<void> {
+    const c = this.conn();
+    const e: Entry = {
+      key: `m${++keys}`,
+      from: this.kind === 'room' ? `${this.peer}/${this.nick ?? ''}` : this.ownAddress(),
+      outgoing: true,
+      body: file.name ?? 'file',
+      me: false,
+      time: new Date(),
+      delivery: 'sending',
+      edited: false,
+      uploading: file.name ?? 'file',
+    };
+    this.messages.update((l) => [...l, e]);
+    if (!c) {
+      this.patch((x) => x.key === e.key, { delivery: 'failed', uploading: undefined });
+      return;
+    }
+    try {
+      const url = await uploadFile(c, service, file);
+      const msg = fileMessage(this.peer, url, this.kind === 'room' ? 'groupchat' : 'chat');
+      this.patch((x) => x.key === e.key, {
+        body: url,
+        file: url,
+        id: msg.attr('id'),
+        uploading: undefined,
+        delivery: 'sent',
+      });
+      c.send(msg);
+    } catch (err) {
+      this.patch((x) => x.key === e.key, { delivery: 'failed', uploading: undefined });
+      throw err;
+    }
+  }
+
+  /** Shows a direct transfer (either way) in the conversation and follows its progress. */
+  addTransfer(t: Transfer): Entry {
+    const e: Entry = {
+      key: `m${++keys}`,
+      from: t.incoming ? this.peer : this.ownAddress(),
+      outgoing: !t.incoming,
+      body: t.file.name,
+      me: false,
+      time: new Date(),
+      edited: false,
+      transfer: t,
+    };
+    this.messages.update((l) => [...l, e]);
+    if (t.incoming) this.unread.update((n) => n + 1);
+    // New array on each change, so views re-render the entry.
+    t.onChange(() => this.messages.update((l) => [...l]));
+    return e;
+  }
+
+  /** Sends a file straight to the peer's client (Jingle), when it is online and able. */
+  async sendDirect(
+    file: Blob & { name?: string },
+    transfers: FileTransfers,
+    to: string,
+  ): Promise<Transfer> {
+    const t = await transfers.send(to, file);
+    this.addTransfer(t);
+    return t;
   }
 
   /** Corrects our last message (XEP-0308). */

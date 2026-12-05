@@ -7,6 +7,7 @@ import {
   StanzaError,
 } from './connection';
 import { XmlElement, parseXml, x } from './xml';
+import { JINGLE_FEATURES } from './jingle';
 
 /**
  * Several accounts at once, on any server. The home account is the one on
@@ -369,7 +370,12 @@ export class AccountManager {
       agentId: this.o.agentId,
       WebSocket: this.o.WebSocket,
       timeoutMs: this.o.timeoutMs,
-      discoFeatures: [SETTINGS_NODE + '+notify'],
+      discoFeatures: [
+        SETTINGS_NODE + '+notify',
+        'urn:xmpp:bookmarks:1+notify',
+        'urn:xmpp:avatar:metadata+notify',
+        ...JINGLE_FEATURES,
+      ],
       ...extra,
     };
     if (route.kind === 'relay') {
