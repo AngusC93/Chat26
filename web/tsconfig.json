@@ -6,6 +6,7 @@
     "paths": {
       "@xmppd/design-system": ["./projects/design-system/src/public-api.ts"],
       "@xmppd/xmpp": ["./projects/xmpp/src/public-api.ts"],
+      "@xmppd/omemo": ["./projects/omemo/src/public-api.ts"],
       "@xmppd/chat-state": ["./projects/chat-state/src/public-api.ts"],
       "@xmppd/chat": ["./projects/chat-ui/src/public-api.ts"]
     },

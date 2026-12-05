@@ -343,3 +343,59 @@ export function watchBookmarks(
     }
   });
 }
+
+/** A room's disco#info features (e.g. muc_membersonly, muc_nonanonymous). */
+export async function roomFeatures(c: Connection, room: string): Promise<string[]> {
+  const r = await c.iq(
+    x(
+      'iq',
+      NS.client,
+      { type: 'get', to: bare(room) },
+      x('query', 'http://jabber.org/protocol/disco#info'),
+    ),
+  );
+  return (
+    r
+      .child('query', 'http://jabber.org/protocol/disco#info')
+      ?.elements()
+      .filter((e) => e.name === 'feature')
+      .map((e) => e.attr('var') ?? '') ?? []
+  );
+}
+
+/** OMEMO in group chat is only for rooms where everyone's real address is known to all. */
+export function roomAllowsOmemo(features: string[]): boolean {
+  return features.includes('muc_membersonly') && features.includes('muc_nonanonymous');
+}
+
+/**
+ * The real addresses of a room's members, admins and owners, as far as we
+ * may see them (members-only rooms usually let members read the list).
+ */
+export async function roomMembers(c: Connection, room: string): Promise<string[]> {
+  const out = new Set<string>();
+  for (const affiliation of ['member', 'admin', 'owner']) {
+    try {
+      const r = await c.iq(
+        x(
+          'iq',
+          NS.client,
+          { type: 'get', to: bare(room) },
+          x(
+            'query',
+            'http://jabber.org/protocol/muc#admin',
+            {},
+            x('item', 'http://jabber.org/protocol/muc#admin', { affiliation }),
+          ),
+        ),
+      );
+      for (const it of r.child('query', 'http://jabber.org/protocol/muc#admin')?.elements() ?? []) {
+        const j = it.attr('jid');
+        if (j && tryParseJid(j)) out.add(bare(j));
+      }
+    } catch {
+      // Not allowed to see this list: occupants will have to do.
+    }
+  }
+  return [...out];
+}

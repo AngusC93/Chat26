@@ -7,8 +7,8 @@ import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatSlideToggleModule } from '@angular/material/slide-toggle';
-import { AccountSession } from '@xmppd/chat-state';
-import { isIP, Profile, publishAvatar, splitServer } from '@xmppd/xmpp';
+import { AccountSession, DeviceInfo, formatFingerprint, Trust } from '@xmppd/chat-state';
+import { bare, isIP, Profile, publishAvatar, splitServer } from '@xmppd/xmpp';
 import { Avatar } from './avatar';
 import { ChatService } from './chat.service';
 import { describeError } from './errors';
@@ -471,4 +471,178 @@ export class BlockedDialog {
   protected readonly data = inject<{ account: AccountSession }>(MAT_DIALOG_DATA);
   private readonly chat = inject(ChatService);
   protected readonly blocked = computed(() => (this.chat.tick(), this.data.account.blocked.value));
+}
+
+/**
+ * OMEMO keys: this device's fingerprint, and a contact's (or our own other)
+ * devices with their fingerprints and trust. Compare fingerprints in person
+ * or over a call, then mark them verified.
+ */
+@Component({
+  selector: 'xc-keys-dialog',
+  imports: COMMON,
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `
+    <h2 mat-dialog-title>Encryption keys</h2>
+    <mat-dialog-content>
+      @if (own(); as o) {
+        <section>
+          <h3>This device</h3>
+          <code class="fp">{{ format(o.fingerprint) }}</code>
+        </section>
+      }
+      <section>
+        <h3>{{ data.jid === ownJid() ? 'Your other devices' : data.jid }}</h3>
+        @if (loading()) {
+          <mat-progress-bar mode="indeterminate" />
+        }
+        @if (error()) {
+          <p class="error" role="alert">{{ error() }}</p>
+        }
+        <ul>
+          @for (d of devices(); track d.device) {
+            <li [class.inactive]="!d.active">
+              <code class="fp">{{ format(d.fingerprint) }}</code>
+              <span class="trust" [class]="d.trust">
+                <span class="material-symbols-outlined" aria-hidden="true">{{
+                  icon(d.trust)
+                }}</span>
+                {{ label(d.trust) }}{{ d.active ? '' : ' · no longer used' }}
+              </span>
+              <span class="actions">
+                @if (d.trust !== 'verified') {
+                  <button mat-button (click)="set(d.fingerprint, 'verified')">Mark verified</button>
+                }
+                @if (d.trust !== 'distrusted') {
+                  <button mat-button (click)="set(d.fingerprint, 'distrusted')">Distrust</button>
+                }
+                @if (d.trust === 'distrusted' || d.trust === 'undecided') {
+                  <button mat-button (click)="set(d.fingerprint, 'blind')">Trust</button>
+                }
+              </span>
+            </li>
+          } @empty {
+            @if (!loading()) {
+              <li class="empty">No devices with encryption keys.</li>
+            }
+          }
+        </ul>
+      </section>
+      <p class="hint">
+        Compare fingerprints with the other person, in person or on a call, before you mark them
+        verified. Once one of their keys is verified, new keys of theirs wait for your decision.
+      </p>
+    </mat-dialog-content>
+    <mat-dialog-actions align="end">
+      <button mat-button mat-dialog-close>Close</button>
+    </mat-dialog-actions>
+  `,
+  styles: `
+    mat-dialog-content {
+      min-width: min(440px, 80vw);
+    }
+    h3 {
+      font-size: 14px;
+      margin: var(--ds-space-3) 0 var(--ds-space-2);
+    }
+    ul {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+    }
+    li {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: var(--ds-space-2);
+      padding: var(--ds-space-2) 0;
+      border-bottom: 1px solid var(--ds-border);
+    }
+    li.inactive {
+      opacity: 0.6;
+    }
+    .fp {
+      flex-basis: 100%;
+      font-family: var(--ds-font-mono, monospace);
+      font-size: 13px;
+      letter-spacing: 0.02em;
+      word-spacing: 0.3em;
+      overflow-wrap: anywhere;
+    }
+    .trust {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 13px;
+      flex: 1;
+    }
+    .trust .material-symbols-outlined {
+      font-size: 18px;
+    }
+    .trust.verified {
+      color: var(--ds-success, #3fb950);
+    }
+    .trust.distrusted,
+    .trust.undecided {
+      color: var(--mat-sys-error);
+    }
+    .hint,
+    .empty {
+      color: var(--ds-text-2);
+      font-size: 13px;
+    }
+    .error {
+      color: var(--mat-sys-error);
+    }
+  `,
+})
+export class KeysDialog {
+  protected readonly data = inject<{ account: AccountSession; jid: string }>(MAT_DIALOG_DATA);
+  private readonly chat = inject(ChatService);
+  protected readonly devices = signal<DeviceInfo[]>([]);
+  protected readonly loading = signal(true);
+  protected readonly error = signal('');
+  protected readonly own = computed(() => (this.chat.tick(), this.data.account.omemo?.own.value));
+  protected readonly ownJid = computed(() =>
+    bare(this.data.account.connection?.address ?? this.data.account.id),
+  );
+  protected readonly format = formatFingerprint;
+
+  constructor() {
+    void this.load();
+  }
+
+  private async load(): Promise<void> {
+    const o = this.data.account.omemo;
+    try {
+      if (!o) throw new Error('Encryption is not set up on this device yet.');
+      const all = await o.deviceInfo(this.data.account.connection, this.data.jid);
+      const ownFp = o.own.value?.fingerprint;
+      this.devices.set(all.filter((d) => d.fingerprint !== ownFp));
+    } catch (e) {
+      this.error.set(describeError(e));
+    } finally {
+      this.loading.set(false);
+    }
+  }
+
+  protected async set(fingerprint: string, trust: Trust): Promise<void> {
+    await this.data.account.omemo?.setTrust(this.data.jid, fingerprint, trust);
+    this.devices.update((l) => l.map((d) => (d.fingerprint === fingerprint ? { ...d, trust } : d)));
+  }
+
+  protected icon(t: Trust): string {
+    return { verified: 'verified_user', blind: 'lock', undecided: 'help', distrusted: 'gpp_bad' }[
+      t
+    ];
+  }
+
+  protected label(t: Trust): string {
+    return {
+      verified: 'Verified',
+      blind: 'Trusted, not verified',
+      undecided: 'New: decide whether to trust',
+      distrusted: 'Distrusted',
+    }[t];
+  }
 }

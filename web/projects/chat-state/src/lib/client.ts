@@ -8,6 +8,7 @@ import {
   SyncedSettings,
   watchSettings,
 } from '@xmppd/xmpp';
+import { IdbOmemoStore, MemoryOmemoStore, OmemoStore } from './omemo-store';
 import { AccountSession } from './session';
 import { State } from './store';
 
@@ -16,6 +17,8 @@ export type Theme = 'dark' | 'light' | 'system';
 export interface ClientOptions extends ManagerOptions {
   /** Remembers which home account to restore on the next visit (localStorage in browsers). */
   remember?: { get(): string | undefined; set(v: string | undefined): void };
+  /** Where each account keeps its OMEMO keys; IndexedDB by default where there is one. */
+  omemoStore?: (account: string) => OmemoStore;
 }
 
 /**
@@ -37,7 +40,14 @@ export class ChatClient {
     this.manager.onChange((st) => {
       let s = this.accounts.value.find((a) => a.id === st.config.id);
       if (!s) {
-        s = new AccountSession(st.config.id, st === this.manager.home);
+        s = new AccountSession(
+          st.config.id,
+          st === this.manager.home,
+          false,
+          o.omemoStore ??
+            ((acct) =>
+              typeof indexedDB === 'undefined' ? new MemoryOmemoStore() : new IdbOmemoStore(acct)),
+        );
         this.accounts.update((l) => (s!.home ? [s!, ...l] : [...l, s!]));
       }
       s.sync(st);

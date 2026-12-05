@@ -358,3 +358,51 @@ func TestMUCAdminActions(t *testing.T) {
 		t.Fatal("room still listed")
 	}
 }
+
+// Presence relayed by a room is not someone online towards the account: the
+// account's PEP items must not be sent to room occupants. Doing so re-entered
+// the room while it was delivering, and deadlocked it (found with OMEMO's
+// open device list node).
+func TestMUCPresenceGetsNoPEPItems(t *testing.T) {
+	e := newEnv(t)
+	alice := e.connect(t, e.opts("alice", "alice-pw", "a"))
+	bob := e.connect(t, e.opts("bob", "bob-pw", "b"))
+	const node = "eu.siacs.conversations.axolotl.devicelist"
+	withCaps(t, alice, node+"+notify")
+	withCaps(t, bob, node+"+notify")
+	publish(t, alice, "p1", node, `<item id='current'><list xmlns='eu.siacs.conversations.axolotl'><device id='1'/></list></item>`,
+		field("pubsub#access_model", "open"))
+	publish(t, bob, "p2", node, `<item id='current'><list xmlns='eu.siacs.conversations.axolotl'><device id='2'/></list></item>`,
+		field("pubsub#access_model", "open"))
+
+	joinRoom(t, alice, "Alice", "")
+	bob.Send(`<presence to='` + room + `/Bob'><x xmlns='` + nsMUC + `'/>` + bob.Caps() + `</presence>`)
+	if _, err := bob.Expect(isSubject); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := alice.Expect(presenceFrom(room + "/Bob")); err != nil {
+		t.Fatal(err)
+	}
+	// A presence change in the room goes out with caps again.
+	alice.Send(`<presence to='` + room + `/Alice'><show>away</show>` + alice.Caps() + `</presence>`)
+	if _, err := bob.Expect(presenceFrom(room + "/Alice")); err != nil {
+		t.Fatal(err)
+	}
+	// The room still works, and nobody got PEP events through it.
+	alice.Send(`<message to='` + room + `' type='groupchat' id='after'><body>still here</body></message>`)
+	for _, c := range []*xmpptest.Client{alice, bob} {
+		var leaked *xmlstream.Element
+		_, err := c.Expect(func(m *xmlstream.Element) bool {
+			if strings.HasPrefix(m.Attr("from"), room) && strings.Contains(m.String(), "pubsub#event") {
+				leaked = m
+			}
+			return groupchatFrom(room+"/Alice", "after")(m)
+		})
+		if err != nil {
+			t.Fatalf("%s: room stuck: %v", c.JID, err)
+		}
+		if leaked != nil {
+			t.Fatalf("%s got a PEP event through the room: %s", c.JID, leaked)
+		}
+	}
+}

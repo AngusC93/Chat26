@@ -20,12 +20,28 @@ import {
   AddAccountDialog,
   AddressDialog,
   BlockedDialog,
+  KeysDialog,
   PasswordDialog,
   ProfileDialog,
 } from './dialogs';
 import { Avatar } from './avatar';
 import { describeError } from './errors';
 import { SignIn } from './sign-in';
+
+/** One line for the conversation list: files by name, not by link. */
+function preview(e: Conversation['messages']['value'][number]): string {
+  if (e.transfer) return e.transfer.file.name;
+  if (e.uploading) return e.uploading;
+  if (e.file) {
+    const path = e.file.split('#')[0]!;
+    try {
+      return decodeURIComponent(path.slice(path.lastIndexOf('/') + 1)) || 'File';
+    } catch {
+      return 'File';
+    }
+  }
+  return e.body;
+}
 
 interface Row {
   peer: string;
@@ -139,6 +155,9 @@ interface Row {
                   </button>
                   <button mat-menu-item (click)="blockedList(a)">
                     <span class="material-symbols-outlined">block</span> Blocked
+                  </button>
+                  <button mat-menu-item (click)="ownKeys(a)">
+                    <span class="material-symbols-outlined">key</span> Encryption keys
                   </button>
                   @if (!a.home) {
                     <button mat-menu-item (click)="removeAccount(a)">
@@ -492,7 +511,7 @@ export class XcClient implements OnInit {
         conv: c,
         contact,
         unread: c.unread.value,
-        last: c.typing.value ? 'typing…' : last && (last.outgoing ? 'You: ' : '') + last.body,
+        last: c.typing.value ? 'typing…' : last && (last.outgoing ? 'You: ' : '') + preview(last),
         time: last?.time.getTime() ?? 0,
       };
     });
@@ -531,6 +550,12 @@ export class XcClient implements OnInit {
 
   protected blockedList(account: AccountSession): void {
     this.dialog.open(BlockedDialog, { data: { account } });
+  }
+
+  /** This device's fingerprint and the account's other devices. */
+  protected ownKeys(account: AccountSession): void {
+    const jid = account.connection?.address.split('/')[0] ?? account.id;
+    this.dialog.open(KeysDialog, { data: { account, jid } });
   }
 
   protected async reportSpam(a: AccountSession, jid: string): Promise<void> {

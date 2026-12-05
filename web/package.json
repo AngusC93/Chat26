@@ -19,6 +19,8 @@
     "@angular/material": "^22.3.2",
     "@angular/platform-browser": "^22.3.0",
     "@angular/router": "^22.3.0",
+    "@noble/curves": "^2.4.0",
+    "@noble/hashes": "^2.4.0",
     "material-symbols": "^0.49.0",
     "rxjs": "~7.8.0",
     "tslib": "^2.3.0"
@@ -28,6 +30,7 @@
     "@angular/cli": "^22.3.0",
     "@angular/compiler-cli": "^22.3.0",
     "@playwright/test": "^1.65.2",
+    "@privacyresearch/libsignal-protocol-typescript": "^0.0.16",
     "jsdom": "^31.0.0",
     "prettier": "^3.8.1",
     "typescript": "~6.0.2",
