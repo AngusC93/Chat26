@@ -1,6 +1,13 @@
 {
   "name": "@xmppd/chat-state",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
-  "sideEffects": false
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/public-api.ts"
+  },
+  "peerDependencies": {
+    "@xmppd/xmpp": "^0.1.0",
+    "@xmppd/omemo": "^0.1.0"
+  }
 }

@@ -47,6 +47,11 @@ async function discover(
 
 /** Sends the browser to the identity provider. It comes back to redirect. */
 export async function startSso(m: LoginMethod, redirect: string): Promise<void> {
+  location.assign(await authorizeUrl(m, redirect));
+}
+
+/** The provider's authorization URL; the pending sign-in waits in sessionStorage. */
+async function authorizeUrl(m: LoginMethod, redirect: string): Promise<string> {
   if (!m.issuer || !m.client_id) throw new Error('sign-in method incomplete');
   const d = await discover(m.issuer);
   const p: Pending = {
@@ -73,7 +78,67 @@ export async function startSso(m: LoginMethod, redirect: string): Promise<void> 
     code_challenge: challenge,
     code_challenge_method: 'S256',
   }).toString();
-  location.assign(u.toString());
+  return u.toString();
+}
+
+const POPUP_MESSAGE = 'xmppd-sso';
+
+/**
+ * Signs in through a popup, for pages that must not navigate away (an
+ * embedded widget, a framed client; identity providers refuse to be framed).
+ * redirect must be a page of this origin that runs popupCallback(), such as
+ * the page embedding the widget.
+ */
+export async function ssoPopup(m: LoginMethod, redirect: string): Promise<SsoResult> {
+  // Opened before any await, so popup blockers see the user's click.
+  const w = open('about:blank', 'xmppd-sso', 'popup,width=520,height=680');
+  if (!w) throw new Error('The sign-in window was blocked. Allow popups for this site.');
+  try {
+    w.location.href = await authorizeUrl(m, redirect);
+  } catch (e) {
+    w.close();
+    throw e;
+  }
+  const url = await new Promise<string>((resolve, reject) => {
+    const done = (f: () => void) => {
+      removeEventListener('message', onMessage);
+      clearInterval(timer);
+      f();
+    };
+    const onMessage = (e: MessageEvent) => {
+      if (e.origin !== location.origin || e.source !== w) return;
+      const d = e.data as { type?: string; url?: string };
+      if (d?.type === POPUP_MESSAGE && typeof d.url === 'string') done(() => resolve(d.url!));
+    };
+    const timer = setInterval(() => {
+      if (w.closed) done(() => reject(new Error('Sign-in was cancelled.')));
+    }, 500);
+    addEventListener('message', onMessage);
+  });
+  w.close();
+  const r = await finishSso(new URL(url), false);
+  if (!r) throw new Error('Sign-in did not complete.');
+  return r;
+}
+
+/**
+ * In a sign-in popup that the provider sent back here: hands the result to
+ * the opener (same origin only) and closes. Returns true if this was one.
+ */
+export function popupCallback(): boolean {
+  const u = new URL(location.href);
+  if (!(u.searchParams.has('code') || u.searchParams.has('error')) || !u.searchParams.has('state'))
+    return false;
+  let opener: Window | null = null;
+  try {
+    opener = window.opener as Window | null;
+    if (!opener || opener.location.origin !== location.origin) return false;
+  } catch {
+    return false; // a cross-origin opener: not ours
+  }
+  opener.postMessage({ type: POPUP_MESSAGE, url: u.toString() }, location.origin);
+  close();
+  return true;
 }
 
 export interface SsoResult {
@@ -92,14 +157,17 @@ function claims(jwt: string): Record<string, unknown> {
  * Finishes a sign-in if this page load is the provider's redirect back;
  * otherwise returns undefined. Cleans the code out of the address bar.
  */
-export async function finishSso(url: URL = new URL(location.href)): Promise<SsoResult | undefined> {
+export async function finishSso(
+  url: URL = new URL(location.href),
+  cleanAddressBar = true,
+): Promise<SsoResult | undefined> {
   const code = url.searchParams.get('code');
   const state = url.searchParams.get('state');
   const error = url.searchParams.get('error');
   const raw = sessionStorage.getItem(KEY);
   if (!raw || (!code && !error)) return undefined;
   sessionStorage.removeItem(KEY);
-  history.replaceState(null, '', url.pathname);
+  if (cleanAddressBar) history.replaceState(null, '', url.pathname);
   const p = JSON.parse(raw) as Pending;
   if (state !== p.state) throw new Error('sign-in was not started here (state mismatch)');
   if (error) throw new Error(url.searchParams.get('error_description') || error);

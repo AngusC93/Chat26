@@ -15,7 +15,15 @@
         "build": {
           "builder": "@angular/build:library",
           "options": {
-            "tsConfig": "projects/design-system/tsconfig.lib.json"
+            "tsConfig": "projects/design-system/tsconfig.lib.json",
+            "outputPath": "dist/packages/design-system",
+            "assets": [
+              {
+                "glob": "**/*.scss",
+                "input": "projects/design-system/styles",
+                "output": "styles"
+              }
+            ]
           },
           "configurations": {
             "production": {},
@@ -218,6 +226,91 @@
         "test": {
           "builder": "@angular/build:unit-test",
           "options": {}
+        }
+      }
+    },
+    "xmpp": {
+      "projectType": "library",
+      "root": "projects/xmpp",
+      "sourceRoot": "projects/xmpp/src",
+      "prefix": "xc",
+      "architect": {
+        "build": {
+          "builder": "@angular/build:library",
+          "options": {
+            "tsConfig": "projects/xmpp/tsconfig.lib.json",
+            "outputPath": "dist/packages/xmpp"
+          },
+          "configurations": {
+            "production": {},
+            "development": {}
+          },
+          "defaultConfiguration": "production"
+        }
+      }
+    },
+    "omemo": {
+      "projectType": "library",
+      "root": "projects/omemo",
+      "sourceRoot": "projects/omemo/src",
+      "prefix": "xc",
+      "architect": {
+        "build": {
+          "builder": "@angular/build:library",
+          "options": {
+            "tsConfig": "projects/omemo/tsconfig.lib.json",
+            "outputPath": "dist/packages/omemo",
+            "allowedNonPeerDependencies": [
+              "@noble/curves",
+              "@noble/hashes"
+            ]
+          },
+          "configurations": {
+            "production": {},
+            "development": {}
+          },
+          "defaultConfiguration": "production"
+        }
+      }
+    },
+    "chat-state": {
+      "projectType": "library",
+      "root": "projects/chat-state",
+      "sourceRoot": "projects/chat-state/src",
+      "prefix": "xc",
+      "architect": {
+        "build": {
+          "builder": "@angular/build:library",
+          "options": {
+            "tsConfig": "projects/chat-state/tsconfig.lib.json",
+            "outputPath": "dist/packages/chat-state"
+          },
+          "configurations": {
+            "production": {},
+            "development": {}
+          },
+          "defaultConfiguration": "production"
+        }
+      }
+    },
+    "chat-ui": {
+      "projectType": "library",
+      "root": "projects/chat-ui",
+      "sourceRoot": "projects/chat-ui/src",
+      "prefix": "xc",
+      "architect": {
+        "build": {
+          "builder": "@angular/build:library",
+          "options": {
+            "tsConfig": "projects/chat-ui/tsconfig.lib.json",
+            "outputPath": "dist/packages/chat",
+            "compilationMode": "partial"
+          },
+          "configurations": {
+            "production": {},
+            "development": {}
+          },
+          "defaultConfiguration": "production"
         }
       }
     }

@@ -39,6 +39,7 @@ type Handler struct {
 	Config *config.Holder
 	fsys   fs.FS
 	index  []byte
+	widget []byte // widget.html, the isolated widget's page (nil if not built)
 	files  http.Handler
 }
 
@@ -53,6 +54,7 @@ func New(cfg *config.Holder, fsys fs.FS) (*Handler, error) {
 		return nil, err
 	}
 	h.index, h.files = idx, http.FileServerFS(fsys)
+	h.widget, _ = fs.ReadFile(fsys, "widget.html")
 	return h, nil
 }
 
@@ -85,6 +87,19 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := strings.TrimPrefix(path.Clean("/"+strings.TrimPrefix(r.URL.Path, Prefix)), "/")
+	// The isolated widget's page, with this response's nonce like index.html.
+	if (p == "widget" || p == "widget.html") && h.widget != nil {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		// It is also where the isolated widget's sign-in popup returns. That
+		// popup's opener is the iframe, under another site's page: with any
+		// COOP but unsafe-none the browser would cut the popup off from it.
+		// A cross-origin opener gains nothing: the popup hand-over posts only
+		// to a same-origin opener, and the bridge only talks to a parent frame.
+		w.Header().Set("Cross-Origin-Opener-Policy", "unsafe-none")
+		w.Write(bytes.ReplaceAll(h.widget, []byte(noncePlaceholder), []byte(nonce)))
+		return
+	}
 	if p != "" && p != "index.html" {
 		if fi, err := fs.Stat(h.fsys, p); err == nil && !fi.IsDir() {
 			if hashed.MatchString(p) {

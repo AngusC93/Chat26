@@ -370,6 +370,12 @@ export class Connection {
         this.iqs.delete(id);
         reject(new Error(`iq ${id} timed out`));
       }, this.timeout);
+      if (!this.socketOpen()) {
+        // Browsers drop sends on a closed socket without throwing: fail now.
+        clearTimeout(timer);
+        reject(new Error('not connected'));
+        return;
+      }
       this.iqs.set(id, { resolve, reject, timer });
       if (this.status === 'online' && this.sm) this.send(stanza);
       else this.ws!.send(stanza.toString());
@@ -381,12 +387,16 @@ export class Connection {
     this.userClosed = true;
     this.sm = undefined;
     try {
-      this.ws?.send(x('close', NS.framing).toString());
+      if (this.socketOpen()) this.ws!.send(x('close', NS.framing).toString());
       this.ws?.close();
     } catch {
       /* already closed */
     }
     this.closed(new Error('closed by the client'));
+  }
+
+  private socketOpen(): boolean {
+    return this.ws?.readyState === WebSocket.OPEN;
   }
 
   /** Drops the connection without closing the stream, so it can be resumed (tests, network changes). */

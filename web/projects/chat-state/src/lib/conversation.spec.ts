@@ -69,4 +69,42 @@ describe('Conversation', () => {
     conv.send('lost');
     expect(conv.messages.value[0]!.delivery).toBe('failed');
   });
+
+  it('holds sends until the encryption default is known, then encrypts them', async () => {
+    const { c, sent } = fakeConn();
+    const conv = new Conversation('them@x', 'chat', () => c);
+    conv.crypto = {
+      encrypt: async () => ({
+        sid: 1,
+        iv: new Uint8Array(12),
+        keys: [],
+        payload: new Uint8Array(1),
+      }),
+      sent: () => undefined,
+    } as unknown as Conversation['crypto'];
+    let decide!: () => void;
+    conv.decideEncryption(
+      new Promise<void>((r) => (decide = r)).then(() => conv.encrypt.set(true)),
+    );
+    conv.send('first');
+    expect(conv.messages.value[0]!.delivery).toBe('sending');
+    await Promise.resolve();
+    expect(sent).toHaveLength(0);
+    decide();
+    await new Promise((r) => setTimeout(r));
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.child('encrypted', 'eu.siacs.conversations.axolotl')).toBeDefined();
+    expect(conv.messages.value[0]).toMatchObject({ encryption: 'verified', delivery: 'sent' });
+  });
+
+  it('sends in the clear once decided against encryption', async () => {
+    const { c, sent } = fakeConn();
+    const conv = new Conversation('them@x', 'chat', () => c);
+    conv.decideEncryption(Promise.resolve());
+    conv.send('plain');
+    await new Promise((r) => setTimeout(r));
+    expect(sent).toHaveLength(1);
+    expect(conv.messages.value[0]!.delivery).toBe('sent');
+    expect(conv.messages.value[0]!.encryption).toBeUndefined();
+  });
 });

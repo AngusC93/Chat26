@@ -52,6 +52,8 @@ describe('ChatClient', () => {
     const alice = a.home!;
     const bob = b.home!;
 
+    // Plain messages: this is about receipts, corrections and history (OMEMO has its own tests).
+    await alice.setEncrypted('bob@localhost', false);
     const toBob = alice.open('bob@localhost');
     const text = `hello ${crypto.randomUUID()}`;
     toBob.send(text);
@@ -171,6 +173,7 @@ describe('ChatClient', () => {
     await until(() => !!a.home!.upload.value);
     const content = `file ${crypto.randomUUID()}`;
     const file = new File([content], 'note.txt', { type: 'text/plain' });
+    await a.home!.setEncrypted('bob@localhost', false); // a plain https link, not aesgcm://
     const conv = a.home!.open('bob@localhost');
     await conv.sendFile(file, a.home!.upload.value!);
     const sent = last(conv)!;
@@ -185,6 +188,8 @@ describe('ChatClient', () => {
     await a.signIn('alice', { password: 'alice-dev-pw' });
     await b.signIn('bob', { password: 'bob-dev-pw' });
     const conv = b.home!.open('alice@localhost');
+    // Plain, so the report carries the body.
+    await a.home!.setEncrypted('bob@localhost', false);
     a.home!.open('bob@localhost').send('buy cheap stuff');
     await until(() => last(conv)?.body === 'buy cheap stuff' && !!last(conv)!.stanzaId);
     await b.home!.block('alice@localhost', 'spam');

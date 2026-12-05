@@ -1,0 +1,18 @@
+{
+  "name": "@xmppd/chat-widget",
+  "version": "0.1.0",
+  "private": true,
+  "description": "<xmpp-chat-widget>: an XMPP chat (with OMEMO) for any web page",
+  "license": "MIT",
+  "type": "module",
+  "main": "widget.js",
+  "module": "widget.esm.js",
+  "types": "widget.d.ts",
+  "files": [
+    "widget.js",
+    "widget.esm.js",
+    "widget.d.ts",
+    "README.md"
+  ],
+  "sideEffects": true
+}

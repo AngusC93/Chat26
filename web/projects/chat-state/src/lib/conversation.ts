@@ -76,6 +76,8 @@ export class Conversation {
   /** Why the last encrypted send failed (cleared on the next send). */
   readonly encryptError = new State<unknown>(undefined);
   crypto?: ConversationCrypto;
+  /** Pending while the default for encrypt is being worked out: sends wait for it. */
+  private undecided?: Promise<void>;
   private oldest?: string;
   private composing = false;
 
@@ -156,22 +158,43 @@ export class Conversation {
       delivery: c?.status === 'online' ? 'sent' : 'sending',
       edited: false,
     };
-    const secure = this.encrypt.value && !!this.crypto;
-    if (secure) {
-      e.delivery = 'sending';
-      e.encryption = 'verified';
-    }
+    const waiting = this.undecided;
+    const secure = !waiting && this.encrypt.value && !!this.crypto;
+    if (secure || waiting) e.delivery = 'sending';
+    if (secure) e.encryption = 'verified';
     this.messages.update((l) => [...l, e]);
     this.composing = false;
     if (!c) {
       this.patch((x) => x.key === e.key, { delivery: 'failed' });
       return;
     }
+    // Never send in the clear just because the encryption default isn't known yet.
+    if (waiting) void waiting.then(() => this.dispatch(c, e.key, body, id));
+    else this.dispatch(c, e.key, body, id);
+  }
+
+  /**
+   * Holds sends until decided settles, so the first message of a new
+   * conversation is encrypted when the contact has OMEMO devices.
+   */
+  decideEncryption(decided: Promise<void>): void {
+    const p: Promise<void> = decided
+      .catch(() => undefined)
+      .finally(() => {
+        if (this.undecided === p) this.undecided = undefined;
+      });
+    this.undecided = p;
+  }
+
+  private dispatch(c: Connection, key: string, body: string, id: string): void {
     const type = this.kind === 'room' ? 'groupchat' : 'chat';
-    if (secure) {
-      void this.sendEncrypted(c, body, { id, type }, e.key);
+    if (this.encrypt.value && this.crypto) {
+      this.patch((x) => x.key === key, { encryption: 'verified', delivery: 'sending' });
+      void this.sendEncrypted(c, body, { id, type }, key);
       return;
     }
+    if (c.status === 'online')
+      this.patch((x) => x.key === key && x.delivery === 'sending', { delivery: 'sent' });
     // Stream management queues it while reconnecting and replays it on resume.
     c.send(chatMessage(this.peer, body, { id, type }));
   }
@@ -215,6 +238,7 @@ export class Conversation {
       this.patch((x) => x.key === e.key, { delivery: 'failed', uploading: undefined });
       return;
     }
+    await this.undecided;
     if (this.encrypt.value && this.crypto) {
       // Encrypted conversations share files encrypted: the server stores ciphertext only.
       try {

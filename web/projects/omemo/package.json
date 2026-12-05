@@ -1,11 +1,14 @@
 {
   "name": "@xmppd/omemo",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "license": "MIT",
   "sideEffects": false,
   "dependencies": {
     "@noble/curves": "^2.4.0",
     "@noble/hashes": "^2.4.0"
+  },
+  "exports": {
+    ".": "./src/public-api.ts"
   }
 }

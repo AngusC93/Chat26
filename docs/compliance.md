@@ -138,7 +138,11 @@ review and the manual checks below).
 - Trust is blind trust before verification: new keys are used until one key of that contact is verified; then
   new keys wait for a decision. Fingerprints, verify and distrust are in the keys dialog.
 - Encryption is on by default with contacts who have devices, and in group chats only for members-only,
-  non-anonymous rooms (to all members and occupants). Corrections are encrypted too.
+  non-anonymous rooms (to all members and occupants). Corrections are encrypted too. Sends wait until that
+  default is known (OMEMO started, the contact's devices or the room's settings fetched), so the first message
+  of a new conversation is never sent in the clear by accident.
+- Each device's bundle is a PEP node of its own. When the account runs out of nodes, the bundles of devices no
+  longer in the device list are deleted. The client does not yet remove abandoned devices from the list (C6).
 - Archived messages are decrypted, or shown from the plaintext kept when they arrived or were sent; messages sent
   before this device existed say so.
 - Files in encrypted chats are uploaded AES-256-GCM encrypted and shared as `aesgcm://` links.
@@ -152,9 +156,28 @@ Tests:
 - Interop with Syndace's python-omemo (OMEMO 0.3 backend) in a container (`make omemo-interop`), with sessions
   started from either side.
 
-Still to do: manual checks with Conversations, Gajim and Dino (send and receive both ways, files, history), and the
+OMEMO still to do: manual checks with Conversations, Gajim and Dino (send and receive both ways, files, history), and the
 security review. OMEMO 2 (`urn:xmpp:omemo:2`) is not done; the code keeps the crypto and the wire format apart for
 it.
+
+**Embedding (C5): done.**
+
+- `<xmpp-chat-widget>` (`web/projects/widget`, Lit, built with esbuild) is one conversation with sign-in
+  (password or single sign-on in a popup), OMEMO and its trust prompts. xmppd serves it at `/chat/widget.js`
+  and it is packed as `@xmppd/chat-widget`. The build fails above 80 KiB gzipped (57 KiB now).
+- Inline mode runs in the host page (the origin must be in `web.allowed_origins`). Isolated mode frames
+  `/chat/widget` (the origin must be in `web.frame_ancestors`) and bridges attributes, methods and events over
+  `postMessage`, checked by origin and window on both sides. `/chat/widget` sends `Cross-Origin-Opener-Policy:
+  unsafe-none`, so the single sign-on popup keeps its opener, the iframe.
+- `make packages` builds and packs `@xmppd/chat` (Angular components, partial compilation), `@xmppd/chat-state`,
+  `@xmppd/xmpp`, `@xmppd/omemo`, `@xmppd/design-system` and the widget into `web/dist/packages`. All are private
+  until a licence is chosen.
+- Demo hosts in `web/examples` are a plain HTML page and a Vite + React app, served on another origin.
+- Checked in Chromium (Playwright) against the dev stack:
+  - inline and isolated sign-in, chat both ways, encrypted from the first message;
+  - single sign-on through Dex in a popup in both modes, then a reload signed in by FAST;
+  - an origin that isn't allowed: inline can't connect, isolated is refused by `frame-ancestors`;
+  - the React host: props, events, and switching conversations.
 
 ## Operations (not part of the suite)
 

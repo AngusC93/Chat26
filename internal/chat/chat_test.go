@@ -49,6 +49,7 @@ var built = fstest.MapFS{
 	"index.html":         {Data: []byte(`<xc-root ngCspNonce="__CSP_NONCE__"></xc-root>`)},
 	"main-ABCDEFGH12.js": {Data: []byte("console.log(1)")},
 	"widget.js":          {Data: []byte("customElements.define()")},
+	"widget.html":        {Data: []byte(`<style nonce="__CSP_NONCE__"></style><xmpp-chat-widget bridge>`)},
 }
 
 func TestServesClient(t *testing.T) {
@@ -67,9 +68,24 @@ func TestServesClient(t *testing.T) {
 	if w.Header().Get("Cross-Origin-Opener-Policy") != "same-origin-allow-popups" {
 		t.Fatalf("COOP %q", w.Header().Get("Cross-Origin-Opener-Policy"))
 	}
-	// Client-side routes get index.html; files are files; missing files 404.
-	if w := get(h, "/chat/widget"); w.Code != 200 || !strings.Contains(w.Body.String(), "xc-root") {
-		t.Fatalf("widget route: %d", w.Code)
+	// The isolated widget's page, with a fresh nonce matching its CSP; other
+	// client-side routes get index.html; files are files; missing files 404.
+	for _, p := range []string{"/chat/widget", "/chat/widget.html"} {
+		w := get(h, p)
+		body := w.Body.String()
+		csp := w.Header().Get("Content-Security-Policy")
+		if w.Code != 200 || !strings.Contains(body, "xmpp-chat-widget bridge") || strings.Contains(body, "__CSP_NONCE__") ||
+			!strings.Contains(csp, "'nonce-"+strings.Split(strings.Split(body, `nonce="`)[1], `"`)[0]+"'") ||
+			w.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("%s: %d %q %q", p, w.Code, body, csp)
+		}
+		// The sign-in popup returns here and must keep its opener (the iframe).
+		if coop := w.Header().Get("Cross-Origin-Opener-Policy"); coop != "unsafe-none" {
+			t.Fatalf("%s: COOP %q", p, coop)
+		}
+	}
+	if w := get(h, "/chat/c/somewhere"); w.Code != 200 || !strings.Contains(w.Body.String(), "xc-root") {
+		t.Fatalf("client route: %d", w.Code)
 	}
 	if w := get(h, "/chat/main-ABCDEFGH12.js"); w.Code != 200 || !strings.Contains(w.Header().Get("Cache-Control"), "immutable") {
 		t.Fatalf("hashed asset: %d %v", w.Code, w.Header())

@@ -1,0 +1,28 @@
+<!doctype html>
+<!-- /chat/widget: <xmpp-chat-widget isolated> loads this in an iframe. It
+     reads with, theme and origin from the query and reports to the parent. -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Chat</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <style nonce="__CSP_NONCE__">
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: transparent;
+      }
+      xmpp-chat-widget {
+        height: 100%;
+        border: 0;
+        border-radius: 0;
+      }
+    </style>
+    <script src="/chat/widget.js" defer></script>
+  </head>
+  <body>
+    <xmpp-chat-widget bridge></xmpp-chat-widget>
+  </body>
+</html>

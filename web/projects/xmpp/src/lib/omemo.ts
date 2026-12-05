@@ -15,6 +15,7 @@ const AXOLOTL = 'eu.siacs.conversations.axolotl';
 const PUBSUB = 'http://jabber.org/protocol/pubsub';
 const PUBSUB_EVENT = 'http://jabber.org/protocol/pubsub#event';
 const PUBSUB_OWNER = 'http://jabber.org/protocol/pubsub#owner';
+const DISCO_ITEMS = 'http://jabber.org/protocol/disco#items';
 
 export const NS_OMEMO = {
   axolotl: AXOLOTL,
@@ -183,6 +184,36 @@ export async function publishBundle(c: Connection, deviceId: number, b: WireBund
         AXOLOTL,
         {},
         ...b.preKeys.map((k) => e('preKeyPublic', { preKeyId: k.id }, k.pub)),
+      ),
+    ),
+  );
+}
+
+/** The device ids of the bundle nodes we own (disco#items on our bare JID). */
+export async function ownBundleNodes(c: Connection): Promise<number[]> {
+  const r = await c.iq(
+    x('iq', NS.client, { type: 'get', to: bare(c.address) }, x('query', DISCO_ITEMS)),
+  );
+  const prefix = `${NS_OMEMO.bundles}:`;
+  return (r.child('query', DISCO_ITEMS)?.elements() ?? [])
+    .map((e) => e.attr('node') ?? '')
+    .filter((n) => n.startsWith(prefix))
+    .map((n) => Number(n.slice(prefix.length)))
+    .filter(validId);
+}
+
+/** Deletes one of our bundle nodes. */
+export async function deleteBundle(c: Connection, deviceId: number): Promise<void> {
+  await c.iq(
+    x(
+      'iq',
+      NS.client,
+      { type: 'set' },
+      x(
+        'pubsub',
+        PUBSUB_OWNER,
+        {},
+        x('delete', PUBSUB_OWNER, { node: `${NS_OMEMO.bundles}:${deviceId}` }),
       ),
     ),
   );

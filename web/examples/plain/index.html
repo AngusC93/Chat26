@@ -1,0 +1,100 @@
+<!doctype html>
+<!--
+  A plain HTML page embedding the chat widget. Nothing to build: load the
+  script from the XMPP server and place the element.
+
+  ?mode=isolated  the chat runs in an iframe served by the XMPP server; this
+                  page cannot read its messages or keys (needs this origin in
+                  web.frame_ancestors).
+  default         inline: runs in this page (needs this origin in
+                  web.allowed_origins, and as a redirect URI at the identity
+                  provider for single sign-on).
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Widget demo (plain HTML)</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <script src="https://localhost:5443/chat/widget.js"></script>
+    <style>
+      body {
+        font:
+          15px system-ui,
+          sans-serif;
+        margin: 0;
+        background: #eef0f4;
+        color: #222;
+      }
+      main {
+        max-width: 900px;
+        margin: 0 auto;
+        padding: 24px;
+        display: grid;
+        grid-template-columns: 1fr 360px;
+        gap: 24px;
+      }
+      xmpp-chat-widget {
+        height: 520px;
+      }
+      #log {
+        font:
+          12px ui-monospace,
+          monospace;
+        white-space: pre-wrap;
+        background: #fff;
+        border-radius: 8px;
+        padding: 8px;
+        max-height: 260px;
+        overflow: auto;
+      }
+      .badge {
+        background: #d33;
+        color: #fff;
+        border-radius: 999px;
+        padding: 0 8px;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <section>
+        <h1>Acme intranet</h1>
+        <p>
+          The host application. Mode: <strong id="mode"></strong> · Unread:
+          <span class="badge" id="unread">0</span>
+        </p>
+        <p>
+          <button id="bob">Chat with bob</button>
+          <button id="alice">Chat with alice</button>
+          <button id="theme">Toggle theme</button>
+          <button id="out">Sign out</button>
+        </p>
+        <h2>Events</h2>
+        <div id="log" aria-live="polite"></div>
+      </section>
+      <div id="slot"></div>
+    </main>
+    <script>
+      const params = new URLSearchParams(location.search);
+      const isolated = params.get('mode') === 'isolated';
+      document.getElementById('mode').textContent = isolated ? 'isolated (iframe)' : 'inline';
+      const w = document.createElement('xmpp-chat-widget');
+      w.setAttribute('with', params.get('with') || 'bob@localhost');
+      w.setAttribute('theme', params.get('theme') || 'dark');
+      if (isolated) w.setAttribute('isolated', '');
+      document.getElementById('slot').append(w);
+      const log = (s) => (document.getElementById('log').textContent += s + '\n');
+      for (const ev of ['signedin', 'signedout', 'unread', 'message'])
+        w.addEventListener(ev, (e) => log(`${ev} ${JSON.stringify(e.detail ?? null)}`));
+      w.addEventListener(
+        'unread',
+        (e) => (document.getElementById('unread').textContent = e.detail.count),
+      );
+      document.getElementById('bob').onclick = () => w.open('bob@localhost');
+      document.getElementById('alice').onclick = () => w.open('alice@localhost');
+      document.getElementById('theme').onclick = () =>
+        w.setAttribute('theme', w.getAttribute('theme') === 'dark' ? 'light' : 'dark');
+      document.getElementById('out').onclick = () => w.signOut();
+    </script>
+  </body>
+</html>

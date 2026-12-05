@@ -1,6 +1,7 @@
 {
   "name": "@xmppd/xmpp",
-  "version": "0.0.1",
+  "version": "0.1.0",
+  "private": true,
   "description": "XMPP protocol core for the xmppd web client. No framework; runs in browsers and Node.",
   "sideEffects": false,
   "exports": {

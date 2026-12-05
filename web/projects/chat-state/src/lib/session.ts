@@ -145,7 +145,7 @@ export class AccountSession {
       c = new Conversation(p, kind, () => this.conn);
       c.crypto = this.crypto;
       this.conversations.update((l) => [...l, c!]);
-      void this.defaultEncryption(c);
+      c.decideEncryption(this.defaultEncryption(c));
     }
     return c;
   }
@@ -158,11 +158,28 @@ export class AccountSession {
     await this.omemo?.setPreference(conv.peer, on);
   }
 
-  /** On for contacts with OMEMO devices, unless the user chose otherwise. */
+  /** Settles once OMEMO has started, or failed to. */
+  private omemoSettled(): Promise<void> {
+    if (this.omemoReady.value !== undefined) return Promise.resolve();
+    return new Promise((resolve) => {
+      const stop = this.omemoReady.subscribe((v) => {
+        if (v === undefined) return;
+        stop();
+        resolve();
+      });
+    });
+  }
+
+  /**
+   * On for contacts with OMEMO devices, unless the user chose otherwise.
+   * Waits for OMEMO to start: a conversation opened before that must not
+   * send its first messages in the clear.
+   */
   private async defaultEncryption(conv: Conversation): Promise<void> {
+    await this.omemoSettled();
     const o = this.omemo;
     const c = this.conn;
-    if (!o) return;
+    if (!o || !this.omemoReady.value) return;
     const pref = await o.preference(conv.peer);
     if (pref !== undefined) {
       conv.encrypt.set(pref && (conv.kind === 'chat' || !!this.room(conv.peer)?.omemo));
@@ -328,12 +345,13 @@ export class AccountSession {
     this.patchRoom(jid, { joined: true });
     const conv = this.open(jid, 'room');
     conv.nick = nick;
-    void roomFeatures(c, jid)
-      .then((f) => {
+    // Whether the room allows OMEMO decides the default: sends wait for it.
+    conv.decideEncryption(
+      roomFeatures(c, jid).then((f) => {
         this.patchRoom(jid, { omemo: roomAllowsOmemo(f) });
-        void this.defaultEncryption(conv);
-      })
-      .catch(() => undefined);
+        return this.defaultEncryption(conv);
+      }),
+    );
     if (opts.bookmark !== false && !this.bookmarks.some((b) => b.room === jid && b.autojoin)) {
       const b: Bookmark = { room: jid, nick, autojoin: true, name: opts.name };
       await saveBookmark(c, this.store, b, this.bookmarks).catch(() => undefined);
@@ -459,7 +477,6 @@ export class AccountSession {
     try {
       await this.omemo.start(c);
       this.omemoReady.set(true);
-      for (const conv of this.conversations.value) void this.defaultEncryption(conv);
     } catch {
       this.omemoReady.set(false);
     }
