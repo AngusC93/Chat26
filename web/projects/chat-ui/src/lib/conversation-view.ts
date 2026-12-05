@@ -15,19 +15,28 @@ import { MatButtonModule } from '@angular/material/button';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatMenuModule } from '@angular/material/menu';
 import { MatDialog } from '@angular/material/dialog';
-import { ProfileDialog } from './dialogs';
+import { KeysDialog, ProfileDialog } from './dialogs';
 import { describeError, describeTransferError } from './errors';
-import { AccountSession, Conversation, Entry } from '@xmppd/chat-state';
+import { AccountSession, Conversation, Entry, OmemoError } from '@xmppd/chat-state';
 import type { Transfer } from '@xmppd/xmpp';
 import { ChatService } from './chat.service';
 import { StyledText } from './styled-text';
+import { EncryptedFile } from './encrypted-file';
 import { nameHue } from '@xmppd/xmpp';
 
 const WINDOW = 200;
 
 @Component({
   selector: 'xc-conversation',
-  imports: [DatePipe, FormsModule, MatButtonModule, MatMenuModule, MatTooltipModule, StyledText],
+  imports: [
+    DatePipe,
+    EncryptedFile,
+    FormsModule,
+    MatButtonModule,
+    MatMenuModule,
+    MatTooltipModule,
+    StyledText,
+  ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <header>
@@ -43,6 +52,11 @@ const WINDOW = 200;
           <button mat-menu-item (click)="showProfile()">
             <span class="material-symbols-outlined">account_circle</span> Profile
           </button>
+          @if (omemoReady()) {
+            <button mat-menu-item (click)="showKeys(conv().peer)">
+              <span class="material-symbols-outlined">key</span> Encryption keys
+            </button>
+          }
           @if (isBlocked()) {
             <button mat-menu-item (click)="account().unblock(conv().peer)">
               <span class="material-symbols-outlined">lock_open</span> Unblock
@@ -158,6 +172,8 @@ const WINDOW = 200;
                     ><span class="material-symbols-outlined">upload</span> Uploading
                     {{ m.uploading }}…</span
                   >
+                } @else if (m.file && m.file.startsWith('aesgcm://')) {
+                  <xc-encrypted-file [link]="m.file" />
                 } @else if (m.file) {
                   @if (isImage(m.file)) {
                     <a [href]="m.file" target="_blank" rel="noopener noreferrer"
@@ -169,12 +185,30 @@ const WINDOW = 200;
                       {{ fileName(m.file) }}</a
                     >
                   }
+                } @else if (m.encryption === 'failed') {
+                  <em class="undecryptable">{{ m.body }}</em>
                 } @else if (m.me) {
                   <em>* {{ m.outgoing ? 'you' : nickOf(m) }} {{ m.body }}</em>
                 } @else {
                   <xc-styled-text [body]="m.body" />
                 }
                 <span class="meta">
+                  @if (m.encryption && m.encryption !== 'failed') {
+                    <span
+                      class="material-symbols-outlined lock"
+                      [class.warn]="m.encryption === 'untrusted'"
+                      role="img"
+                      [attr.aria-label]="lockLabel(m)"
+                      [matTooltip]="lockLabel(m)"
+                      >{{
+                        m.encryption === 'untrusted'
+                          ? 'gpp_maybe'
+                          : m.encryption === 'verified' && !m.outgoing
+                            ? 'verified_user'
+                            : 'lock'
+                      }}</span
+                    >
+                  }
                   @if (m.edited) {
                     <span>edited</span>
                   }
@@ -273,6 +307,32 @@ const WINDOW = 200;
       @if (fileError()) {
         <p class="file-error" role="alert">{{ fileError() }}</p>
       }
+      @if (encryptProblem(); as p) {
+        <p class="file-error" role="alert">
+          {{ p.text }}
+          @if (p.keysFor) {
+            <button mat-button type="button" (click)="showKeys(p.keysFor)">Review keys</button>
+          }
+        </p>
+      }
+      @if (canEncrypt()) {
+        <button
+          mat-icon-button
+          type="button"
+          class="lock-toggle"
+          [class.on]="encrypted()"
+          (click)="toggleEncryption()"
+          [attr.aria-pressed]="encrypted()"
+          [attr.aria-label]="
+            encrypted()
+              ? 'End-to-end encrypted (OMEMO). Turn off'
+              : 'Not encrypted. Turn on end-to-end encryption'
+          "
+          [matTooltip]="encrypted() ? 'End-to-end encrypted (OMEMO)' : 'Not end-to-end encrypted'"
+        >
+          <span class="material-symbols-outlined">{{ encrypted() ? 'lock' : 'lock_open' }}</span>
+        </button>
+      }
       <textarea
         (paste)="paste($event)"
         #box
@@ -281,8 +341,8 @@ const WINDOW = 200;
         [(ngModel)]="draft"
         (input)="typed()"
         (keydown)="keydown($event)"
-        [attr.aria-label]="'Message ' + title()"
-        placeholder="Message"
+        [attr.aria-label]="(encrypted() ? 'Encrypted message to ' : 'Message ') + title()"
+        [placeholder]="encrypted() ? 'Encrypted message' : 'Message'"
       ></textarea>
       <button mat-icon-button type="submit" aria-label="Send" [disabled]="!draft.trim()">
         <span class="material-symbols-outlined">send</span>
@@ -465,8 +525,18 @@ const WINDOW = 200;
       opacity: 0.7;
       vertical-align: bottom;
     }
-    .tick {
+    .tick,
+    .lock {
       font-size: 14px;
+    }
+    .lock.warn {
+      color: var(--mat-sys-error);
+    }
+    .undecryptable {
+      color: var(--ds-text-2);
+    }
+    .lock-toggle.on {
+      color: var(--ds-success, #3fb950);
     }
     .composer {
       display: flex;
@@ -747,6 +817,58 @@ export class ConversationView {
   protected readonly isBlocked = computed(
     () => (this.chat.tick(), this.account().blocked.value.includes(this.conv().peer)),
   );
+
+  protected readonly omemoReady = computed(
+    () => (this.chat.tick(), !!this.account().omemoReady.value),
+  );
+  protected readonly encrypted = computed(() => (this.chat.tick(), this.conv().encrypt.value));
+  /** Encryption can be switched on: our keys are ready, and it is 1:1 or an eligible room. */
+  protected readonly canEncrypt = computed(() => {
+    this.chat.tick();
+    if (!this.account().omemoReady.value) return false;
+    const c = this.conv();
+    return c.kind === 'chat' || !!this.account().room(c.peer)?.omemo || c.encrypt.value;
+  });
+  protected readonly encryptProblem = computed(() => {
+    this.chat.tick();
+    const e = this.conv().encryptError.value;
+    if (!e) return undefined;
+    if (e instanceof OmemoError) {
+      if (e.code === 'undecided')
+        return {
+          text: 'Not sent: there are new encryption keys to decide on.',
+          keysFor: e.devices[0]?.jid,
+        };
+      if (e.code === 'no-devices' || e.code === 'no-trusted-devices')
+        return {
+          text: `Not sent: ${e.message} Turn encryption off to send it unencrypted.`,
+          keysFor: e.code === 'no-trusted-devices' ? this.conv().peer : undefined,
+        };
+      return { text: `Not sent: ${e.message}` };
+    }
+    return { text: `Not sent: ${describeError(e)}` };
+  });
+
+  protected toggleEncryption(): void {
+    void this.account().setEncrypted(this.conv().peer, !this.conv().encrypt.value);
+  }
+
+  protected lockLabel(m: Entry): string {
+    switch (m.encryption) {
+      case 'verified':
+        return m.outgoing ? 'End-to-end encrypted' : 'End-to-end encrypted, verified sender';
+      case 'blind':
+        return 'End-to-end encrypted, sender’s key not verified';
+      case 'untrusted':
+        return 'End-to-end encrypted with a key you have not trusted';
+      default:
+        return '';
+    }
+  }
+
+  protected showKeys(jid: string): void {
+    this.dialog.open(KeysDialog, { data: { account: this.account(), jid } });
+  }
 
   protected showProfile(): void {
     this.dialog.open(ProfileDialog, { data: { account: this.account(), jid: this.conv().peer } });

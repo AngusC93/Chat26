@@ -1,5 +1,7 @@
 import {
   ChatMessage,
+  EncryptedElement,
+  encryptedMessage,
   chatMessage,
   chatStateMessage,
   Connection,
@@ -11,6 +13,7 @@ import {
   parseMessage,
   queryArchive,
 } from '@xmppd/xmpp';
+import { aesgcmLink, encryptFile } from '@xmppd/omemo';
 import { State } from './store';
 
 export type Delivery = 'sending' | 'sent' | 'delivered' | 'failed';
@@ -37,6 +40,18 @@ export interface Entry {
   occupantId?: string;
   /** A file sent straight between clients (Jingle). */
   transfer?: Transfer;
+  /** OMEMO: how the sender's key is trusted, or 'failed' if it could not be decrypted. */
+  encryption?: ChatMessage['encryption'];
+}
+
+/** What a conversation needs for end-to-end encryption (OMEMO). */
+export interface ConversationCrypto {
+  /** Encrypts a body for the conversation's recipients. */
+  encrypt(conv: Conversation, body: string): Promise<EncryptedElement>;
+  /** Decrypts m in place (body and encryption), for live or archived messages. */
+  decrypt(conv: Conversation, m: ChatMessage, archived: boolean): Promise<void>;
+  /** Remembers what we sent, so our own archived copy can be shown. */
+  sent(conv: Conversation, id: string, body: string): void;
 }
 
 let keys = 0;
@@ -56,6 +71,11 @@ export class Conversation {
   readonly loading = new State(false);
   /** Our nickname, for rooms. */
   nick?: string;
+  /** Messages we send are OMEMO-encrypted. */
+  readonly encrypt = new State(false);
+  /** Why the last encrypted send failed (cleared on the next send). */
+  readonly encryptError = new State<unknown>(undefined);
+  crypto?: ConversationCrypto;
   private oldest?: string;
   private composing = false;
 
@@ -78,9 +98,10 @@ export class Conversation {
     if (m.replaces) {
       // Only the original sender may correct a message (XEP-0308 §4).
       const done = this.patch((e) => e.id === m.replaces && e.from === m.from, {
-        body: m.body,
+        body: m.me ? m.body.slice(4) : m.body,
         me: m.me,
         edited: true,
+        encryption: m.encryption,
       });
       if (done) return false;
     }
@@ -112,6 +133,7 @@ export class Conversation {
       edited: !!m.replaces,
       file: m.file,
       occupantId: m.occupantId,
+      encryption: m.encryption,
     };
     this.messages.set([...list, e]);
     if (!m.outgoing && !opts.archived) this.unread.update((n) => n + 1);
@@ -134,14 +156,44 @@ export class Conversation {
       delivery: c?.status === 'online' ? 'sent' : 'sending',
       edited: false,
     };
+    const secure = this.encrypt.value && !!this.crypto;
+    if (secure) {
+      e.delivery = 'sending';
+      e.encryption = 'verified';
+    }
     this.messages.update((l) => [...l, e]);
     this.composing = false;
     if (!c) {
       this.patch((x) => x.key === e.key, { delivery: 'failed' });
       return;
     }
+    const type = this.kind === 'room' ? 'groupchat' : 'chat';
+    if (secure) {
+      void this.sendEncrypted(c, body, { id, type }, e.key);
+      return;
+    }
     // Stream management queues it while reconnecting and replays it on resume.
-    c.send(chatMessage(this.peer, body, { id, type: this.kind === 'room' ? 'groupchat' : 'chat' }));
+    c.send(chatMessage(this.peer, body, { id, type }));
+  }
+
+  private async sendEncrypted(
+    c: Connection,
+    body: string,
+    opts: { id: string; type: 'chat' | 'groupchat'; replaces?: string },
+    key?: string,
+  ): Promise<boolean> {
+    this.encryptError.set(undefined);
+    try {
+      const el = await this.crypto!.encrypt(this, body);
+      this.crypto!.sent(this, opts.id, body);
+      c.send(encryptedMessage(this.peer, el, opts));
+      if (key) this.patch((x) => x.key === key, { delivery: 'sent' });
+      return true;
+    } catch (err) {
+      if (key) this.patch((x) => x.key === key, { delivery: 'failed' });
+      this.encryptError.set(err);
+      return false;
+    }
   }
 
   /** Uploads a file (XEP-0363) and shares its link, showing progress at once. */
@@ -161,6 +213,40 @@ export class Conversation {
     this.messages.update((l) => [...l, e]);
     if (!c) {
       this.patch((x) => x.key === e.key, { delivery: 'failed', uploading: undefined });
+      return;
+    }
+    if (this.encrypt.value && this.crypto) {
+      // Encrypted conversations share files encrypted: the server stores ciphertext only.
+      try {
+        const { ciphertext, fragment } = await encryptFile(
+          new Uint8Array(await file.arrayBuffer()),
+        );
+        const sealed = Object.assign(
+          new Blob([ciphertext as BlobPart], { type: 'application/octet-stream' }),
+          {
+            name: file.name ?? 'file',
+          },
+        );
+        const link = aesgcmLink(await uploadFile(c, service, sealed), fragment);
+        const id = crypto.randomUUID();
+        this.patch((x) => x.key === e.key, {
+          body: link,
+          file: link,
+          id,
+          uploading: undefined,
+          encryption: 'verified',
+        });
+        const ok = await this.sendEncrypted(
+          c,
+          link,
+          { id, type: this.kind === 'room' ? 'groupchat' : 'chat' },
+          e.key,
+        );
+        if (!ok) throw this.encryptError.value;
+      } catch (err) {
+        this.patch((x) => x.key === e.key, { delivery: 'failed', uploading: undefined });
+        throw err;
+      }
       return;
     }
     try {
@@ -214,6 +300,13 @@ export class Conversation {
   correct(entry: Entry, body: string): void {
     const c = this.conn();
     if (!c || !entry.outgoing || !entry.id) return;
+    if (entry.encryption && this.crypto) {
+      const type = this.kind === 'room' ? 'groupchat' : 'chat';
+      void this.sendEncrypted(c, body, { id: crypto.randomUUID(), type, replaces: entry.id });
+      const me = body.startsWith('/me ');
+      this.patch((e) => e.key === entry.key, { body: me ? body.slice(4) : body, me, edited: true });
+      return;
+    }
     c.send(
       chatMessage(this.peer, body, {
         replaces: entry.id,
@@ -255,6 +348,10 @@ export class Conversation {
         const m = parseMessage(c, a.message, { stamp: a.stamp, id: a.id });
         if (!m || m.peer !== this.peer) continue;
         if (this.kind === 'room') m.outgoing = m.from === `${this.peer}/${this.nick}`;
+        if (m.encrypted) {
+          if (!this.crypto) continue;
+          await this.crypto.decrypt(this, m, true);
+        }
         page_.receive(m, { archived: true });
       }
       const shown = this.messages.value;

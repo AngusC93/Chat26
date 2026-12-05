@@ -11,3 +11,4 @@ export * from './lib/safety';
 export * from './lib/profile';
 export * from './lib/styling';
 export * from './lib/jingle';
+export * from './lib/omemo';

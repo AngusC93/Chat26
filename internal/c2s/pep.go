@@ -218,6 +218,12 @@ func (srv *Server) onPresenceSeen(st *stanza.Stanza) {
 	if from.IsZero() || from.Bare().Equal(user) || from.Local() == "" {
 		return
 	}
+	// A room relaying an occupant's presence: the occupant is not online
+	// towards this account, and an event sent to room/nick would go back
+	// into the room while it is still delivering this presence.
+	if st.HasChild(nsMUCUser) {
+		return
+	}
 	s := &srv.seen
 	key := user.String()
 	if st.Type == "unavailable" {

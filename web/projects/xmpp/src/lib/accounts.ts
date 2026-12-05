@@ -8,6 +8,7 @@ import {
 } from './connection';
 import { XmlElement, parseXml, x } from './xml';
 import { JINGLE_FEATURES } from './jingle';
+import { OMEMO_FEATURES } from './omemo';
 
 /**
  * Several accounts at once, on any server. The home account is the one on
@@ -375,6 +376,7 @@ export class AccountManager {
         'urn:xmpp:bookmarks:1+notify',
         'urn:xmpp:avatar:metadata+notify',
         ...JINGLE_FEATURES,
+        ...OMEMO_FEATURES,
       ],
       ...extra,
     };

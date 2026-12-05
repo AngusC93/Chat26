@@ -41,8 +41,16 @@ import {
   stillJoined,
   watchRoster,
   XmlElement,
+  ChatMessage,
+  parseDevicesEvent,
+  roomAllowsOmemo,
+  roomFeatures,
+  roomMembers,
 } from '@xmppd/xmpp';
-import { Conversation } from './conversation';
+import { Conversation, ConversationCrypto } from './conversation';
+import { isAesgcmLink } from '@xmppd/omemo';
+import { Omemo, OmemoError } from './omemo';
+import { MemoryOmemoStore, OmemoStore } from './omemo-store';
 import { State } from './store';
 
 export interface Contact extends RosterItem {
@@ -59,6 +67,8 @@ export interface Room {
   occupants: Occupant[];
   /** Why we are not in the room any more (kicked, banned, join refused). */
   problem?: string;
+  /** Members-only and non-anonymous: OMEMO can be used. */
+  omemo?: boolean;
 }
 
 /**
@@ -92,6 +102,18 @@ export class AccountSession {
   private conn?: Connection;
   private detach: (() => void)[] = [];
   private selfPing?: ReturnType<typeof setInterval>;
+  /** Incoming messages, in order: decrypting one must not let the next overtake it. */
+  private inbound: Promise<void> = Promise.resolve();
+  /** End-to-end encryption; undefined until the first connection. */
+  omemo?: Omemo;
+  /** True once this device's OMEMO keys are published; false if that failed. */
+  readonly omemoReady = new State<boolean | undefined>(undefined);
+  private readonly crypto: ConversationCrypto = {
+    encrypt: (conv, body) => this.encryptFor(conv, body),
+    decrypt: (conv, m, archived) => this.decryptMessage(conv, m, archived),
+    sent: (conv, id, body) =>
+      void this.omemo?.remember(this.cacheKey(conv.peer, this.ownFrom(conv), id), body),
+  };
 
   constructor(
     readonly id: string,
@@ -99,6 +121,7 @@ export class AccountSession {
     readonly home: boolean,
     /** Reached through the home server's relay. */
     public relayed = false,
+    private readonly omemoStore: (account: string) => OmemoStore = () => new MemoryOmemoStore(),
   ) {}
 
   get connection(): Connection | undefined {
@@ -120,9 +143,112 @@ export class AccountSession {
     let c = this.conversations.value.find((x) => x.peer === p);
     if (!c) {
       c = new Conversation(p, kind, () => this.conn);
+      c.crypto = this.crypto;
       this.conversations.update((l) => [...l, c!]);
+      void this.defaultEncryption(c);
     }
     return c;
+  }
+
+  /** Turns encryption on or off for a conversation, and remembers the choice. */
+  async setEncrypted(peer: string, on: boolean): Promise<void> {
+    const conv = this.open(peer);
+    conv.encrypt.set(on);
+    conv.encryptError.set(undefined);
+    await this.omemo?.setPreference(conv.peer, on);
+  }
+
+  /** On for contacts with OMEMO devices, unless the user chose otherwise. */
+  private async defaultEncryption(conv: Conversation): Promise<void> {
+    const o = this.omemo;
+    const c = this.conn;
+    if (!o) return;
+    const pref = await o.preference(conv.peer);
+    if (pref !== undefined) {
+      conv.encrypt.set(pref && (conv.kind === 'chat' || !!this.room(conv.peer)?.omemo));
+      return;
+    }
+    if (conv.kind === 'chat' && c)
+      conv.encrypt.set(await o.available(c, conv.peer).catch(() => false));
+  }
+
+  /** Recipients of an encrypted message: the contact, or a room's members. */
+  private async encryptFor(conv: Conversation, body: string) {
+    const c = this.conn;
+    const o = this.omemo;
+    if (!c || !o) throw new OmemoError('Not connected.', 'failed');
+    if (conv.kind === 'chat') return o.encrypt(c, [conv.peer], body);
+    const r = this.room(conv.peer);
+    if (!r?.omemo)
+      throw new OmemoError('This room does not allow end-to-end encryption.', 'failed');
+    const members = await roomMembers(c, r.jid).catch(() => [] as string[]);
+    const present = r.occupants.map((o) => o.jid).filter((j): j is string => !!j);
+    const own = bare(c.address);
+    return o.encrypt(
+      c,
+      [...new Set([...members, ...present])].filter((j) => j !== own),
+      body,
+    );
+  }
+
+  /** We are the sender of our messages under our bare address, in rooms too. */
+  private ownFrom(_conv: Conversation): string {
+    return bare(this.conn?.address ?? this.id);
+  }
+
+  /** Where a decrypted body is remembered: per conversation, sender and message id. */
+  private cacheKey(peer: string, sender: string, id: string): string {
+    return `${peer}|${sender}|${id}`;
+  }
+
+  private async decryptMessage(
+    _conv: Conversation | undefined,
+    m: ChatMessage,
+    _archived: boolean,
+  ): Promise<void> {
+    const c = this.conn;
+    const o = this.omemo;
+    const el = m.encrypted!;
+    // The real sender: for rooms, the occupant's real address (non-anonymous rooms only).
+    let sender = bare(m.from);
+    if (m.type === 'groupchat') {
+      const nick = m.from.slice(m.peer.length + 1);
+      const r = this.room(m.peer);
+      sender =
+        (m.outgoing
+          ? bare(c?.address ?? this.id)
+          : r?.occupants.find((x) => x.nick === nick)?.jid) ?? '';
+    }
+    const key = m.id ? this.cacheKey(m.peer, sender || m.from, m.id) : undefined;
+    try {
+      if (!o || !c) throw new OmemoError('offline', 'failed');
+      // Unknown sender (a room occupant we cannot see), or our own message
+      // sent from this device: only a remembered copy can show it.
+      const ownHere = m.outgoing && el.sid === o.own.value?.device;
+      if (!sender || ownHere) {
+        const hit = key ? await o.recall(key) : undefined;
+        if (!hit)
+          throw new OmemoError(sender ? 'Not kept on this device.' : 'Unknown sender.', 'failed');
+        m.body = hit.body;
+        m.encryption = ownHere ? 'verified' : hit.trust;
+      } else {
+        const r = await o.decrypt(c, sender, el, key);
+        m.body = r.body;
+        m.encryption = r.trust;
+      }
+    } catch (e) {
+      // Key-transport messages have nothing to show, whatever happened.
+      m.encryption = el.payload ? 'failed' : undefined;
+      m.body = el.payload
+        ? e instanceof OmemoError && e.code === 'not-for-us'
+          ? 'This message was not encrypted for this device.'
+          : 'This message could not be decrypted.'
+        : undefined;
+    }
+    // Only a decrypted link to an encrypted file counts as an attachment.
+    m.file =
+      m.encryption !== 'failed' && m.body && isAesgcmLink(m.body) ? m.body.trim() : undefined;
+    m.me = m.body?.startsWith('/me ') ?? false;
   }
 
   close(peer: string): void {
@@ -202,6 +328,12 @@ export class AccountSession {
     this.patchRoom(jid, { joined: true });
     const conv = this.open(jid, 'room');
     conv.nick = nick;
+    void roomFeatures(c, jid)
+      .then((f) => {
+        this.patchRoom(jid, { omemo: roomAllowsOmemo(f) });
+        void this.defaultEncryption(conv);
+      })
+      .catch(() => undefined);
     if (opts.bookmark !== false && !this.bookmarks.some((b) => b.room === jid && b.autojoin)) {
       const b: Bookmark = { room: jid, nick, autojoin: true, name: opts.name };
       await saveBookmark(c, this.store, b, this.bookmarks).catch(() => undefined);
@@ -321,6 +453,15 @@ export class AccountSession {
       await this.initialise(c);
     } catch {
       // The connection went away meanwhile; the next one starts over.
+    }
+    const own = bare(c.address);
+    this.omemo ??= new Omemo(own, this.omemoStore(own));
+    try {
+      await this.omemo.start(c);
+      this.omemoReady.set(true);
+      for (const conv of this.conversations.value) void this.defaultEncryption(conv);
+    } catch {
+      this.omemoReady.set(false);
     }
   }
 
@@ -481,8 +622,37 @@ export class AccountSession {
       if (this.room(subj.room)) this.patchRoom(subj.room, { subject: subj.subject });
       return;
     }
+    const dev = parseDevicesEvent(s);
+    if (dev) {
+      if (dev.jid) this.omemo?.onDevices(c, dev.jid, dev.devices);
+      return;
+    }
     const m = parseMessage(c, s);
     if (!m) return;
+    this.inbound = this.inbound.then(() => this.onMessage(c, s, m)).catch(() => undefined);
+  }
+
+  private async onMessage(c: Connection, s: XmlElement, m: ChatMessage): Promise<void> {
+    if (m.encrypted) {
+      const room = m.type === 'groupchat' ? this.room(m.peer) : undefined;
+      if (m.type === 'groupchat') {
+        if (!room) return;
+        m.outgoing = m.from === `${room.jid}/${room.nick}`;
+      }
+      await this.decryptMessage(undefined, m, false);
+      // A contact who writes encrypted gets encrypted replies, unless the user said otherwise.
+      if (
+        m.encryption &&
+        m.encryption !== 'failed' &&
+        m.body !== undefined &&
+        !m.outgoing &&
+        !room &&
+        this.omemo
+      ) {
+        if ((await this.omemo.preference(m.peer)) === undefined)
+          this.open(m.peer).encrypt.set(true);
+      }
+    }
     if (m.type === 'groupchat') {
       const room = this.rooms.value.find((r) => r.jid === m.peer);
       if (!room) return;

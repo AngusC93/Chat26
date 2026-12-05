@@ -8,6 +8,7 @@ import { Connection, IqRefusal, NS } from './connection';
 import { NS_IM, unwrapCarbon } from './features';
 import { bare, tryParseJid } from './jid';
 import { x, XmlElement } from './xml';
+import { EncryptedElement, parseEncrypted } from './omemo';
 
 export const NS_MSG = {
   roster: 'jabber:iq:roster',
@@ -265,6 +266,10 @@ export interface ChatMessage {
   file?: string;
   /** The room's stable id for the sender (XEP-0421). */
   occupantId?: string;
+  /** OMEMO-encrypted: body is the fallback text until it is decrypted. */
+  encrypted?: EncryptedElement;
+  /** Set once an encrypted message was decrypted (or could not be). */
+  encryption?: 'verified' | 'blind' | 'untrusted' | 'failed';
 }
 
 const STATES: ChatState[] = ['active', 'composing', 'paused', 'inactive', 'gone'];
@@ -297,7 +302,8 @@ export function parseMessage(
   const body = m.child('body')?.text();
   const state = m.elements().find((e) => e.ns === NS_MSG.chatStates)?.name as ChatState | undefined;
   const receipt = m.child('received', NS_MSG.receipts)?.attr('id');
-  if (body === undefined && !receipt && !state) return undefined;
+  const encrypted = parseEncrypted(m);
+  if (body === undefined && !receipt && !state && !encrypted) return undefined;
   // Our server's archive id; ids from anyone else are not trusted.
   const archiveBy = type === 'groupchat' ? peer : own;
   const stanzaId =
@@ -329,6 +335,7 @@ export function parseMessage(
       type === 'groupchat'
         ? m.child('occupant-id', 'urn:xmpp:occupant-id:0')?.attr('id')
         : undefined,
+    encrypted,
   };
 }
 

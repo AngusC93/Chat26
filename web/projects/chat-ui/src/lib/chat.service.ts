@@ -171,6 +171,14 @@ export class ChatService {
     this.watch(a.blocked);
     this.watch(a.directAllowed);
     this.watch(a.avatars);
+    this.watch(a.omemoReady);
+    const omemo = () => {
+      if (!a.omemo) return;
+      this.watch(a.omemo.own);
+      this.watch(a.omemo.changed);
+    };
+    omemo();
+    a.omemoReady.subscribe(omemo);
   }
 
   private watchConversation(c: Conversation): void {
@@ -179,6 +187,8 @@ export class ChatService {
     this.watch(c.unread);
     this.watch(c.complete);
     this.watch(c.loading);
+    this.watch(c.encrypt);
+    this.watch(c.encryptError);
     // A message arriving in the conversation on screen is read while the page is visible.
     c.unread.subscribe((n) => {
       if (n > 0 && this.selected()?.conv === c && document.visibilityState === 'visible')

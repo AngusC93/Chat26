@@ -1,7 +1,7 @@
 GO ?= go
 TEST_DSN ?= postgres://xmppd:xmppd-dev-only@127.0.0.1:55432/xmppd?sslmode=disable
 
-.PHONY: ui ui-test e2e build dev-ui test test-db test-ldap test-integration race fuzz bench dev-up dev-down dev-certs dev-init dev-run vet dev-federation dev-federation-smoke
+.PHONY: ui ui-test chat-it omemo-interop e2e build dev-ui test test-db test-ldap test-integration race fuzz bench dev-up dev-down dev-certs dev-init dev-run vet dev-federation dev-federation-smoke
 
 NODE_BIN ?= $(HOME)/.local/node/bin
 NPM = PATH=$(NODE_BIN):$$PATH npm
@@ -22,6 +22,16 @@ ui-test:
 # against the dev stack: make dev-federation dev-init, and dev-run running.
 chat-it:
 	cd web && NODE_EXTRA_CA_CERTS=$(CURDIR)/deploy/dev/certs/ca.crt $(NPM) exec vitest -- run -c projects/xmpp/vitest.it.config.mjs --root .
+
+# OMEMO interop with a reference implementation (python-omemo, OMEMO 0.3)
+# signed in as carol, in a container; needs the same running dev stack.
+omemo-interop:
+	docker build -q -t xmppd-omemo-bot deploy/dev/omemo-bot
+	docker container rm --force xmppd-omemo-bot >/dev/null 2>&1 || true
+	docker run -d --name xmppd-omemo-bot --network host -v $(CURDIR)/deploy/dev/certs/ca.crt:/ca.crt:ro xmppd-omemo-bot
+	for i in $$(seq 60); do docker logs xmppd-omemo-bot 2>&1 | grep -q OMEMO-READY && break; sleep 0.5; done
+	cd web && OMEMO_BOT=1 NODE_EXTRA_CA_CERTS=$(CURDIR)/deploy/dev/certs/ca.crt $(NPM) exec vitest -- run -c projects/xmpp/vitest.it.config.mjs --root . projects/chat-state/it/omemo.it.ts; \
+		rc=$$?; docker container stop xmppd-omemo-bot >/dev/null; docker container rm xmppd-omemo-bot >/dev/null; exit $$rc
 
 # End-to-end tests of the console against a running dev server (make ui
 # dev-run in another terminal). They sign in through Dex and change state.

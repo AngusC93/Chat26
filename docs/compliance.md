@@ -16,7 +16,7 @@ Status key: `todo` · `wip` · `done` (meaning a test or compliance-tester resul
 | Feature discovery | XEP-0030 | ✓ | ✓ | done | disco#info and #items for the server, accounts (bare JID answered by the server), rooms and services. Server items list group chat, upload and connected external components; the `http://jabber.org/protocol/commands` node lists the admin commands a caller may run; the server info carries the XEP-0157 form |
 | Feature broadcasts | XEP-0115 | – | ✓ | done | The server asks one client per caps hash, verifies the sha-1 hash (XEP-0115 §5.1, checked against the spec's examples) and caches the features; queried over s2s for remote contacts |
 | Server extensibility | XEP-0114 | ✓ | ✓ | done | `server.listeners.component` (meant for loopback; a warning is logged otherwise) and `components` (domain and sealed shared secret). Handshake per §3 compared in constant time; unknown domain `host-unknown`, wrong secret `not-authorized`, a second connection `conflict`, a stanza from outside the component's domain `invalid-from`. Component domains route locally and over federation; stanzas for one that is not connected are bounced with `service-unavailable` |
-| Event publishing | XEP-0163 | – | ✓ | done | Auto-create, publish-options (precondition-not-met), items, retract, create, owner configure/delete/purge; presence/open/roster/whitelist access; +notify filtering and last-item on presence; tested locally, across two servers and with Prosody in both directions. Explicit subscriptions are not supported |
+| Event publishing | XEP-0163 | – | ✓ | done | Auto-create, publish-options (precondition-not-met), items, retract, create, owner configure/delete/purge; presence/open/roster/whitelist access; +notify filtering and last-item on presence (not on presence relayed by group chat rooms); tested locally, across two servers and with Prosody in both directions. Explicit subscriptions are not supported |
 
 ## Web
 
@@ -104,7 +104,7 @@ cannot reach one directly, the optional relay carries the session (see [relay.md
 | Core | RFC 6120, RFC 7590 | ✓ | ✓ | wip | Protocol core in `web/projects/xmpp`: SASL2/Bind2, SCRAM, OAUTHBEARER (single sign-on through the server's OIDC provider, PKCE, tested against Dex in the browser), FAST, legacy SASL + bind; unknown IQ requests answered with `service-unavailable` |
 | Direct TLS | XEP-0368 | – | ✓ | n/a | Browsers cannot open raw TLS sockets; the web client uses WebSocket over HTTPS |
 | Feature discovery / broadcasts | XEP-0030, XEP-0115 | ✓ | ✓ | done | Answers disco#info with its identity and features, computes and sends the caps `ver` hash; discovers upload services and peers' Jingle support |
-| Event publishing | XEP-0163 | – | ✓ | done | Publish with publish-options; `+notify` interest via caps for settings, bookmarks and avatars, each applied live |
+| Event publishing | XEP-0163 | – | ✓ | done | Publish with publish-options; `+notify` interest via caps for settings, bookmarks, avatars and OMEMO device lists, each applied live |
 | Web connection | RFC 7395, XEP-0156 | ✓ | ✓ | done | WebSocket framing and host-meta discovery (JSON, then XRD); tested against xmppd and, via the relay, Prosody |
 | IM core | RFC 6121, XEP-0245 | ✓ | ✓ | done | Roster with pushes (only from the account itself) and versioning where the server offers it (xmppd does not: optional for servers), subscriptions with approve/decline, presence per resource, 1:1 chat with optimistic sending, `/me` |
 | vCard, avatars | XEP-0054, XEP-0084, XEP-0153 + XEP-0398 | ✓ | ✓ | done | Contact profiles from vCard; avatars by the hash in presence (XEP-0153) or PEP notifications (XEP-0084), loaded from PEP then vCard, checked against the hash and sniffed as images; own picture scaled to 192 px and published with XEP-0084 (xmppd mirrors it to vCard) |
@@ -123,7 +123,38 @@ cannot reach one directly, the optional relay carries the session (see [relay.md
 
 Beyond the suite, done: SASL2/Bind2/FAST and OAUTHBEARER sign-in, multiple accounts on any server (directly or
 through the relay), message styling (XEP-0393, markup kept visible), consistent colours (XEP-0392 hue, rendered in
-OKLCH for contrast on both themes). Planned: OMEMO (XEP-0384, `eu.siacs.conversations.axolotl`) in C4.
+OKLCH for contrast on both themes).
+
+**OMEMO (XEP-0384 v0.3, `eu.siacs.conversations.axolotl`): wip** (C4 built; release waits for the security
+review and the manual checks below).
+
+- Our own implementation (`web/projects/omemo`, MIT) on `@noble/curves`/`@noble/hashes` and WebCrypto: X3DH,
+  the double ratchet (at most 2000 skipped keys per message and per session, 5 receiving chains, 40 archived
+  sessions per device), XEdDSA, the libsignal v3 wire format.
+- Each browser is a device. Its keys, sessions and trust decisions stay in IndexedDB, every value sealed under a
+  non-extractable AES-GCM key.
+- The device list and bundles are published open. 100 one-time prekeys are replenished as they are used, and the
+  signed prekey rotates weekly (the previous one is kept).
+- Trust is blind trust before verification: new keys are used until one key of that contact is verified; then
+  new keys wait for a decision. Fingerprints, verify and distrust are in the keys dialog.
+- Encryption is on by default with contacts who have devices, and in group chats only for members-only,
+  non-anonymous rooms (to all members and occupants). Corrections are encrypted too.
+- Archived messages are decrypted, or shown from the plaintext kept when they arrived or were sent; messages sent
+  before this device existed say so.
+- Files in encrypted chats are uploaded AES-256-GCM encrypted and shared as `aesgcm://` links.
+
+Tests:
+
+- Published vectors (RFC 7748, RFC 8032 through the XEdDSA verifier, RFC 5869).
+- A differential suite against the GPL libsignal TypeScript port (a devDependency only), in both directions with
+  shuffled and late delivery, plus replays, tampering, too-far-ahead and unknown prekeys.
+- Integration on the dev server (`make chat-it`).
+- Interop with Syndace's python-omemo (OMEMO 0.3 backend) in a container (`make omemo-interop`), with sessions
+  started from either side.
+
+Still to do: manual checks with Conversations, Gajim and Dino (send and receive both ways, files, history), and the
+security review. OMEMO 2 (`urn:xmpp:omemo:2`) is not done; the code keeps the crypto and the wire format apart for
+it.
 
 ## Operations (not part of the suite)
 
