@@ -6,6 +6,7 @@ import { MatInputModule } from '@angular/material/input';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { ChatService } from './chat.service';
 import { describeError } from './errors';
+import type { LoginMethod } from '@xmppd/xmpp';
 
 @Component({
   selector: 'xc-sign-in',
@@ -20,6 +21,14 @@ import { describeError } from './errors';
       }
       @if (busy()) {
         <mat-progress-bar mode="indeterminate" />
+      }
+      @for (m of ssoMethods(); track m.name) {
+        <button mat-flat-button type="button" (click)="sso(m)" [disabled]="busy()">
+          {{ m.label }}
+        </button>
+      }
+      @if (ssoMethods().length && passwordOffered()) {
+        <p class="or">or with a password</p>
       }
       @if (passwordOffered()) {
         <form (ngSubmit)="submit()" #f="ngForm">
@@ -52,10 +61,19 @@ import { describeError } from './errors';
           @if (error()) {
             <p class="error" role="alert">{{ error() }}</p>
           }
-          <button mat-flat-button type="submit" [disabled]="busy() || f.invalid">Sign in</button>
+          @if (ssoMethods().length) {
+            <button mat-stroked-button type="submit" [disabled]="busy() || f.invalid">
+              Sign in
+            </button>
+          } @else {
+            <button mat-flat-button type="submit" [disabled]="busy() || f.invalid">Sign in</button>
+          }
         </form>
-      } @else {
+      } @else if (!ssoMethods().length) {
         <p class="sub">This server offers no sign-in for the web client yet.</p>
+      }
+      @if (chat.ssoError()) {
+        <p class="error" role="alert">Single sign-on failed: {{ chat.ssoError() }}</p>
       }
     </main>
   `,
@@ -86,6 +104,12 @@ import { describeError } from './errors';
       flex-direction: column;
       gap: var(--ds-space-3);
     }
+    .or {
+      margin: 0;
+      text-align: center;
+      color: var(--ds-text-2);
+      font-size: 13px;
+    }
     .error {
       margin: 0;
       color: var(--ds-critical-text);
@@ -93,7 +117,7 @@ import { describeError } from './errors';
   `,
 })
 export class SignIn {
-  private readonly chat = inject(ChatService);
+  protected readonly chat = inject(ChatService);
   protected username = '';
   protected password = '';
   protected readonly busy = signal(false);
@@ -103,6 +127,21 @@ export class SignIn {
   protected readonly passwordOffered = computed(
     () => !this.chat.info() || this.chat.info()!.methods.some((m) => m.kind === 'password'),
   );
+
+  protected readonly ssoMethods = computed(
+    () =>
+      this.chat.info()?.methods.filter((m) => m.kind === 'oidc' && m.issuer && m.client_id) ?? [],
+  );
+
+  protected async sso(m: LoginMethod): Promise<void> {
+    this.busy.set(true);
+    try {
+      await this.chat.signInSso(m);
+    } catch (e) {
+      this.error.set(describeError(e));
+      this.busy.set(false);
+    }
+  }
 
   protected async submit(): Promise<void> {
     this.busy.set(true);

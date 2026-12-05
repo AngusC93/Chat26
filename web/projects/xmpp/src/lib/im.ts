@@ -48,10 +48,36 @@ function parseItem(i: XmlElement): RosterItem | { jid: string; removed: true } |
 }
 
 export async function fetchRoster(c: Connection): Promise<RosterItem[]> {
-  const r = await c.iq(x('iq', NS.client, { type: 'get' }, x('query', NS_MSG.roster)));
-  return (r.child('query', NS_MSG.roster)?.elements() ?? [])
-    .map(parseItem)
-    .filter((i): i is RosterItem => !!i && !('removed' in i));
+  return (await fetchRosterSince(c)).items!;
+}
+
+/**
+ * Roster versioning (RFC 6121 §2.6): with the version we last saw, the
+ * server answers with nothing (items undefined) when the roster is
+ * unchanged, and pushes only what changed.
+ */
+export async function fetchRosterSince(
+  c: Connection,
+  ver?: string,
+): Promise<{ items?: RosterItem[]; ver?: string }> {
+  const versioned = !!c.features?.child('ver', 'urn:xmpp:features:rosterver');
+  const r = await c.iq(
+    x(
+      'iq',
+      NS.client,
+      { type: 'get' },
+      x('query', NS_MSG.roster, { ver: versioned ? (ver ?? '') : undefined }),
+    ),
+  );
+  const q = r.child('query', NS_MSG.roster);
+  if (!q) return { ver };
+  return {
+    ver: q.attr('ver'),
+    items: q
+      .elements()
+      .map(parseItem)
+      .filter((i): i is RosterItem => !!i && !('removed' in i)),
+  };
 }
 
 /**
@@ -60,14 +86,15 @@ export async function fetchRoster(c: Connection): Promise<RosterItem[]> {
  */
 export function watchRoster(
   c: Connection,
-  onPush: (change: RosterItem | { jid: string; removed: true }) => void,
+  onPush: (change: RosterItem | { jid: string; removed: true }, ver?: string) => void,
 ): () => void {
   return c.handleIq('query', NS_MSG.roster, (iq) => {
     const from = iq.attr('from');
     if (from && from !== bare(c.address)) throw new IqRefusal('forbidden');
-    for (const i of iq.child('query', NS_MSG.roster)!.elements()) {
+    const q = iq.child('query', NS_MSG.roster)!;
+    for (const i of q.elements()) {
       const p = parseItem(i);
-      if (p) onPush(p);
+      if (p) onPush(p, q.attr('ver'));
     }
     return undefined;
   });
@@ -234,6 +261,10 @@ export interface ChatMessage {
   chatState?: ChatState;
   /** It came to us as a carbon copy of another of our sessions. */
   carbon: boolean;
+  /** An attached file's URL (XEP-0066), when the body is just that link. */
+  file?: string;
+  /** The room's stable id for the sender (XEP-0421). */
+  occupantId?: string;
 }
 
 const STATES: ChatState[] = ['active', 'composing', 'paused', 'inactive', 'gone'];
@@ -277,6 +308,7 @@ export function parseMessage(
       ?.attr('id');
   const stamp = archived?.stamp ?? m.child('delay', NS_IM.delay)?.attr('stamp');
   const me = body?.startsWith('/me ') ?? false;
+  const oob = m.child('x', 'jabber:x:oob')?.child('url', 'jabber:x:oob')?.text().trim();
   return {
     peer,
     from: type === 'groupchat' ? from : bare(from),
@@ -292,6 +324,11 @@ export function parseMessage(
     receiptFor: receipt,
     chatState: state && STATES.includes(state) ? state : undefined,
     carbon,
+    file: oob && oob === body?.trim() && /^https:\/\//.test(oob) ? oob : undefined,
+    occupantId:
+      type === 'groupchat'
+        ? m.child('occupant-id', 'urn:xmpp:occupant-id:0')?.attr('id')
+        : undefined,
   };
 }
 

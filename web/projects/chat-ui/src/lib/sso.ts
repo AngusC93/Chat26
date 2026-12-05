@@ -1,0 +1,125 @@
+/**
+ * Single sign-on: OpenID Connect authorization code flow with PKCE as a
+ * public client (no secret). The ID token goes to the XMPP server over SASL
+ * OAUTHBEARER, which verifies it; the client only checks state and nonce.
+ * Tokens stay in memory. After sign-in the server hands out a FAST token,
+ * so later visits never go back to the identity provider.
+ */
+import type { LoginMethod } from '@xmppd/xmpp';
+
+const KEY = 'xc.sso';
+
+interface Pending {
+  issuer: string;
+  clientId: string;
+  tokenEndpoint: string;
+  verifier: string;
+  state: string;
+  nonce: string;
+  redirect: string;
+}
+
+function b64url(bytes: Uint8Array): string {
+  let s = '';
+  for (const b of bytes) s += String.fromCharCode(b);
+  return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function random(n = 32): string {
+  return b64url(crypto.getRandomValues(new Uint8Array(n)));
+}
+
+async function discover(
+  issuer: string,
+): Promise<{ authorization_endpoint: string; token_endpoint: string }> {
+  const r = await fetch(`${issuer.replace(/\/$/, '')}/.well-known/openid-configuration`);
+  if (!r.ok) throw new Error(`sign-in provider unavailable (${r.status})`);
+  const d = (await r.json()) as {
+    issuer: string;
+    authorization_endpoint: string;
+    token_endpoint: string;
+  };
+  if (d.issuer !== issuer) throw new Error('sign-in provider: issuer mismatch');
+  for (const u of [d.authorization_endpoint, d.token_endpoint])
+    if (!u.startsWith('https://')) throw new Error('sign-in provider: endpoints must be https');
+  return d;
+}
+
+/** Sends the browser to the identity provider. It comes back to redirect. */
+export async function startSso(m: LoginMethod, redirect: string): Promise<void> {
+  if (!m.issuer || !m.client_id) throw new Error('sign-in method incomplete');
+  const d = await discover(m.issuer);
+  const p: Pending = {
+    issuer: m.issuer,
+    clientId: m.client_id,
+    tokenEndpoint: d.token_endpoint,
+    verifier: random(48),
+    state: random(),
+    nonce: random(),
+    redirect,
+  };
+  const challenge = b64url(
+    new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(p.verifier))),
+  );
+  sessionStorage.setItem(KEY, JSON.stringify(p));
+  const u = new URL(d.authorization_endpoint);
+  u.search = new URLSearchParams({
+    response_type: 'code',
+    client_id: p.clientId,
+    redirect_uri: redirect,
+    scope: (m.scopes ?? ['openid', 'profile']).join(' '),
+    state: p.state,
+    nonce: p.nonce,
+    code_challenge: challenge,
+    code_challenge_method: 'S256',
+  }).toString();
+  location.assign(u.toString());
+}
+
+export interface SsoResult {
+  idToken: string;
+  /** The preferred_username claim, which the server maps to the account. */
+  username: string;
+}
+
+function claims(jwt: string): Record<string, unknown> {
+  const part = jwt.split('.')[1] ?? '';
+  const json = atob(part.replace(/-/g, '+').replace(/_/g, '/'));
+  return JSON.parse(decodeURIComponent(escape(json))) as Record<string, unknown>;
+}
+
+/**
+ * Finishes a sign-in if this page load is the provider's redirect back;
+ * otherwise returns undefined. Cleans the code out of the address bar.
+ */
+export async function finishSso(url: URL = new URL(location.href)): Promise<SsoResult | undefined> {
+  const code = url.searchParams.get('code');
+  const state = url.searchParams.get('state');
+  const error = url.searchParams.get('error');
+  const raw = sessionStorage.getItem(KEY);
+  if (!raw || (!code && !error)) return undefined;
+  sessionStorage.removeItem(KEY);
+  history.replaceState(null, '', url.pathname);
+  const p = JSON.parse(raw) as Pending;
+  if (state !== p.state) throw new Error('sign-in was not started here (state mismatch)');
+  if (error) throw new Error(url.searchParams.get('error_description') || error);
+  const r = await fetch(p.tokenEndpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      grant_type: 'authorization_code',
+      code: code!,
+      redirect_uri: p.redirect,
+      client_id: p.clientId,
+      code_verifier: p.verifier,
+    }),
+  });
+  if (!r.ok) throw new Error(`sign-in failed (${r.status})`);
+  const t = (await r.json()) as { id_token?: string };
+  if (!t.id_token) throw new Error('sign-in provider returned no ID token');
+  const c = claims(t.id_token);
+  if (c['nonce'] !== p.nonce) throw new Error('sign-in reply does not match (nonce)');
+  const username = String(c['preferred_username'] ?? '');
+  if (!username) throw new Error('sign-in provider gave no username');
+  return { idToken: t.id_token, username };
+}

@@ -13,9 +13,17 @@ import { MatMenuModule } from '@angular/material/menu';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { AccountSession, Contact, Conversation, Theme } from '@xmppd/chat-state';
+import type { Invitation } from '@xmppd/xmpp';
 import { ChatService } from './chat.service';
 import { ConversationView } from './conversation-view';
-import { AddAccountDialog, AddressDialog, PasswordDialog } from './dialogs';
+import {
+  AddAccountDialog,
+  AddressDialog,
+  BlockedDialog,
+  PasswordDialog,
+  ProfileDialog,
+} from './dialogs';
+import { Avatar } from './avatar';
 import { describeError } from './errors';
 import { SignIn } from './sign-in';
 
@@ -43,6 +51,7 @@ interface Row {
     MatTooltipModule,
     ConversationView,
     SignIn,
+    Avatar,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
@@ -66,7 +75,11 @@ interface Row {
                 [attr.aria-label]="a.id + ', ' + a.status.value"
                 [attr.aria-current]="a === account()"
               >
-                {{ initial(a) }}
+                @if (a.avatars.value[a.id]; as src) {
+                  <img class="own" [src]="src" alt="" />
+                } @else {
+                  {{ initial(a) }}
+                }
                 <span class="dot" [class]="a.status.value"></span>
                 @if (unreadOf(a); as n) {
                   <span class="badge" aria-hidden="true">{{ n }}</span>
@@ -121,6 +134,12 @@ interface Row {
                   <button mat-menu-item (click)="address('room', a)">
                     <span class="material-symbols-outlined">group_add</span> Join group chat
                   </button>
+                  <button mat-menu-item (click)="profile(a)">
+                    <span class="material-symbols-outlined">account_circle</span> Your profile
+                  </button>
+                  <button mat-menu-item (click)="blockedList(a)">
+                    <span class="material-symbols-outlined">block</span> Blocked
+                  </button>
                   @if (!a.home) {
                     <button mat-menu-item (click)="removeAccount(a)">
                       <span class="material-symbols-outlined">delete</span> Remove account
@@ -150,6 +169,19 @@ interface Row {
                   >
                   <button mat-button (click)="a.answerRequest(r, true)">Accept</button>
                   <button mat-button (click)="a.answerRequest(r, false)">Decline</button>
+                  <button mat-button (click)="reportSpam(a, r)">Report spam</button>
+                </div>
+              }
+              @for (i of invitations(); track i.room) {
+                <div class="request">
+                  <span
+                    ><strong>{{ i.from }}</strong> invites you to <strong>{{ i.room }}</strong>
+                    @if (i.reason) {
+                      : “{{ i.reason }}”
+                    }
+                  </span>
+                  <button mat-button (click)="acceptInvitation(a, i)">Join</button>
+                  <button mat-button (click)="a.declineInvitation(i)">Decline</button>
                 </div>
               }
               <ul role="list">
@@ -160,17 +192,18 @@ interface Row {
                       [class.active]="chat.selected()?.conv?.peer === row.peer"
                       (click)="open(a, row)"
                     >
-                      <span class="avatar" [class.room]="row.kind === 'room'">
-                        @if (row.kind === 'room') {
-                          <span class="material-symbols-outlined">group</span>
-                        } @else {
-                          {{ row.label[0]?.toUpperCase() }}
+                      <xc-avatar
+                        [src]="avatars()[row.peer]"
+                        [label]="row.label"
+                        [room]="row.kind === 'room'"
+                      >
+                        @if (row.kind === 'chat') {
                           <span
                             class="dot"
                             [class]="row.contact?.presence?.show ?? 'offline'"
                           ></span>
                         }
-                      </span>
+                      </xc-avatar>
                       <span class="text">
                         <span class="name">{{ row.label }}</span>
                         <span class="last">{{ row.last ?? row.peer }}</span>
@@ -337,6 +370,12 @@ interface Row {
     .row.active {
       background: var(--ds-surface-raised);
     }
+    .own {
+      width: 100%;
+      height: 100%;
+      border-radius: 50%;
+      object-fit: cover;
+    }
     .avatar {
       position: relative;
       flex: none;
@@ -425,6 +464,12 @@ export class XcClient implements OnInit {
     return all.find((a) => a.id === this.current()) ?? all[0];
   });
   protected readonly theme = computed(() => (this.chat.tick(), this.chat.client?.theme.value));
+  protected readonly avatars = computed(
+    () => (this.chat.tick(), this.account()?.avatars.value ?? {}),
+  );
+  protected readonly invitations = computed(
+    () => (this.chat.tick(), this.account()?.invitations.value ?? []),
+  );
   protected readonly requests = computed(
     () => (this.chat.tick(), this.account()?.requests.value ?? []),
   );
@@ -441,7 +486,8 @@ export class XcClient implements OnInit {
       const contact = contacts.find((x) => x.jid === c.peer);
       return {
         peer: c.peer,
-        label: contact?.name || c.peer.split('@')[0]!,
+        label:
+          contact?.name || (c.kind === 'room' && a.room(c.peer)?.name) || c.peer.split('@')[0]!,
         kind: c.kind,
         conv: c,
         contact,
@@ -469,6 +515,27 @@ export class XcClient implements OnInit {
       const t = this.theme_();
       if (t) void this.chat.setTheme(t);
     });
+  }
+
+  protected async acceptInvitation(a: AccountSession, i: Invitation): Promise<void> {
+    try {
+      this.chat.select(a, await a.acceptInvitation(i));
+    } catch (e) {
+      alert(describeError(e));
+    }
+  }
+
+  protected profile(account: AccountSession, jid?: string): void {
+    this.dialog.open(ProfileDialog, { data: { account, jid } });
+  }
+
+  protected blockedList(account: AccountSession): void {
+    this.dialog.open(BlockedDialog, { data: { account } });
+  }
+
+  protected async reportSpam(a: AccountSession, jid: string): Promise<void> {
+    if (!confirm(`Block ${jid} and report it as spam to your server's moderators?`)) return;
+    await a.block(jid, 'spam').catch((e) => alert(describeError(e)));
   }
 
   protected seenRelayNotice(): void {

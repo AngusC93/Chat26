@@ -14,7 +14,8 @@ import {
   State,
   Theme,
 } from '@xmppd/chat-state';
-import { loginInfo, LoginInfo } from '@xmppd/xmpp';
+import { LoginInfo, loginInfo, LoginMethod } from '@xmppd/xmpp';
+import { finishSso, startSso } from './sso';
 
 export interface ChatConfig {
   /** The home server's web host (host[:port]); its WebSocket is wss://host/xmpp-websocket. */
@@ -44,6 +45,8 @@ export class ChatService {
   readonly info = signal<LoginInfo | undefined>(undefined);
   /** undefined while starting, then whether someone is signed in. */
   readonly signedIn = signal<boolean | undefined>(undefined);
+  /** A sign-in error from the identity provider's redirect back. */
+  readonly ssoError = signal('');
   readonly selected = signal<{ account: AccountSession; conv: Conversation } | undefined>(
     undefined,
   );
@@ -78,7 +81,24 @@ export class ChatService {
       this.client?.setVisible(visible);
       if (visible) this.selected()?.conv.markRead();
     });
+    try {
+      const sso = await finishSso();
+      if (sso) {
+        await this.client.signIn(sso.username, { oauthToken: sso.idToken });
+        this.signedIn.set(true);
+        return;
+      }
+    } catch (e) {
+      this.ssoError.set(e instanceof Error ? e.message : String(e));
+      this.signedIn.set(false);
+      return;
+    }
     this.signedIn.set(await this.client.restore());
+  }
+
+  /** Goes to the identity provider; the page comes back signed in. */
+  async signInSso(m: LoginMethod): Promise<void> {
+    await startSso(m, new URL('.', document.baseURI).toString());
   }
 
   async signIn(username: string, password: string): Promise<void> {
@@ -146,6 +166,11 @@ export class ChatService {
     this.watch(a.requests);
     this.watch(a.rooms);
     this.watch(a.conversations);
+    this.watch(a.invitations);
+    this.watch(a.upload);
+    this.watch(a.blocked);
+    this.watch(a.directAllowed);
+    this.watch(a.avatars);
   }
 
   private watchConversation(c: Conversation): void {

@@ -1,7 +1,17 @@
+/** A sentence for a failed direct file transfer. */
+export function describeTransferError(e: unknown): string {
+  const msg = e instanceof Error ? e.message : String(e);
+  if (/service-unavailable|feature-not-implemented|item-not-found/.test(msg))
+    return 'Their client cannot receive files directly.';
+  return describeError(msg);
+}
+
 /** A sentence for the user from a connection or protocol error. */
 export function describeError(e: unknown): string {
   const msg = e instanceof Error ? e.message : String(e);
   if (/not-authorized|credentials-expired/.test(msg)) return 'Wrong username or password.';
+  if (/file-transfer-disabled/.test(msg)) return 'File sharing is disabled by the administrator.';
+  if (/media-error|arrived damaged/.test(msg)) return 'The file arrived damaged.';
   if (/account-disabled/.test(msg)) return 'This account is disabled.';
   if (/temporary-auth-failure|policy-violation/.test(msg))
     return 'Too many attempts. Wait a moment and try again.';
