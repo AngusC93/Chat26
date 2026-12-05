@@ -1,10 +1,18 @@
 {
   "name": "@xmppd/chat",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "peerDependencies": {
+    "@angular/common": "^22.3.0",
     "@angular/core": "^22.3.0",
-    "@angular/material": "^22.3.2"
+    "@angular/forms": "^22.3.0",
+    "@angular/material": "^22.3.2",
+    "@xmppd/chat-state": "^0.1.0",
+    "@xmppd/omemo": "^0.1.0",
+    "@xmppd/xmpp": "^0.1.0"
   },
-  "sideEffects": false
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/public-api.ts"
+  }
 }

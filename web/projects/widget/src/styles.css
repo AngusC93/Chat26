@@ -1,0 +1,226 @@
+/* <xmpp-chat-widget>: shadow DOM styles. Tokens follow the xmppd design system. */
+:host {
+  --ds-font: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --ds-page: light-dark(#f4f5f8, #0e0f12);
+  --ds-surface: light-dark(#ffffff, #191919);
+  --ds-surface-raised: light-dark(#ffffff, #222326);
+  --ds-border: light-dark(rgba(11, 11, 11, 0.1), rgba(255, 255, 255, 0.1));
+  --ds-text: light-dark(#191919, #efefef);
+  --ds-text-2: light-dark(#666666, #9c9c9c);
+  --ds-good-text: light-dark(#006c10, #53c556);
+  --ds-critical-text: light-dark(#b3261e, #ff8a80);
+  --xw-accent: light-dark(#3a5bd9, #b4c5ff);
+  --xw-on-accent: light-dark(#ffffff, #102a7a);
+  --xw-out: light-dark(#dde1ff, #2b3a73);
+  --ds-radius: 16px;
+  --ds-radius-sm: 8px;
+  color-scheme: dark;
+  display: block;
+  height: 480px;
+  font: 14px/1.4 var(--ds-font);
+  color: var(--ds-text);
+  background: var(--ds-surface);
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius);
+  overflow: hidden;
+}
+:host([theme='light']) {
+  color-scheme: light;
+}
+:host([theme='system']) {
+  color-scheme: light dark;
+}
+:host([isolated]) {
+  border: 0;
+}
+iframe {
+  border: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  color-scheme: normal;
+}
+.wrap {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--ds-border);
+}
+header .who {
+  flex: 1;
+  min-width: 0;
+}
+h2 {
+  margin: 0;
+  font-size: 15px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sub,
+.hint {
+  color: var(--ds-text-2);
+  font-size: 12px;
+}
+ol {
+  flex: 1;
+  overflow-y: auto;
+  list-style: none;
+  margin: 0;
+  padding: 10px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+li {
+  align-self: flex-start;
+  max-width: 85%;
+}
+li.out {
+  align-self: flex-end;
+}
+.nick {
+  font-size: 11px;
+  color: var(--ds-text-2);
+  margin: 0 6px;
+}
+.bubble {
+  background: var(--ds-surface-raised);
+  border: 1px solid var(--ds-border);
+  border-radius: 14px;
+  padding: 6px 10px;
+  overflow-wrap: anywhere;
+}
+.bubble .text {
+  white-space: pre-wrap;
+}
+li.out .bubble {
+  background: var(--xw-out);
+  border-color: transparent;
+}
+.failed .bubble {
+  font-style: italic;
+  color: var(--ds-text-2);
+}
+.meta {
+  font-size: 10px;
+  color: var(--ds-text-2);
+  margin-left: 6px;
+  white-space: nowrap;
+}
+.meta [role='img'] {
+  margin-right: 3px;
+}
+.meta svg {
+  width: 11px;
+  height: 11px;
+  vertical-align: -1px;
+  fill: currentColor;
+}
+form.compose {
+  display: flex;
+  gap: 6px;
+  align-items: flex-end;
+  padding: 8px 10px;
+  border-top: 1px solid var(--ds-border);
+}
+textarea,
+input {
+  font: inherit;
+  color: inherit;
+  background: var(--ds-surface);
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-sm);
+  padding: 8px 10px;
+}
+textarea {
+  flex: 1;
+  resize: none;
+  max-height: 120px;
+  field-sizing: content;
+}
+button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  border-radius: 999px;
+  padding: 6px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+button svg {
+  fill: currentColor;
+}
+button:focus-visible,
+textarea:focus-visible,
+input:focus-visible {
+  outline: 2px solid var(--xw-accent);
+  outline-offset: 1px;
+}
+button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+button.primary {
+  background: var(--xw-accent);
+  color: var(--xw-on-accent);
+  padding: 8px 16px;
+  justify-content: center;
+}
+button.text {
+  color: var(--xw-accent);
+  padding: 6px 10px;
+}
+.lock.on {
+  color: var(--ds-good-text);
+}
+.center {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 10px;
+  padding: 20px;
+}
+.center form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.error {
+  color: var(--ds-critical-text);
+  font-size: 13px;
+  margin: 0;
+  padding: 0 14px;
+}
+.trust {
+  border-top: 1px solid var(--ds-border);
+  padding: 8px 14px;
+  font-size: 13px;
+}
+.trust code {
+  display: block;
+  font:
+    12px ui-monospace,
+    Menlo,
+    monospace;
+  word-spacing: 0.3em;
+  margin: 4px 0;
+  overflow-wrap: anywhere;
+}
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+}

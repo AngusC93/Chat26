@@ -1,6 +1,7 @@
 {
   "name": "@xmppd/design-system",
-  "version": "0.0.1",
+  "version": "0.1.0",
+  "private": true,
   "peerDependencies": {
     "@angular/common": "^22.3.0",
     "@angular/core": "^22.3.0"

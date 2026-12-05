@@ -1,0 +1,16 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "declaration": true,
+    "declarationMap": false,
+    "types": [],
+    "paths": {
+      "@xmppd/xmpp": ["../../dist/packages/xmpp"],
+      "@xmppd/omemo": ["../../dist/packages/omemo"],
+      "@xmppd/chat-state": ["../../dist/packages/chat-state"],
+      "@xmppd/design-system": ["../../dist/packages/design-system"]
+    }
+  },
+  "include": ["src/**/*.ts"],
+  "exclude": ["src/**/*.spec.ts"]
+}

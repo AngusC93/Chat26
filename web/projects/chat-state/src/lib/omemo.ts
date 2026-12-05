@@ -31,10 +31,13 @@ import {
   Connection,
   EncryptedElement,
   EncryptedKey,
+  StanzaError,
   bare,
+  deleteBundle,
   fetchBundle,
   fetchDevices,
   keyTransportMessage,
+  ownBundleNodes,
   publishBundle,
   publishDevices,
 } from '@xmppd/xmpp';
@@ -149,11 +152,31 @@ export class Omemo {
       this.fillPreKeys();
       await this.saveDevice();
       this.own.set({ device: d.id, fingerprint: fingerprintOf(d.identity.pub) });
-      await this.publishBundle(c);
+      try {
+        await this.publishBundle(c);
+      } catch (e) {
+        // Out of PEP nodes: bundles of devices gone from our list take them up.
+        if (!(e instanceof StanzaError) || e.condition !== 'resource-constraint') throw e;
+        await this.pruneBundles(c, d.id);
+        await this.publishBundle(c);
+      }
       const mine = await fetchDevices(c, this.account).catch((): number[] => []);
       this.devices.set(this.account, { ids: mine, fetched: Date.now() });
       if (!mine.includes(d.id)) await publishDevices(c, [...mine, d.id]);
     });
+  }
+
+  /**
+   * Deletes our bundle nodes whose device is no longer in our device list
+   * (removed by us or another client). Each device has a node of its own, so
+   * without this an account eventually runs out of PEP nodes. Only on that
+   * failure: a device that is just starting publishes its bundle before it
+   * adds itself to the list, and a sweep at any other time could catch it.
+   */
+  private async pruneBundles(c: Connection, own: number): Promise<void> {
+    const listed = new Set(await fetchDevices(c, this.account));
+    for (const id of await ownBundleNodes(c))
+      if (id !== own && !listed.has(id)) await deleteBundle(c, id).catch(() => undefined);
   }
 
   private makeSignedPreKey(identity: KeyPair, id: number): OwnDevice['signedPreKey'] {

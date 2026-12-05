@@ -12,7 +12,7 @@ web:
   tlsKey: /certs/dex.key
   tlsMinVersion: "1.3"
   # The web chat client exchanges its code at the token endpoint from the browser.
-  allowedOrigins: ["https://localhost:5443"]
+  allowedOrigins: ["https://localhost:5443", "https://localhost:5450"]
 
 oauth2:
   skipApprovalScreen: true
@@ -34,6 +34,9 @@ staticClients:
     redirectURIs:
       - https://localhost:5443/chat/
       - https://localhost:5443/chat/signed-in
+      # The widget's sign-in popup: in the isolated iframe, and on the demo host page.
+      - https://localhost:5443/chat/widget
+      - https://localhost:5450/plain/
 
 connectors:
   - type: ldap

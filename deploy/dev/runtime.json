@@ -63,7 +63,7 @@
   "muc": {"enabled": true, "subdomain": "conference", "room_creation": "local", "max_occupants": 500, "history_length": 20, "default_public": true, "default_persistent": true},
   "mam": {"default_policy": "roster", "retention": "0s", "flush_interval": "10ms", "flush_batch": 500},
   "stream": {"sm_resume_timeout": "5m0s", "sm_max_queue": 5000, "fast_token_ttl": "336h0m0s", "csi": true},
-  "web": {"allowed_origins": null, "frame_ancestors": null},
+  "web": {"allowed_origins": ["https://localhost:5450"], "frame_ancestors": ["https://localhost:5450"]},
   "chat_client": {
     "enabled": true,
     "sso": {"label": "Sign in with Dex", "issuer": "https://localhost:5556/dex", "client_id": "xmppd-chat", "ca_file": "deploy/dev/certs/ca.crt"},

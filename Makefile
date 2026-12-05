@@ -1,7 +1,7 @@
 GO ?= go
 TEST_DSN ?= postgres://xmppd:xmppd-dev-only@127.0.0.1:55432/xmppd?sslmode=disable
 
-.PHONY: ui ui-test chat-it omemo-interop e2e build dev-ui test test-db test-ldap test-integration race fuzz bench dev-up dev-down dev-certs dev-init dev-run vet dev-federation dev-federation-smoke
+.PHONY: ui packages ui-test chat-it omemo-interop e2e build dev-ui test test-db test-ldap test-integration race fuzz bench dev-up dev-down dev-certs dev-init dev-run vet dev-federation dev-federation-smoke
 
 NODE_BIN ?= $(HOME)/.local/node/bin
 NPM = PATH=$(NODE_BIN):$$PATH npm
@@ -12,8 +12,19 @@ ui:
 	rm -rf internal/admin/ui/dist/app
 	cp -r web/dist/admin/browser internal/admin/ui/dist/app
 	cd web && $(NPM) exec ng build chat
+	cd web && PATH=$(NODE_BIN):$$PATH node projects/widget/build.mjs
 	rm -rf internal/chat/ui/dist/app
 	cp -r web/dist/chat/browser internal/chat/ui/dist/app
+	cp web/dist/widget/widget.js internal/chat/ui/dist/app/widget.js
+
+# npm packages of the embeddable client, packed into web/dist/packages/*.tgz:
+# @xmppd/chat (Angular) with the libraries it needs, and @xmppd/chat-widget.
+# They are marked private: nothing is published from here.
+packages:
+	cd web && for p in xmpp omemo chat-state design-system chat-ui; do $(NPM) exec ng build $$p || exit 1; done
+	cd web && PATH=$(NODE_BIN):$$PATH node projects/widget/build.mjs
+	cd web/dist/packages && for p in xmpp omemo chat-state design-system chat ../widget; do (cd $$p && $(NPM) pack --pack-destination $(CURDIR)/web/dist/packages >/dev/null) || exit 1; done
+	ls web/dist/packages/*.tgz
 
 ui-test:
 	cd web && $(NPM) exec ng test design-system -- --watch=false && $(NPM) exec ng test admin -- --watch=false && $(NPM) exec vitest run

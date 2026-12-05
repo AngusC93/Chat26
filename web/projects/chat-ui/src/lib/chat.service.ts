@@ -11,11 +11,12 @@ import {
   ChatClient,
   Conversation,
   IdbSecretStore,
+  finishSso,
+  startSso,
   State,
   Theme,
 } from '@xmppd/chat-state';
 import { LoginInfo, loginInfo, LoginMethod } from '@xmppd/xmpp';
-import { finishSso, startSso } from './sso';
 
 export interface ChatConfig {
   /** The home server's web host (host[:port]); its WebSocket is wss://host/xmpp-websocket. */
