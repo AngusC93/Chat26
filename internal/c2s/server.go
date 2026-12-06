@@ -109,6 +109,7 @@ type Server struct {
 	PushInterval time.Duration
 
 	loginLimiter   limits.PerIP
+	failures       failureCounts
 	conns          limits.Conns
 	locks          ownerLocks
 	offlineFlushes sync.Map // bare JID -> struct{}: an offline flush is running

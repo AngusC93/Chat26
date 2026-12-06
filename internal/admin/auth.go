@@ -84,7 +84,7 @@ const (
 	backgroundHeader = "X-Xmppd-Background"
 	statsStreamPath  = "/api/v1/stats/stream"
 
-	sessionTTL  = 8 * time.Hour // absolute lifetime
+	sessionTTL = 8 * time.Hour // absolute lifetime
 	// sessionIdle ends a session after this long without the admin doing
 	// anything (ISM-0428: at most 15 minutes). Background requests do not
 	// count: see backgroundHeader.

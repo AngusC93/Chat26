@@ -104,14 +104,18 @@ type CertSource struct {
 }
 
 type LimitsConfig struct {
-	MaxStanzaBytesC2S  int     `json:"max_stanza_bytes_c2s" label:"Max stanza size (clients)" unit:"bytes" help:"Applies to new connections. At least 10000."`
-	MaxStanzaBytesS2S  int     `json:"max_stanza_bytes_s2s" label:"Max stanza size (servers)" unit:"bytes" help:"Applies to new connections. At least 10000."`
-	C2SStanzaRate      float64 `json:"c2s_stanza_rate" label:"Stanza rate per connection" unit:"per second" help:"Sustained rate. Clients that exceed it are slowed down, not disconnected."`
-	C2SStanzaBurst     int     `json:"c2s_stanza_burst" label:"Stanza burst per connection" help:"Stanzas a client may send at once before the rate limit applies."`
-	MaxConnsPerIP      int     `json:"max_conns_per_ip" label:"Max connections per IP"`
-	OutboundQueueLen   int     `json:"outbound_queue_len" label:"Outbound queue length" unit:"stanzas" help:"Per session. A client that falls this far behind is disconnected. Applies to new sessions."`
-	LoginRatePerIP     float64 `json:"login_rate_per_ip" label:"Login rate per IP" unit:"per second" help:"Password attempts allowed per address (IPv6 per /64), with bursts of up to one second's worth."`
-	OfflineMaxMessages int     `json:"offline_max_messages" label:"Offline messages per user" unit:"messages" help:"Messages kept for a user who is offline. Further messages are returned to the sender. 0 means 1000."`
+	MaxStanzaBytesC2S int     `json:"max_stanza_bytes_c2s" label:"Max stanza size (clients)" unit:"bytes" help:"Applies to new connections. At least 10000."`
+	MaxStanzaBytesS2S int     `json:"max_stanza_bytes_s2s" label:"Max stanza size (servers)" unit:"bytes" help:"Applies to new connections. At least 10000."`
+	C2SStanzaRate     float64 `json:"c2s_stanza_rate" label:"Stanza rate per connection" unit:"per second" help:"Sustained rate. Clients that exceed it are slowed down, not disconnected."`
+	C2SStanzaBurst    int     `json:"c2s_stanza_burst" label:"Stanza burst per connection" help:"Stanzas a client may send at once before the rate limit applies."`
+	MaxConnsPerIP     int     `json:"max_conns_per_ip" label:"Max connections per IP"`
+	OutboundQueueLen  int     `json:"outbound_queue_len" label:"Outbound queue length" unit:"stanzas" help:"Per session. A client that falls this far behind is disconnected. Applies to new sessions."`
+	LoginRatePerIP    float64 `json:"login_rate_per_ip" label:"Login rate per IP" unit:"per second" help:"Password attempts allowed per address (IPv6 per /64), with bursts of up to one second's worth."`
+	// AccountLockoutAttempts and AccountLockoutDuration lock an account
+	// after that many failed password sign-ins in a row (ISM-1403).
+	AccountLockoutAttempts int      `json:"account_lockout_attempts" label:"Lock accounts after failed sign-ins" unit:"attempts" help:"Failed password sign-ins in a row, from any address, before the account is locked (ISM: at most 5). New sign-ins are refused; signed-in sessions stay. 0: never lock."`
+	AccountLockoutDuration Duration `json:"account_lockout_duration" label:"Lockout duration" help:"How long a locked account stays locked. 0s: until an admin lifts it in Moderation."`
+	OfflineMaxMessages     int      `json:"offline_max_messages" label:"Offline messages per user" unit:"messages" help:"Messages kept for a user who is offline. Further messages are returned to the sender. 0 means 1000."`
 }
 
 // OfflineMax returns the offline message limit, applying the default.
@@ -525,6 +529,9 @@ func (r *Runtime) Validate() error {
 		add("chat_client.relay.max_per_user: must not be negative")
 	}
 
+	if r.Limits.AccountLockoutAttempts < 0 || r.Limits.AccountLockoutDuration < 0 {
+		add("limits: account_lockout_attempts and account_lockout_duration must not be negative")
+	}
 	for name, d := range map[string]Duration{"uploads": r.Retention.Uploads,
 		"offline_messages": r.Retention.OfflineMessages, "spam_reports": r.Retention.SpamReports} {
 		if d < 0 {
