@@ -353,7 +353,7 @@ func TestSchema(t *testing.T) {
 	if err := json.Unmarshal(b, &s); err != nil {
 		t.Fatal(err)
 	}
-	if s.Order[0] != "server" || len(s.Order) != 13 {
+	if s.Order[0] != "server" || len(s.Order) != 14 {
 		t.Fatalf("order = %v", s.Order)
 	}
 	ldap := s.Properties["ldap"].Properties

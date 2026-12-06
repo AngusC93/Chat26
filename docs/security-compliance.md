@@ -32,7 +32,7 @@ This is a technical assessment of the code and its default configuration. It is 
 | Session and account controls | **Partial.** No account lockout, no idle lock in the clients, no pre-logon banner. Token lifetime is configurable. |
 | Event logging | **Mostly met.** Failed logins and audit entries logged, UTC times, forwarded to Elasticsearch by Fluent Bit. The `audit_log` table has no integrity protection of its own. |
 | Web application controls | **Met.** Cookies, CSP, HSTS and `X-Frame-Options`. |
-| Software development and supply chain | **Mostly met in the pipeline.** CI with SCA, SAST, secret scanning, SBOMs and signed images; base images pinned by digest. Needs the pipeline to run and a disclosure policy (§4.5). |
+| Software development and supply chain | **Mostly met in the pipeline.** CI with SCA, SAST, DAST, secret scanning, SBOM and CBOM, and signed images; base images pinned by digest. Needs the pipeline to run and a disclosure policy (§4.5). |
 | Data at rest | **Mostly not met.** Only two config fields are encrypted by the application. Everything else relies on the platform. |
 
 **Three findings that decide whether this can run at SECRET**
@@ -133,7 +133,7 @@ Status: **Met**, **Partial**, **Not met**, **Deployment** (depends on how it is 
 | 1370, 1373, 1553 | Server-initiated renegotiation only, no anonymous DH, no compression | **Met** | TLS 1.3 has none of these. |
 | 1372, 1453 | Ephemeral DH/ECDH, forward secrecy | **Met** | TLS 1.3. |
 | 1374, 1375 | SHA-2 certificates, SHA-2 for HMAC and PRF | **Met** (certs: **Deployment**) | TLS 1.3 uses SHA-256/384. Certificate hash is the deployer's choice. Dev certs are ECDSA P-256. |
-| 1761, 1763 | At SECRET, ECDH and ECDSA use NIST P-256, P-384 or P-521, preferably P-384 | **Met** (1761) / **Partial** (1763) | `certs.CurvePreferences`: NIST curves and their ML-KEM hybrids only. Probed: X25519 refused; P-256 and P-384 accepted. Go ignores the list's order, so P-384 cannot be made the preference: to require it, drop P-256 and P-521 from the list. |
+| 1761, 1763 | At SECRET, ECDH and ECDSA use NIST P-256, P-384 or P-521, preferably P-384 | **Met** (1763 with `[tls] require_p384`) | `certs.CurvePreferences`: NIST curves and their ML-KEM hybrids only. Go ignores the list's order, so a preference cannot be expressed; `[tls] require_p384 = true` (bootstrap, set in `deploy/secret/xmppd.toml`) allows only P-384 and SecP384r1MLKEM1024 on every connection, Postgres included. Probed: P-256 and P-521 refused, P-384 accepted. |
 | 1767 | SHA-2 with output of at least 256 bits at SECRET | **Partial** | SCRAM is SHA-2 only. SHA-1 remains in protocol identifiers and XEP-0114 (§3.3). |
 | 1769 | AES-128, 192 or 256 at SECRET | **Met** (server) / **Partial** (client OMEMO uses AES-128-GCM for payloads, `payload.ts:17-18`) | |
 | 0479 | No ECB | **Met** | None found. |
@@ -175,7 +175,7 @@ Status: **Met**, **Partial**, **Not met**, **Deployment** (depends on how it is 
 | 1910, 2015 | Log network API calls that change data or read data not releasable | **Partial** | Mutations are audited. Reads of the audit log and config are not. |
 | 1536 | Log database queries and errors | **Not met** | Not done by the application. Depends on Postgres settings. |
 | 1906, 1907 | Logs are analysed in a timely manner | **Deployment** | |
-| (retention) | The ISM says logs "should be retained for a suitable period" | **Not met** | No retention for the audit table, spam reports, uploads or offline messages. MAM retention defaults to forever. |
+| (retention) | The ISM says logs "should be retained for a suitable period" | **Met when configured** | `retention.uploads` (files and records), `retention.offline_messages` and `retention.spam_reports` (resolved ones), applied hourly (`cmd/xmppd/retention.go`), and `mam.retention`. All default to forever. The `audit_log` table is kept; retention of the central copy is set in the SIEM. |
 
 ### 4.4 Web application
 
@@ -192,11 +192,11 @@ Status: **Met**, **Partial**, **Not met**, **Deployment** (depends on how it is 
 
 | ISM | Requirement (short) | Status | Evidence and remediation |
 |---|---|---|---|
-| 0402 | SAST, DAST and SCA before every release | **Partial** | `.github/workflows/ci.yml`: CodeQL (SAST, Go and TypeScript), `govulncheck` and `npm audit` (SCA) on every change; releases wait for them. No DAST. `npm audit` found 0 vulnerabilities locally (6 Dec 2026); `govulncheck` has not been run yet. |
+| 0402 | SAST, DAST and SCA before every release | **Met in the pipeline** | `.github/workflows/ci.yml`: CodeQL (SAST, Go and TypeScript), `govulncheck` and `npm audit` (SCA), and the OWASP ZAP baseline scan of `/chat/` and the admin console against the dev stack (DAST, `make dast`, reviewed exceptions in `.zap/rules.tsv`); releases wait for all of them. ZAP passes locally (0 warnings, 6 Dec 2026) after adding HSTS and `Permissions-Policy` to every HTTPS response. `npm audit` found 0 vulnerabilities locally (6 Dec 2026); `govulncheck` has not been run yet. |
 | 1797, 2027 | Installers and updates are signed or have checksums. Artefacts verified. | **Met in the pipeline** | Release images are signed with cosign (keyless) and pushed by digest. Base images and CI actions are pinned by digest/SHA. Deployers must verify signatures (`cosign verify`). |
 | 2030 | Scan commits for credentials | **Met in the pipeline** | gitleaks over the full history on every change. |
 | 1730, 2054 | SBOM produced and used | **Partial** | SPDX SBOMs of the source and of each release image (attested to the image). Using them (2054) is a process. |
-| 2083, 2082 | CBOM produced and used | **Not met** | This document's inventory (§3.3, §3.4) is the starting point. |
+| 2083, 2082 | CBOM produced and used | **Partial** | `docs/cbom.cdx.json`: CycloneDX 1.6, 26 cryptographic assets (server and browser), validated with `cyclonedx-cli`. Kept by hand from §3.3 and §3.4: update both together. Using it (2082) is a process. |
 | 1616, 1755, 1756, 1717 | Vulnerability disclosure programme, policy, and `security.txt` | **Partial** | `/.well-known/security.txt` (RFC 9116) is served once `web.security_contacts` is set (`chat/chat.go`). The programme and policy are organisational. |
 | 1754, 1908, 1909 | Vulnerabilities fixed in a timely way, disclosed, root-caused | **Deployment** | |
 | 2044 | No default credentials | **Met** | There are none. Dev credentials are in `deploy/dev` only. |
@@ -235,7 +235,7 @@ Done on 6 December 2026: FIPS build and mode, approved TLS curves, sealing, SCRA
 - Application-level or platform encryption for uploads, the archive and the SCRAM cache (ISM-1080).
 - Per-account lockout (ISM-1403). End FAST tokens on password change (ISM-2049). IdP logout from chat (ISM-2067).
 - ~~`X-Frame-Options` (ISM-1424).~~
-- ~~A CI pipeline with `govulncheck`, `npm audit`, SAST, secret scanning, an SBOM, digest-pinned base images, and signed images (ISM-0402, 1797, 2027, 2030, 1730).~~ A CBOM (ISM-2083) and DAST are still to do.
+- ~~A CI pipeline with `govulncheck`, `npm audit`, SAST, DAST, secret scanning, an SBOM and CBOM, digest-pinned base images, and signed images (ISM-0402, 1797, 2027, 2030, 1730, 2083).~~
 - Seal the browser secrets store (§3.5, item 7).
 
 **P3**
@@ -243,7 +243,7 @@ Done on 6 December 2026: FIPS build and mode, approved TLS curves, sealing, SCRA
 - An ASVS review (ISM-0971).
 - Key management and rotation procedures (ISM-0507).
 - ~~`security.txt`~~ (ISM-1717) and a disclosure policy (ISM-1755).
-- ~~UTC timestamps~~, log and data retention settings (ISM-0988).
+- ~~UTC timestamps, data retention settings (ISM-0988).~~
 - Check the December 2026 controls.
 
 ## 7. Unverified

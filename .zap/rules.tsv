@@ -1,0 +1,9 @@
+# ZAP baseline rules (make dast). Columns: rule id, action, note.
+# Each IGNORE was reviewed on 6 December 2026; anything else fails the scan.
+10015	IGNORE	(Re-examine Cache-control) index.html is no-store on purpose, so a new build is picked up at once
+10049	IGNORE	(Non-Storable Content) informational: private pages are not cached on purpose
+10055	IGNORE	(CSP wildcard) /chat/ must reach other servers (relayed accounts, OIDC, uploads), so connect-src and img-src allow https: and wss:
+10096	IGNORE	(Timestamp Disclosure) numbers in the minified Angular bundles, not server data
+10109	IGNORE	(Modern Web Application) informational
+10110	IGNORE	(Dangerous JS Functions) Angular framework code; the apps use no eval or innerHTML (ISM-1241 review)
+90004	IGNORE	(Cross-Origin-Embedder-Policy) require-corp would block images and media from other servers in conversations

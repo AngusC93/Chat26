@@ -2,6 +2,7 @@ package upload
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"time"
 )
@@ -21,6 +22,10 @@ type MetaStore interface {
 	Add(ctx context.Context, f File) error
 	Get(ctx context.Context, id string) (File, bool, error)
 	UsedBytes(ctx context.Context, owner string) (int64, error)
+	// Expired returns up to limit uploads made before cutoff, oldest first.
+	Expired(ctx context.Context, cutoff time.Time, limit int) ([]string, error)
+	// Delete removes an upload's record.
+	Delete(ctx context.Context, id string) error
 }
 
 // Memory is an in-memory MetaStore for tests.
@@ -55,4 +60,28 @@ func (m *Memory) UsedBytes(_ context.Context, owner string) (int64, error) {
 		}
 	}
 	return n, nil
+}
+
+func (m *Memory) Expired(_ context.Context, cutoff time.Time, limit int) ([]string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var fs []File
+	for _, f := range m.m {
+		if f.Created.Before(cutoff) {
+			fs = append(fs, f)
+		}
+	}
+	slices.SortFunc(fs, func(a, b File) int { return a.Created.Compare(b.Created) })
+	var ids []string
+	for _, f := range fs[:min(limit, len(fs))] {
+		ids = append(ids, f.ID)
+	}
+	return ids, nil
+}
+
+func (m *Memory) Delete(_ context.Context, id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.m, id)
+	return nil
 }

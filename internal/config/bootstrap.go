@@ -27,6 +27,16 @@ type Bootstrap struct {
 	Secrets    SecretsBootstrap    `toml:"secrets"`
 	BreakGlass BreakGlassBootstrap `toml:"break_glass"`
 	Log        LogBootstrap        `toml:"log"`
+	TLS        TLSBootstrap        `toml:"tls"`
+}
+
+// TLSBootstrap holds TLS settings every connection needs from the start,
+// the database's included, before the runtime configuration is read.
+type TLSBootstrap struct {
+	// RequireP384 limits key exchange to P-384 and its ML-KEM-1024 hybrid
+	// (ISM-1763: P-384 preferred at SECRET). Clients and peers that offer
+	// neither cannot connect.
+	RequireP384 bool `toml:"require_p384"`
 }
 
 type DatabaseBootstrap struct {

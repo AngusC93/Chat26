@@ -1,7 +1,7 @@
 # Checks on every change, and signed images on release tags.
 #
-# ISM controls this covers: SAST, SCA and secret scanning before release
-# (0402, 2030), SBOMs (1730), signed and verifiable artefacts (1797, 2027),
+# ISM controls this covers: SAST, DAST, SCA and secret scanning before
+# release (0402, 2030), SBOMs (1730), signed and verifiable artefacts (1797, 2027),
 # and a version-controlled pipeline definition (December 2026). Actions are
 # pinned to commit SHAs, like the base images in the Dockerfile; update them
 # deliberately, with the tag in the comment.
@@ -87,11 +87,32 @@ jobs:
           format: spdx-json
           artifact-name: xmppd-source.spdx.json
 
+  # DAST: the ZAP baseline scan against the server with the dev stack.
+  dast:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: make dev-init ui NODE_BIN=$(dirname "$(which node)")
+      - name: Start the server
+        run: |
+          make dev-run > xmppd.log 2>&1 &
+          for i in $(seq 1 120); do grep -q 'admin listening' xmppd.log && exit 0; sleep 1; done
+          cat xmppd.log; exit 1
+      - run: make dast
+
   # Release: the image, pushed by digest, signed (keyless, Sigstore) with
   # its SBOM attached as a signed attestation.
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [go, web, secrets, codeql, sbom]
+    needs: [go, web, secrets, codeql, sbom, dast]
     runs-on: ubuntu-latest
     permissions:
       contents: read

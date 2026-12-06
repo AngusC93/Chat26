@@ -143,8 +143,8 @@ func (s *Store) Info() []Info { return s.cur.Load().info }
 // are left out: X25519 is not an ASD-approved algorithm, so in the hybrid
 // ML-KEM-768 alone would carry the approval. crypto/tls ignores the order
 // of this list (it uses its own), so it says what is allowed, not which is
-// preferred: to require P-384 (ISM-1763's preference), drop the P-256 and
-// P-521 entries.
+// preferred: [tls] require_p384 in the bootstrap file replaces it with
+// P384Only before any connection is made.
 var CurvePreferences = []tls.CurveID{
 	tls.SecP384r1MLKEM1024,
 	tls.CurveP384,
@@ -152,6 +152,9 @@ var CurvePreferences = []tls.CurveID{
 	tls.CurveP256,
 	tls.CurveP521,
 }
+
+// P384Only are the key exchanges allowed with [tls] require_p384.
+var P384Only = []tls.CurveID{tls.SecP384r1MLKEM1024, tls.CurveP384}
 
 // ServerConfig returns a TLS 1.3-only server config. alpn is the list of
 // supported protocols for Direct TLS (XEP-0368), or nil for STARTTLS.

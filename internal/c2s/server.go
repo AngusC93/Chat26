@@ -210,7 +210,24 @@ func (s *Server) HTTPHandler() http.Handler {
 		}
 		mux.Handle("GET "+relay.Path, s.Relay)
 	}
-	return mux
+	return baseHeaders(mux)
+}
+
+// permissionsPolicy turns off browser features no page here uses, so a
+// compromised or framed page cannot ask for them.
+const permissionsPolicy = "camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), " +
+	"bluetooth=(), hid=(), display-capture=(), interest-cohort=()"
+
+// baseHeaders sets the headers every HTTPS response needs, 404s included
+// (ISM-1424; found by the ZAP baseline scan). Handlers add their own CSP.
+func baseHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Strict-Transport-Security", "max-age=31536000")
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Permissions-Policy", permissionsPolicy)
+		next.ServeHTTP(w, r)
+	})
 }
 
 // ListenAndServe starts the listeners from the configuration the process

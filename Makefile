@@ -1,7 +1,7 @@
 GO ?= go
 TEST_DSN ?= postgres://xmppd:xmppd-dev-only@127.0.0.1:55432/xmppd?sslmode=disable
 
-.PHONY: ui packages ui-test e2e-chat chat-it omemo-interop e2e build dev-ui test test-db test-ldap test-integration race fuzz bench dev-up dev-down dev-certs dev-init dev-run vet dev-federation dev-federation-smoke image dev-app
+.PHONY: dast ui packages ui-test e2e-chat chat-it omemo-interop e2e build dev-ui test test-db test-ldap test-integration race fuzz bench dev-up dev-down dev-certs dev-init dev-run vet dev-federation dev-federation-smoke image dev-app
 
 NODE_BIN ?= $(HOME)/.local/node/bin
 NPM = PATH=$(NODE_BIN):$$PATH npm
@@ -55,6 +55,17 @@ e2e-chat:
 	cd web && PATH=$(NODE_BIN):$$PATH node projects/widget/build.mjs
 	cd web/examples/react && $(NPM) ci --no-audit --no-fund && $(NPM) run build
 	cd web && PATH=$(NODE_BIN):$$PATH npx playwright test --project chat
+
+# DAST: the OWASP ZAP baseline scan (spider plus passive checks) of the chat
+# client and the admin console, against the running dev server (make dev-run).
+# Fails on any warning not marked IGNORE, with its reason, in .zap/rules.tsv.
+ZAP_IMAGE ?= ghcr.io/zaproxy/zaproxy:stable@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c
+DAST_TARGETS ?= https://localhost:5443/chat/ https://localhost:8443/
+dast:
+	for t in $(DAST_TARGETS); do \
+		docker run --rm --network host -v $(CURDIR)/.zap:/zap/wrk:ro $(ZAP_IMAGE) \
+			zap-baseline.py -t $$t -m 2 -c rules.tsv || exit 1; \
+	done
 
 # Container image of the server (UIs built inside; no local Node or Go needed).
 image:

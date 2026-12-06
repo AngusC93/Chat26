@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -37,4 +38,19 @@ func (s *UploadStore) UsedBytes(ctx context.Context, owner string) (int64, error
 	var n int64
 	err := s.pool.QueryRow(ctx, `SELECT coalesce(sum(size), 0) FROM uploads WHERE owner = $1`, owner).Scan(&n)
 	return n, err
+}
+
+// Expired returns up to limit uploads made before cutoff, oldest first.
+func (s *UploadStore) Expired(ctx context.Context, cutoff time.Time, limit int) ([]string, error) {
+	rows, err := s.pool.Query(ctx, `SELECT id FROM uploads WHERE created_at < $1 ORDER BY created_at LIMIT $2`, cutoff, limit)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
+// Delete removes an upload's record.
+func (s *UploadStore) Delete(ctx context.Context, id string) error {
+	_, err := s.pool.Exec(ctx, `DELETE FROM uploads WHERE id = $1`, id)
+	return err
 }
