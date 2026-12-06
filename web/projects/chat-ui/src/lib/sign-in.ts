@@ -6,7 +6,7 @@ import { MatInputModule } from '@angular/material/input';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { ChatService } from './chat.service';
 import { describeError } from './errors';
-import type { LoginMethod } from '@xmppd/xmpp';
+import { bannerParagraphs, type LoginMethod } from '@xmppd/xmpp';
 
 @Component({
   selector: 'xc-sign-in',
@@ -18,6 +18,13 @@ import type { LoginMethod } from '@xmppd/xmpp';
       <h1>Sign in to chat</h1>
       @if (domain()) {
         <p class="sub">{{ domain() }}</p>
+      }
+      @if (banner().length) {
+        <section class="banner" aria-label="Before you sign in">
+          @for (p of banner(); track $index) {
+            <p>{{ p }}</p>
+          }
+        </section>
       }
       @if (busy()) {
         <mat-progress-bar mode="indeterminate" />
@@ -117,6 +124,21 @@ import type { LoginMethod } from '@xmppd/xmpp';
       margin: 0;
       color: var(--ds-critical-text);
     }
+    .banner {
+      max-height: 40vh;
+      overflow-y: auto;
+      padding: var(--ds-space-3);
+      border: 1px solid var(--ds-border);
+      border-radius: 8px;
+      font-size: 14px;
+    }
+    .banner p {
+      margin: 0 0 var(--ds-space-2);
+      white-space: pre-line;
+    }
+    .banner p:last-child {
+      margin: 0;
+    }
   `,
 })
 export class SignIn {
@@ -125,6 +147,7 @@ export class SignIn {
   protected password = '';
   protected readonly busy = signal(false);
   protected readonly error = signal('');
+  protected readonly banner = computed(() => bannerParagraphs(this.chat.info()?.banner));
   protected readonly domain = computed(() => this.chat.info()?.domain ?? '');
   // Servers without the discovery document still take a password.
   protected readonly passwordOffered = computed(

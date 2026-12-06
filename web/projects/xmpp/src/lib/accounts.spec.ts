@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { directCandidates, hostMeta, isIP, splitServer } from './accounts';
+import { bannerParagraphs, directCandidates, hostMeta, isIP, splitServer } from './accounts';
 
 /** A fetch that serves fixed documents by URL. */
 function fakeFetch(docs: Record<string, string>): typeof fetch {
@@ -71,5 +71,15 @@ describe('route discovery', () => {
     expect(splitServer('[2001:db8::1]:5223')).toEqual({ host: '2001:db8::1', port: 5223 });
     expect(splitServer('2001:db8::1')).toEqual({ host: '2001:db8::1' });
     expect(isIP('192.0.2.1') && isIP('2001:db8::1') && !isIP('example.com')).toBe(true);
+  });
+});
+
+describe('bannerParagraphs', () => {
+  it('splits at blank lines and drops empty ones', () => {
+    expect(bannerParagraphs('Authorised use only.\r\n\r\nUse is\nmonitored.\n\n \n')).toEqual([
+      'Authorised use only.',
+      'Use is\nmonitored.',
+    ]);
+    expect(bannerParagraphs(undefined)).toEqual([]);
   });
 });

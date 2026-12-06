@@ -980,3 +980,39 @@ func TestAdminReadsAudited(t *testing.T) {
 		t.Fatalf("audit reads: %s", r.Raw)
 	}
 }
+
+// The sign-in banner comes before the identity provider, and accepting it
+// carries on to it with the return path kept (ISM-0408).
+func TestAdminSignInBanner(t *testing.T) {
+	h := newHarness(t)
+	rt := *h.holder.Load().Runtime
+	rt.Web.SignInBanner = "Authorised use only.\n\nUse is <monitored>."
+	if _, err := h.holder.Apply(h.holder.Load().Version+1, &rt); err != nil {
+		t.Fatal(err)
+	}
+	c := &http.Client{Transport: h.ts.Client().Transport, CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}}
+	resp, err := c.Get(h.ts.URL + "/auth/login?return=/config")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	for _, want := range []string{"<p>Authorised use only.</p>", "Use is &lt;monitored&gt;.", `name="return" value="/config"`, `name="ack" value="1"`} {
+		if !strings.Contains(string(body), want) {
+			t.Errorf("banner page lacks %q: %s", want, body)
+		}
+	}
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("Location") != "" {
+		t.Fatalf("status %d, location %q", resp.StatusCode, resp.Header.Get("Location"))
+	}
+	resp, err = c.Get(h.ts.URL + "/auth/login?return=/config&ack=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusFound {
+		t.Fatalf("accepted banner: status %d", resp.StatusCode)
+	}
+}
