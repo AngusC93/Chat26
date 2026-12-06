@@ -68,6 +68,7 @@ type Server struct {
 	log      *slog.Logger
 	oidc     *oidcAuth
 	audit    *storage.AuditStore
+	reads    readSeen
 	sessions *storage.AdminSessionStore
 	ui       *uiHandler
 }
@@ -184,7 +185,9 @@ func (s *Server) guard(min Role, h func(http.ResponseWriter, *http.Request, *Pri
 				s.log.Error("admin api", "method", r.Method, "path", r.URL.Path, "err", err)
 			}
 			writeProblem(w, err)
+			return
 		}
+		s.auditRead(r, p)
 	})
 }
 
