@@ -13,6 +13,8 @@ interface Pending {
   issuer: string;
   clientId: string;
   tokenEndpoint: string;
+  /** The provider's RP-initiated logout endpoint, if it has one. */
+  endSession?: string;
   verifier: string;
   state: string;
   nonce: string;
@@ -31,17 +33,20 @@ function random(n = 32): string {
 
 async function discover(
   issuer: string,
-): Promise<{ authorization_endpoint: string; token_endpoint: string }> {
+): Promise<{ authorization_endpoint: string; token_endpoint: string; end_session_endpoint?: string }> {
   const r = await fetch(`${issuer.replace(/\/$/, '')}/.well-known/openid-configuration`);
   if (!r.ok) throw new Error(`sign-in provider unavailable (${r.status})`);
   const d = (await r.json()) as {
     issuer: string;
     authorization_endpoint: string;
     token_endpoint: string;
+    end_session_endpoint?: string;
   };
   if (d.issuer !== issuer) throw new Error('sign-in provider: issuer mismatch');
   for (const u of [d.authorization_endpoint, d.token_endpoint])
     if (!u.startsWith('https://')) throw new Error('sign-in provider: endpoints must be https');
+  if (d.end_session_endpoint && !d.end_session_endpoint.startsWith('https://'))
+    delete d.end_session_endpoint;
   return d;
 }
 
@@ -58,6 +63,7 @@ async function authorizeUrl(m: LoginMethod, redirect: string): Promise<string> {
     issuer: m.issuer,
     clientId: m.client_id,
     tokenEndpoint: d.token_endpoint,
+    endSession: d.end_session_endpoint,
     verifier: random(48),
     state: random(),
     nonce: random(),
@@ -189,5 +195,34 @@ export async function finishSso(
   if (c['nonce'] !== p.nonce) throw new Error('sign-in reply does not match (nonce)');
   const username = String(c['preferred_username'] ?? '');
   if (!username) throw new Error('sign-in provider gave no username');
+  // For single logout: where to end the provider's session. No token is kept.
+  if (p.endSession)
+    localStorage.setItem(LOGOUT_KEY, JSON.stringify({ url: p.endSession, clientId: p.clientId }));
+  else localStorage.removeItem(LOGOUT_KEY);
   return { idToken: t.id_token, username };
+}
+
+const LOGOUT_KEY = 'xc.sso.logout';
+
+/**
+ * Single logout (OpenID Connect RP-Initiated Logout, ISM-2067): the URL that
+ * ends the user's session at the identity provider and comes back to
+ * postLogout (or stays on the provider's page without it), if the last sign-in here was by single sign-on with a provider
+ * that offers it. It identifies this client by client_id (no ID token is
+ * kept). Reading it forgets it, so it is used once.
+ */
+export function ssoLogoutUrl(postLogout?: string): string | undefined {
+  const raw = localStorage.getItem(LOGOUT_KEY);
+  localStorage.removeItem(LOGOUT_KEY);
+  if (!raw) return undefined;
+  try {
+    const { url, clientId } = JSON.parse(raw) as { url: string; clientId: string };
+    if (!url.startsWith('https://')) return undefined;
+    const u = new URL(url);
+    u.searchParams.set('client_id', clientId);
+    if (postLogout) u.searchParams.set('post_logout_redirect_uri', postLogout);
+    return u.toString();
+  } catch {
+    return undefined;
+  }
 }

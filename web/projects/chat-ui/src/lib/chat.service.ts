@@ -14,6 +14,7 @@ import {
   IdbSecretStore,
   finishSso,
   startSso,
+  ssoLogoutUrl,
   State,
   Theme,
 } from '@xmppd/chat-state';
@@ -118,7 +119,13 @@ export class ChatService {
     this.signedIn.set(true);
   }
 
-  async signOut(): Promise<void> {
+  /**
+   * Signs out here and, after a single sign-on, at the identity provider too
+   * (single logout), which brings the browser back to the sign-in page.
+   * idpLogout is false when the server ended the session: the page stays,
+   * to say why.
+   */
+  async signOut(idpLogout = true): Promise<void> {
     this.notice.set('');
     try {
       await this.client!.signOut();
@@ -126,6 +133,8 @@ export class ChatService {
       this.selected.set(undefined);
       this.signedIn.set(false);
     }
+    const logout = idpLogout ? ssoLogoutUrl(new URL('.', document.baseURI).toString()) : undefined;
+    if (logout) location.assign(logout);
   }
 
   select(account: AccountSession, conv: Conversation): void {
@@ -182,7 +191,7 @@ export class ChatService {
     if (a.home)
       a.error.subscribe((e) => {
         if (!sessionEnded(e) || !this.signedIn()) return;
-        void this.signOut().then(() =>
+        void this.signOut(false).then(() =>
           this.notice.set('You were signed out. Sign in again to continue.'),
         );
       });
