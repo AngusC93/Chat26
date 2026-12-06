@@ -180,6 +180,9 @@ func serve(ctx context.Context, boot *config.Bootstrap, pool *pgxpool.Pool, stor
 			for _, l := range ch.Removed {
 				srv.Removed(l)
 			}
+			for _, l := range ch.PasswordChanged {
+				srv.PasswordChanged(l)
+			}
 			for owner, contacts := range ch.Shared {
 				bare := owner + "@" + ch.New.Domain
 				jids := make([]string, len(contacts))

@@ -62,6 +62,38 @@ func (srv *Server) Removed(local string) {
 	}
 }
 
+// PasswordChanged handles an account whose password was changed in the
+// directory (ISM-2049): its FAST tokens and cached SCRAM keys are revoked
+// first, so nothing can sign in again with the old credentials, then every
+// session ends and must sign in with the new password.
+func (srv *Server) PasswordChanged(local string) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	for _, d := range srv.Config.Load().Server.Domains {
+		bare, err := jid.New(local, d, "")
+		if err != nil {
+			continue
+		}
+		if srv.FAST != nil {
+			if err := srv.FAST.DeleteUser(ctx, bare.String()); err != nil {
+				srv.Log.Error("revoking fast tokens", "user", bare.String(), "err", err)
+			}
+		}
+		srv.forgetSCRAM(ctx, bare)
+		n := srv.Relay.CloseUser(bare.String(), "password changed")
+		for _, r := range srv.Router.Table.Resources(bare) {
+			if ss, ok := r.(*session); ok {
+				ss.kick("not-authorized", "Your password was changed. Sign in again.")
+				n++
+			}
+		}
+		srv.Log.Info("password changed in the directory; sessions ended", "user", bare.String(), "sessions", n)
+		if srv.Audit != nil {
+			srv.Audit("directory", "account.password_changed", bare.String(), map[string]any{"sessions_ended": n})
+		}
+	}
+}
+
 // SharedChanged tells owner (a bare JID) that the directory changed its
 // items for contacts: each is pushed (or removed), and presence follows the
 // new subscription. Both sides of a pair are told, so each side only sends

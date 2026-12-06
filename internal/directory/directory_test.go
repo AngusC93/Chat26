@@ -175,3 +175,39 @@ func TestCanonDN(t *testing.T) {
 		t.Fatal("DNs should match")
 	}
 }
+
+// A changed pwdChangedTime is reported as a password change; other edits,
+// and directories without the attribute, are not.
+func TestPasswordChanged(t *testing.T) {
+	withPwd := func(l, stamp string) *User {
+		u := user(l, l)
+		u.Attrs = map[string][][]byte{"pwdchangedtime": {[]byte(stamp)}}
+		return u
+	}
+	src := &fakeSource{users: map[string]*User{
+		"alice": withPwd("alice", "20261201000000Z"),
+		"bob":   withPwd("bob", "20261201000000Z"),
+		"carol": user("carol", "Carol"),
+		"dave":  user("dave", "Dave"),
+	}}
+	s, got := newSyncer(t, src, nil)
+	if err := s.Sync(context.Background(), true); err != nil {
+		t.Fatal(err)
+	}
+	src.users["alice"] = withPwd("alice", "20261206000000Z") // reset
+	bob := withPwd("bob", "20261201000000Z")
+	bob.Name = "Robert" // another edit, same password
+	src.users["bob"] = bob
+	src.users["carol"] = withPwd("carol", "20261206000000Z") // first change
+	dave := user("dave", "David")                            // no attribute at all
+	src.users["dave"] = dave
+	src.changed = []string{"alice", "bob", "carol", "dave"}
+	if err := s.Sync(context.Background(), false); err != nil {
+		t.Fatal(err)
+	}
+	ch := (*got)[len(*got)-1].PasswordChanged
+	slices.Sort(ch)
+	if !slices.Equal(ch, []string{"alice", "carol"}) {
+		t.Fatalf("password changed = %v", ch)
+	}
+}
