@@ -136,7 +136,7 @@ func (s *ConfigStore) put(ctx context.Context, r *config.Runtime, ifMatch int64,
 		return 0, err
 	}
 	var id int64
-	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err = auditedTx(ctx, s.pool, func(tx pgx.Tx, au *auditor) error {
 		// Lock the pointer row so concurrent writers serialise. On first
 		// insert there is no row yet, so take an advisory lock instead.
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, migrationLock+1); err != nil {
@@ -168,7 +168,7 @@ func (s *ConfigStore) put(ctx context.Context, r *config.Runtime, ifMatch int64,
 		if _, err := tx.Exec(ctx, `SELECT pg_notify($1, $2)`, s.Channel, strconv.FormatInt(id, 10)); err != nil {
 			return err
 		}
-		return audit(ctx, tx, by, action, fmt.Sprintf("config/%d", id), before, doc)
+		return au.record(ctx, by, action, fmt.Sprintf("config/%d", id), before, doc)
 	})
 	return id, err
 }
@@ -251,17 +251,6 @@ func decode(doc []byte) (*config.Runtime, error) {
 		return nil, fmt.Errorf("stored config is corrupt: %w", err)
 	}
 	return &r, nil
-}
-
-func audit(ctx context.Context, tx pgx.Tx, by Actor, action, target string, before, after []byte) error {
-	var ip *netip.Addr
-	if by.IP.IsValid() {
-		ip = &by.IP
-	}
-	_, err := tx.Exec(ctx, `
-		INSERT INTO audit_log (actor, actor_name, actor_ip, action, target, before, after) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-		by.Subject, by.Name, ip, action, target, nullJSON(before), nullJSON(after))
-	return err
 }
 
 func nullJSON(b []byte) any {

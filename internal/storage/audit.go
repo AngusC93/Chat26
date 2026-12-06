@@ -48,8 +48,8 @@ func (s *AuditStore) Record(ctx context.Context, by Actor, action, target string
 			return err
 		}
 	}
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		return audit(ctx, tx, by, action, target, nil, after)
+	return auditedTx(ctx, s.pool, func(tx pgx.Tx, au *auditor) error {
+		return au.record(ctx, by, action, target, nil, after)
 	})
 }
 
