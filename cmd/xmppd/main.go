@@ -239,6 +239,11 @@ func serve(ctx context.Context, boot *config.Bootstrap, pool *pgxpool.Pool, stor
 		go func() { errc <- run(ctx) }()
 	}
 	err = <-errc
+	if err != nil {
+		// Say so now: the others take a while to drain (a port in use would
+		// otherwise look like a server that started without its listeners).
+		slog.Error("a service failed; stopping", "err", err)
+	}
 	cancel() // one stopped: stop the others
 	for range len(services) - 1 {
 		if err2 := <-errc; err == nil {

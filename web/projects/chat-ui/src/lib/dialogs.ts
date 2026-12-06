@@ -519,6 +519,11 @@ export class BlockedDialog {
                 @if (d.trust === 'distrusted' || d.trust === 'undecided') {
                   <button mat-button (click)="set(d.fingerprint, 'blind')">Trust</button>
                 }
+                @if (mine() && d.active) {
+                  <button mat-button [disabled]="removing()" (click)="remove([d.device])">
+                    Remove
+                  </button>
+                }
               </span>
             </li>
           } @empty {
@@ -528,6 +533,17 @@ export class BlockedDialog {
           }
         </ul>
       </section>
+      @if (mine() && activeOthers().length > 1) {
+        <button mat-stroked-button [disabled]="removing()" (click)="remove(activeOthers())">
+          Remove all other devices
+        </button>
+      }
+      @if (mine()) {
+        <p class="hint">
+          Remove devices you no longer use: browsers you cleared, sites that embedded the chat.
+          Messages are then no longer encrypted for them. A device still in use adds itself back.
+        </p>
+      }
       <p class="hint">
         Compare fingerprints with the other person, in person or on a call, before you mark them
         verified. Once one of their keys is verified, new keys of theirs wait for your decision.
@@ -607,9 +623,35 @@ export class KeysDialog {
     bare(this.data.account.connection?.address ?? this.data.account.id),
   );
   protected readonly format = formatFingerprint;
+  /** The dialog shows our own account's devices, which we may remove. */
+  protected readonly mine = computed(() => this.data.jid === this.ownJid());
+  protected readonly activeOthers = computed(() =>
+    this.devices()
+      .filter((d) => d.active)
+      .map((d) => d.device),
+  );
+  protected readonly removing = signal(false);
 
   constructor() {
     void this.load();
+  }
+
+  protected async remove(ids: number[]): Promise<void> {
+    const o = this.data.account.omemo;
+    const c = this.data.account.connection;
+    if (!o || !c) return;
+    this.removing.set(true);
+    this.error.set('');
+    try {
+      await o.removeDevices(c, ids);
+      this.devices.update((l) =>
+        l.map((d) => (ids.includes(d.device) ? { ...d, active: false } : d)),
+      );
+    } catch (e) {
+      this.error.set(describeError(e));
+    } finally {
+      this.removing.set(false);
+    }
   }
 
   private async load(): Promise<void> {

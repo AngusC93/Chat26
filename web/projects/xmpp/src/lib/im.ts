@@ -197,16 +197,15 @@ export class PresenceMap {
 
   /** The most available resource: highest priority, then most available show. */
   best(jid: string): PresenceInfo | undefined {
+    return this.all(jid)[0];
+  }
+
+  /** Every resource, the most available first. */
+  all(jid: string): PresenceInfo[] {
     const rank: Record<Show, number> = { chat: 5, online: 4, away: 3, xa: 2, dnd: 1, offline: 0 };
-    let best: PresenceInfo | undefined;
-    for (const p of this.byBare.get(jid)?.values() ?? [])
-      if (
-        !best ||
-        p.priority > best.priority ||
-        (p.priority === best.priority && rank[p.show] > rank[best.show])
-      )
-        best = p;
-    return best;
+    return [...(this.byBare.get(jid)?.values() ?? [])].sort(
+      (a, b) => b.priority - a.priority || rank[b.show] - rank[a.show],
+    );
   }
 
   /** Everyone went offline, e.g. when our own connection dropped. */

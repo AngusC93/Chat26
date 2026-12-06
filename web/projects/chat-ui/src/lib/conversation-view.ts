@@ -114,7 +114,15 @@ const WINDOW = 200;
       </form>
     }
     <div class="body">
-      <div class="scroll" #scroll (scroll)="onScroll()">
+      <!-- Focusable, so the history can be scrolled with the keyboard. -->
+      <div
+        class="scroll"
+        #scroll
+        (scroll)="onScroll()"
+        tabindex="0"
+        role="region"
+        [attr.aria-label]="'Messages with ' + title()"
+      >
         @if (loading()) {
           <p class="note">Loading history…</p>
         } @else if (complete()) {
@@ -534,6 +542,13 @@ const WINDOW = 200;
     }
     .undecryptable {
       color: var(--ds-text-2);
+    }
+    /* On the accent background, dimmed or grey text falls below 4.5:1 (WCAG AA). */
+    li.out .meta {
+      opacity: 1;
+    }
+    li.out .undecryptable {
+      color: inherit;
     }
     .lock-toggle.on {
       color: var(--ds-success, #3fb950);

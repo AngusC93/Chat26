@@ -19,12 +19,29 @@ export default defineConfig({
     trace: 'retain-on-failure',
   },
   projects: [
-    { name: 'setup', testMatch: /auth\.setup\.ts/ },
+    { name: 'setup', testMatch: /e2e\/auth\.setup\.ts/ },
     {
       name: 'console',
       testMatch: /.*\.spec\.ts/,
+      testIgnore: /e2e\/chat\//,
       dependencies: ['setup'],
       use: { storageState: 'e2e/.auth/admin.json' },
     },
+    // The web chat client and the widget (make e2e-chat). The admin session
+    // from setup is used only to change settings and bans through the API.
+    { name: 'chat-setup', testMatch: /e2e\/chat\/.*\.setup\.ts/ },
+    {
+      name: 'chat',
+      testMatch: /e2e\/chat\/.*\.spec\.ts/,
+      dependencies: ['setup', 'chat-setup'],
+      use: { baseURL: 'https://localhost:5443' },
+    },
   ],
+  // The widget demo pages, on an origin the dev server allows and one it does not.
+  webServer: [5450, 5451].map((port) => ({
+    command: `node examples/serve.mjs ${port}`,
+    url: `https://localhost:${port}/plain/`,
+    ignoreHTTPSErrors: true,
+    reuseExistingServer: true,
+  })),
 });

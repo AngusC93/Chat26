@@ -12,6 +12,8 @@
   --xw-accent: light-dark(#3a5bd9, #b4c5ff);
   --xw-on-accent: light-dark(#ffffff, #102a7a);
   --xw-out: light-dark(#dde1ff, #2b3a73);
+  /* Secondary text on --xw-out: at least 4.5:1 in both themes (WCAG AA). */
+  --xw-out-2: light-dark(#4a5170, #c7cff5);
   --ds-radius: 16px;
   --ds-radius-sm: 8px;
   color-scheme: dark;
@@ -107,6 +109,11 @@ li.out .bubble {
 .failed .bubble {
   font-style: italic;
   color: var(--ds-text-2);
+}
+li.out .meta,
+li.out.failed .bubble,
+li.out .bubble a {
+  color: var(--xw-out-2);
 }
 .meta {
   font-size: 10px;

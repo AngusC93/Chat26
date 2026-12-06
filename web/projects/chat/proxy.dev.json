@@ -1,0 +1,16 @@
+{
+  "/.well-known": { "target": "https://localhost:5443", "secure": false },
+  "/xmpp-websocket": {
+    "target": "https://localhost:5443",
+    "secure": false,
+    "ws": true,
+    "headers": { "Origin": "https://localhost:4200" }
+  },
+  "/xmpp-relay": {
+    "target": "https://localhost:5443",
+    "secure": false,
+    "ws": true,
+    "headers": { "Origin": "https://localhost:4200" }
+  },
+  "/upload": { "target": "https://localhost:5443", "secure": false }
+}

@@ -16,6 +16,7 @@ import {
   IdbSecretStore,
   OmemoError,
   popupCallback,
+  sessionEnded,
   ssoPopup,
   type DeviceInfo,
 } from '@xmppd/chat-state';
@@ -55,9 +56,6 @@ const scriptHost = (() => {
 
 /** This page is a sign-in popup coming back: hand the result to the opener and close. */
 const inPopup = popupCallback();
-
-/** Sign-in failures that mean the server ended this device's session for good. */
-const SESSION_ENDED = /not-authorized|credentials-expired|account-disabled|needs-password/;
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -312,7 +310,7 @@ export class XmppChatWidget extends LitElement {
       // The server ended the session (account removed, token revoked): the
       // library would retry for ever; sign out and say so instead.
       a.error.subscribe((err) => {
-        if (err && SESSION_ENDED.test(err)) void this.sessionEndedByServer();
+        if (sessionEnded(err)) void this.sessionEndedByServer();
       }),
     );
     this.emit('signedin', { jid: a.id });
@@ -540,7 +538,7 @@ export class XmppChatWidget extends LitElement {
   }
 
   private renderMessages(c: Conversation) {
-    return html`<ol @scroll=${this.onScroll} aria-live="polite" aria-label="Messages">
+    return html`<ol @scroll=${this.onScroll} tabindex="0" aria-live="polite" aria-label="Messages">
       ${c.messages.value.slice(-300).map((m) => messageView(m, this.nick(m.from, m.outgoing)))}
     </ol>`;
   }

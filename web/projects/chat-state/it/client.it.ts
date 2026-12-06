@@ -237,8 +237,14 @@ describe('ChatClient', () => {
     const a = client();
     const b = client();
     await a.signIn('alice', { password: 'alice-dev-pw' });
+    // Bob's earlier sessions may still be waiting to be resumed: wait for this one.
+    const from = new Set<string>();
+    a.home!.connection!.on(
+      'stanza',
+      (s) => s.name === 'presence' && from.add(s.attr('from') ?? ''),
+    );
     await b.signIn('bob', { password: 'bob-dev-pw' });
-    await until(() => !!a.home!.contacts.value.find((x) => x.jid === 'bob@localhost')?.presence);
+    await until(() => from.has(b.home!.connection!.address));
     expect(await a.home!.directTarget('bob@localhost')).toBe(b.home!.connection!.address);
     await until(() => a.home!.directAllowed.value === true);
 

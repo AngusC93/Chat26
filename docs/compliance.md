@@ -6,6 +6,8 @@ server requirement is XEP-0215 (STUN/TURN discovery), which is a cheap later add
 
 Status key: `todo` · `wip` · `done` (meaning a test or compliance-tester result proves it).
 
+For FIPS 140-3 and the Australian ISM (SECRET), see [security-compliance.md](security-compliance.md).
+
 ## Core
 
 | Feature | Spec | Server | Adv. Server | Status | Notes |
@@ -141,8 +143,11 @@ review and the manual checks below).
   non-anonymous rooms (to all members and occupants). Corrections are encrypted too. Sends wait until that
   default is known (OMEMO started, the contact's devices or the room's settings fetched), so the first message
   of a new conversation is never sent in the clear by accident.
-- Each device's bundle is a PEP node of its own. When the account runs out of nodes, the bundles of devices no
-  longer in the device list are deleted. The client does not yet remove abandoned devices from the list (C6).
+- Each device's bundle is a PEP node of its own (xmppd allows 100 nodes per account). Signing out takes the
+  device off the list, deletes its bundle and wipes its store; the keys dialog removes other devices, one or all.
+  When the account still runs out of nodes, the bundles of devices no longer listed are deleted, and if every
+  node is a listed device's, the 10 earliest listed are retired. A device that is still in use puts itself
+  (and its bundle) back the next time it runs, so only abandoned devices stay gone.
 - Archived messages are decrypted, or shown from the plaintext kept when they arrived or were sent; messages sent
   before this device existed say so.
 - Files in encrypted chats are uploaded AES-256-GCM encrypted and shared as `aesgcm://` links.
@@ -178,6 +183,45 @@ it.
   - single sign-on through Dex in a popup in both modes, then a reload signed in by FAST;
   - an origin that isn't allowed: inline can't connect, isolated is refused by `frame-ancestors`;
   - the React host: props, events, and switching conversations.
+
+**Hardening (C6): done.**
+
+- Sign-out and device hygiene, in the shared libraries (full client and widget alike):
+  - sign-out revokes the FAST token on the server (XEP-0484 `invalidate`), and leaves the OMEMO device list
+    as above;
+  - when the server ends the session (`not-authorized`, `credentials-expired`, `account-disabled`, a ban or a
+    directory removal), the client stops retrying, goes back to sign-in and says why. A stale FAST token falls
+    back once to a stored password, if there is one.
+- End-to-end tests in Chromium against the dev stack (`make e2e-chat`, Playwright; 25 tests):
+  - two people chatting, encrypted, with receipts;
+  - single sign-on through Dex, then FAST on reload with no request to the identity provider;
+  - the file-transfer switch hiding and restoring the attach button;
+  - a second account on Prosody through the relay, and removing it;
+  - a ban ending the session, in the full client and in both widget modes;
+  - sign-out taking the device off the list;
+  - the embedding checks under C5.
+  A setup step empties the test accounts' OMEMO device lists first, since every fresh browser profile is a new
+  device.
+- Accessibility: axe-core (WCAG 2.1 A and AA rules) finds no violations on the sign-in page, the conversation,
+  the keys and add-account dialogs in both themes, or the widget in both themes. Fixed along the way: text
+  contrast in sent bubbles (3.4–3.9:1, now at least 4.5:1) and focusable scrolling message lists. The whole path
+  from sign-in to a sent message works by keyboard alone, and new messages are announced (a live region).
+- Performance budgets (p99, `web/e2e/chat/perf.spec.ts`; overridable with `PERF_<NAME>_P99_MS`), measured on the
+  dev stack (WSL2, Chromium):
+
+  | Measure | Budget | Measured p50 / p99 |
+  |---|---|---|
+  | Reconnect, cold (SCRAM, directory bind) | 250 ms | 20 / 25–46 ms |
+  | Reconnect, FAST | 250 ms | 17 / 19–22 ms |
+  | Reconnect, FAST + resume | 250 ms | 17 / 20 ms (one run 140 ms) |
+  | Send-to-render, encrypted, steady state | 400 ms | 96–145 / 146–180 ms |
+  | First message (OMEMO sessions set up) | 2000 ms | 242 ms with a few devices, ~530 ms with 25 |
+
+  Reconnects are timed with the client's own `Connection` in the page, the browser variant of
+  `xmpp-load -mode reconnect`. Send-to-render runs from Enter in one browser to the text painted in the other.
+- Server fix found by these tests: offline delivery keeps pace with the client. A backlog larger than the
+  outbound queue used to overflow it, so the session was closed as a slow client and the backlog stored again,
+  on every login.
 
 ## Operations (not part of the suite)
 

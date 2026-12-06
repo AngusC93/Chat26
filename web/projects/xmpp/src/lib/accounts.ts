@@ -101,8 +101,10 @@ export interface LoginInfo {
 
 /** The whole discovery document of an xmppd server, if it has one. */
 export async function loginInfo(host: string, fetchFn = fetch): Promise<LoginInfo | undefined> {
+  // A host, or a whole origin (the dev server's http://localhost:4200).
+  const origin = host.includes('://') ? host : `https://${host}`;
   try {
-    const r = await fetchFn(`https://${host}/.well-known/xmpp-login.json`);
+    const r = await fetchFn(`${origin}/.well-known/xmpp-login.json`);
     return r.ok ? ((await r.json()) as LoginInfo) : undefined;
   } catch {
     return undefined;
@@ -317,6 +319,16 @@ export class AccountManager {
             /* retry below */
           }
         }
+        if (isAuthFailure(st.error)) {
+          if (creds.fast && creds.password !== undefined) {
+            // A stale token: try the stored password next time.
+            await this.o.secrets.set(`fast:${st.config.id}`, undefined);
+            return this.scheduleReconnect(st, old);
+          }
+          // The server ended this device's session (account removed or
+          // disabled, token revoked): retrying cannot help. The UI signs out.
+          return;
+        }
         this.scheduleReconnect(st, old);
       }
     }, delay);
@@ -325,10 +337,41 @@ export class AccountManager {
   /** Signs out: ends the session and forgets this device's secrets. */
   async remove(id: string): Promise<void> {
     const st = this.accounts.get(id);
+    const fast = await this.o.secrets.get(`fast:${id}`);
     st?.connection?.close();
     this.accounts.delete(id);
+    // This device's copies go first, so nothing is left here even if the
+    // page closes while the server is asked.
     await this.o.secrets.set(`fast:${id}`, undefined);
     await this.o.secrets.set(`password:${id}`, undefined);
+    // Revoke the token on the server too, so a copy of it is useless; best
+    // effort, bounded by the connection timeout (5 s) when it is unreachable.
+    if (st?.config.route && fast)
+      await this.revokeFast(st.config, JSON.parse(fast) as FastToken).catch(() => undefined);
+  }
+
+  /**
+   * A FAST token's count goes up with each use and the server refuses one it
+   * has seen (replay protection): keep the next count with the token. Not if
+   * the server issued a new token meanwhile.
+   */
+  private async saveFastCount(id: string, used: FastToken | undefined): Promise<void> {
+    if (!used) return;
+    const raw = await this.o.secrets.get(`fast:${id}`);
+    if (raw && (JSON.parse(raw) as FastToken).token === used.token)
+      await this.o.secrets.set(`fast:${id}`, JSON.stringify(used));
+  }
+
+  /** Signs in once with the token, asking the server to delete it (XEP-0484). */
+  private async revokeFast(cfg: AccountConfig, token: FastToken): Promise<void> {
+    const c = new Connection(
+      await this.connectionOptions(cfg, { fast: token }, { invalidateFast: true, timeoutMs: 5000 }),
+    );
+    try {
+      await c.connect();
+    } finally {
+      c.close();
+    }
   }
 
   /** Whether the home server offers the relay. */
@@ -353,12 +396,12 @@ export class AccountManager {
     }
   }
 
-  private async connect(
-    st: AccountState,
+  /** Options for a connection of this account, with a relay ticket when relayed. */
+  private async connectionOptions(
+    cfg: AccountConfig,
     creds: Credentials,
     extra?: Partial<ConnectionOptions>,
-  ): Promise<void> {
-    const cfg = st.config;
+  ): Promise<ConnectionOptions> {
     const route = cfg.route!;
     const opts: ConnectionOptions = {
       url:
@@ -398,6 +441,17 @@ export class AccountManager {
       );
       opts.relayTicket = r.child('ticket', NS.relay)?.attr('id');
     }
+    return opts;
+  }
+
+  private async connect(
+    st: AccountState,
+    creds: Credentials,
+    extra?: Partial<ConnectionOptions>,
+  ): Promise<void> {
+    const cfg = st.config;
+    const route = cfg.route!;
+    const opts = await this.connectionOptions(cfg, creds, extra);
     st.status = 'connecting';
     this.changed(st);
     const c = new Connection(opts);
@@ -413,6 +467,8 @@ export class AccountManager {
       st.error = (e as Error).message;
       this.changed(st);
       throw e;
+    } finally {
+      await this.saveFastCount(cfg.id, creds.fast);
     }
     st.connection = c;
     st.error = undefined;
@@ -434,7 +490,8 @@ export class AccountManager {
 }
 
 function isAuthFailure(e: unknown): boolean {
-  return /not-authorized|account-disabled|credentials-expired/.test(String((e as Error)?.message));
+  const m = e instanceof Error ? e.message : String(e ?? '');
+  return /not-authorized|account-disabled|credentials-expired/.test(m);
 }
 
 // --- settings synced through the home account (XEP-0223) ---

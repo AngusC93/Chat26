@@ -221,7 +221,11 @@
               "buildTarget": "chat:build:development"
             }
           },
-          "defaultConfiguration": "development"
+          "defaultConfiguration": "development",
+          "options": {
+            "proxyConfig": "projects/chat/proxy.dev.json",
+            "servePath": "/chat/"
+          }
         },
         "test": {
           "builder": "@angular/build:unit-test",

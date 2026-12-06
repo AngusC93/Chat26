@@ -106,8 +106,9 @@ describe('OMEMO', () => {
       fromAlice.messages.value.some((m) => m.body === `${text} (fixed)` && m.edited),
     );
 
-    // The archive gives the same device its history back, from what it kept.
-    await a.signOut();
+    // The archive gives the same device its history back, from what it kept
+    // (the browser closed and reopened; signing out would forget it all).
+    a.suspend();
     await pause();
     const a2 = await signedIn('alice');
     const again = a2.home!.open('bob@localhost');
