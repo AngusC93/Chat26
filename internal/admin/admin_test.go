@@ -956,3 +956,27 @@ func TestAdminBreakGlass(t *testing.T) {
 		t.Fatalf("logout: %d %s", r.Status, r.Raw)
 	}
 }
+
+// Reads of the configuration, audit log and reports are audited, once per
+// person per few minutes; refused reads are not.
+func TestAdminReadsAudited(t *testing.T) {
+	h := newHarness(t)
+	viewer := h.browser(map[string]any{"sub": "v", "name": "Vic", "groups": []string{"staff"}})
+	for range 3 {
+		if r := h.do(viewer, "GET", "/api/v1/config", ""); r.Status != 200 {
+			t.Fatalf("viewer get: %d", r.Status)
+		}
+	}
+	if r := h.do(viewer, "GET", "/api/v1/audit", ""); r.Status != 403 {
+		t.Fatalf("viewer audit: %d", r.Status)
+	}
+	op := h.browser(map[string]any{"sub": "o", "name": "Olga", "groups": "ops"})
+	r := h.do(op, "GET", "/api/v1/audit?action=config.read", "")
+	if r.Status != 200 || strings.Count(r.Raw, `"action":"config.read"`) != 1 || !strings.Contains(r.Raw, `"actor_name":"Vic"`) {
+		t.Fatalf("config reads audited: %s", r.Raw)
+	}
+	r = h.do(op, "GET", "/api/v1/audit?action=audit.read", "")
+	if strings.Contains(r.Raw, `"actor_name":"Vic"`) || !strings.Contains(r.Raw, `"actor_name":"Olga"`) {
+		t.Fatalf("audit reads: %s", r.Raw)
+	}
+}
