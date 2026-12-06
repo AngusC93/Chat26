@@ -106,11 +106,16 @@ export class ChatClient {
     await this.persist();
   }
 
-  async signOut(): Promise<void> {
+  /**
+   * Ends every session and deletes the stored credentials. keepKeys, for the
+   * idle lock, leaves the OMEMO identity in place, so the same device comes
+   * back after the next sign-in and its history stays readable.
+   */
+  async signOut(opts: { keepKeys?: boolean } = {}): Promise<void> {
     this.unwatch?.();
     // Secondary accounts first: relayed ones need the home account for their tickets.
     for (const a of [...this.accounts.value].reverse()) {
-      await a.forgetDevice().catch(() => undefined);
+      if (!opts.keepKeys) await a.forgetDevice().catch(() => undefined);
       await this.manager.remove(a.id);
     }
     this.accounts.set([]);

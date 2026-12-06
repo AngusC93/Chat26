@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"xmppd/internal/config"
 )
@@ -190,5 +191,14 @@ func TestLoginDiscovery(t *testing.T) {
 	got, _ = json.Marshal(login(h).Methods)
 	if exp := `[{"name":"sso","kind":"oidc","label":"Contoso","issuer":"https://login.contoso.example","client_id":"c2","scopes":["openid","xmpp:client:normal"]}]`; string(got) != exp {
 		t.Fatalf("sso only:\n got %s\nwant %s", got, exp)
+	}
+
+	// The idle lock (ISM-0428) and sign-in banner (ISM-0408) are published.
+	_, h = setup(t, func(r *config.Runtime) {
+		r.ChatClient.IdleLock = config.Duration(15 * time.Minute)
+		r.Web.SignInBanner = "Authorised use only."
+	}, nil)
+	if info := login(h); info.IdleLockSeconds != 900 || info.Banner != "Authorised use only." {
+		t.Fatalf("idle lock %d, banner %q", info.IdleLockSeconds, info.Banner)
 	}
 }

@@ -97,6 +97,18 @@ export interface LoginInfo {
   client?: string;
   /** The XMPP domain to sign in to. */
   domain?: string;
+  /** Sign the web clients out after this long without input (ISM-0428). */
+  idle_lock_seconds?: number;
+  /** Shown before sign-in (ISM-0408): plain text, blank lines between paragraphs. */
+  banner?: string;
+}
+
+/** A sign-in banner's paragraphs. */
+export function bannerParagraphs(banner?: string): string[] {
+  return (banner ?? '')
+    .split(/\r?\n\s*\r?\n/)
+    .map((p) => p.trim())
+    .filter(Boolean);
 }
 
 /** The whole discovery document of an xmppd server, if it has one. */
