@@ -18,6 +18,7 @@ import {
   popupCallback,
   sessionEnded,
   ssoPopup,
+  ssoLogoutUrl,
   type DeviceInfo,
 } from '@xmppd/chat-state';
 import { bare, loginInfo, type LoginInfo, type LoginMethod } from '@xmppd/xmpp';
@@ -176,9 +177,17 @@ export class XmppChatWidget extends LitElement {
   }
 
   /** Signs out and forgets this device's sign-in token. */
-  async signOut(): Promise<void> {
+  /**
+   * Signs out and, after a single sign-on, ends the provider's session too
+   * in a popup (single logout; the host page stays). idpLogout is false when
+   * the server ended the session.
+   */
+  async signOut(idpLogout = true): Promise<void> {
     if (this.isolated) return this.frameHost?.command('signOut');
     if (this.phase !== 'ready' || this.busy) return;
+    // Opened before any await, so popup blockers see the user's click.
+    const logout = idpLogout ? ssoLogoutUrl() : undefined;
+    if (logout) open(logout, 'xmppd-sso', 'popup,width=520,height=680');
     this.busy = true;
     this.requestUpdate();
     try {
@@ -318,7 +327,7 @@ export class XmppChatWidget extends LitElement {
   }
 
   private async sessionEndedByServer(): Promise<void> {
-    await this.signOut();
+    await this.signOut(false);
     this.error = 'You were signed out. Sign in again to continue.';
     this.requestUpdate();
   }
