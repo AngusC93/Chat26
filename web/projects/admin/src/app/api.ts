@@ -289,9 +289,31 @@ export interface SchemaNode {
   'x-unit'?: string;
 }
 
-/** Every request carries the CSRF header; a lost session goes back to sign-in. */
+/**
+ * When the admin last did something: a key, click, touch or scroll. Opening
+ * the page counts. Requests made long after it (timed refreshes on an
+ * unattended screen) are marked as background, so they do not keep the
+ * session from timing out after 15 idle minutes (ISM-0428).
+ */
+let lastInput = Date.now();
+const ACTIVE_MS = 10_000;
+if (typeof window !== 'undefined')
+  for (const ev of ['keydown', 'pointerdown', 'wheel', 'touchstart'])
+    window.addEventListener(ev, () => (lastInput = Date.now()), { capture: true, passive: true });
+
+/** Whether a request now is the admin's doing rather than the page's own. */
+export function userActive(now = Date.now()): boolean {
+  return now - lastInput < ACTIVE_MS;
+}
+
+/**
+ * Every request carries the CSRF header, and background requests say so; a
+ * lost session goes back to sign-in.
+ */
 export const apiInterceptor: HttpInterceptorFn = (req, next) => {
-  const r = req.clone({ setHeaders: { 'X-Requested-With': 'xmppd-admin' } });
+  const headers: Record<string, string> = { 'X-Requested-With': 'xmppd-admin' };
+  if (!userActive()) headers['X-Xmppd-Background'] = '1';
+  const r = req.clone({ setHeaders: headers });
   return next(r).pipe(
     catchError((e: HttpErrorResponse) => {
       if (e.status === 401 && !req.url.endsWith('/api/v1/me')) signIn();
