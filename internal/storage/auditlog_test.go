@@ -5,9 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/netip"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -125,5 +127,51 @@ func TestAuditLogAppendOnly(t *testing.T) {
 	var actor string
 	if err := pool.QueryRow(ctx, `SELECT count(*), min(actor) FROM audit_log`).Scan(&n, &actor); err != nil || n != 1 || actor != "sub-1" {
 		t.Fatalf("after attempts: %d %q %v", n, actor, err)
+	}
+}
+
+// The hash chain verifies after concurrent writes, and points at the first
+// entry after one is changed or removed behind the application's back.
+func TestAuditHashChain(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	audit := NewAuditStore(pool)
+	var wg sync.WaitGroup
+	for i := range 20 {
+		wg.Go(func() {
+			if err := audit.Record(ctx, Actor{Subject: fmt.Sprint("sub-", i)}, "test.write", "", map[string]int{"i": i}); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	n, bad, err := audit.Verify(ctx)
+	if err != nil || n != 20 || bad != 0 {
+		t.Fatalf("verify = %d %d %v", n, bad, err)
+	}
+
+	// Tamper as the table's owner could: lift the protections and edit.
+	var ids []int64
+	if err := pool.QueryRow(ctx, `SELECT array_agg(id ORDER BY id) FROM audit_log`).Scan(&ids); err != nil {
+		t.Fatal(err)
+	}
+	tamper := func(q string, args ...any) {
+		t.Helper()
+		for _, s := range []string{`GRANT UPDATE, DELETE ON audit_log TO CURRENT_USER`, `ALTER TABLE audit_log DISABLE TRIGGER audit_log_no_update_delete`} {
+			if _, err := pool.Exec(ctx, s); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := pool.Exec(ctx, q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tamper(`UPDATE audit_log SET actor = 'someone-else' WHERE id = $1`, ids[12])
+	if _, bad, _ = audit.Verify(ctx); bad != ids[12] {
+		t.Fatalf("after an edit: first bad = %d, want %d", bad, ids[12])
+	}
+	tamper(`DELETE FROM audit_log WHERE id = ANY($1)`, ids[5:7])
+	if _, bad, _ = audit.Verify(ctx); bad != ids[7] {
+		t.Fatalf("after a removal: first bad = %d, want %d", bad, ids[7])
 	}
 }
