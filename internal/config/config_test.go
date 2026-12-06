@@ -26,11 +26,13 @@ func TestValidateCatchesErrors(t *testing.T) {
 	r.Web.AllowedOrigins = []string{"http://app.example.com", "https://ok.example.com"}
 	r.MAM.DefaultPolicy = "sometimes"
 	r.Limits.MaxStanzaBytesC2S = 100
+	r.ChatClient.IdleLock = -1
+	r.Web.SignInBanner = strings.Repeat("x", 4001)
 	err := r.Validate()
 	if err == nil {
 		t.Fatal("expected errors")
 	}
-	for _, want := range []string{"not a normalised domain", "plaintext", "http://app.example.com", "mam.default_policy", "at least 10000"} {
+	for _, want := range []string{"not a normalised domain", "plaintext", "http://app.example.com", "mam.default_policy", "at least 10000", "chat_client.idle_lock", "web.sign_in_banner"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("missing %q in: %v", want, err)
 		}

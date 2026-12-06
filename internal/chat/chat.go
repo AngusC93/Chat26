@@ -197,6 +197,12 @@ type LoginInfo struct {
 	// Domain is the XMPP domain to sign in to (the server's default), which
 	// may differ from the web host name.
 	Domain string `json:"domain,omitempty"`
+	// IdleLockSeconds is how long the web clients wait without input before
+	// signing out (ISM-0428); absent when off.
+	IdleLockSeconds int `json:"idle_lock_seconds,omitempty"`
+	// Banner is shown before sign-in (ISM-0408): plain text, paragraphs
+	// separated by blank lines.
+	Banner string `json:"banner,omitempty"`
 }
 
 // serveLogin lists the sign-in methods. It is public (no secrets: OIDC web
@@ -213,7 +219,8 @@ func (h *Handler) serveLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	rt := h.Config.Load()
 	cc := rt.ChatClient
-	info := LoginInfo{Methods: []LoginMethod{}}
+	info := LoginInfo{Methods: []LoginMethod{}, IdleLockSeconds: int(cc.IdleLock.D().Seconds()),
+		Banner: rt.Web.SignInBanner}
 	if len(rt.Server.Domains) > 0 {
 		info.Domain = rt.Server.Domains[0]
 	}

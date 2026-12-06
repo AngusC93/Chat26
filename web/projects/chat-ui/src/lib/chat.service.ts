@@ -1,5 +1,7 @@
 import {
+  effect,
   EnvironmentProviders,
+  Injector,
   inject,
   Injectable,
   InjectionToken,
@@ -15,6 +17,7 @@ import {
   finishSso,
   startSso,
   ssoLogoutUrl,
+  watchIdle,
   State,
   Theme,
 } from '@xmppd/chat-state';
@@ -50,6 +53,7 @@ const THEME = 'xc.theme';
 @Injectable({ providedIn: 'root' })
 export class ChatService {
   private readonly cfg = inject(CHAT_CONFIG);
+  private readonly injector = inject(Injector);
   readonly tick = signal(0);
   readonly info = signal<LoginInfo | undefined>(undefined);
   /** undefined while starting, then whether someone is signed in. */
@@ -63,6 +67,7 @@ export class ChatService {
   );
   client?: ChatClient;
   private watched = new WeakSet<object>();
+  private stopIdle?: () => void;
 
   /** Loads the server's sign-in options and restores the last session, if any. */
   async start(): Promise<void> {
@@ -82,6 +87,17 @@ export class ChatService {
         set: (v) => (v ? localStorage.setItem(REMEMBER, v) : localStorage.removeItem(REMEMBER)),
       },
     });
+    // The idle lock (ISM-0428) runs while signed in.
+    effect(
+      () => {
+        this.stopIdle?.();
+        this.stopIdle = undefined;
+        const secs = this.info()?.idle_lock_seconds;
+        if (this.signedIn() && secs)
+          this.stopIdle = watchIdle(secs * 1000, () => void this.idleLock(secs), document);
+      },
+      { injector: this.injector },
+    );
     this.watch(this.client.accounts);
     this.watch(this.client.theme);
     this.client.theme.subscribe((t) => this.applyTheme(t));
@@ -182,6 +198,21 @@ export class ChatService {
       visit(v);
       this.tick.update((n) => n + 1);
     });
+  }
+
+  /** Signs out after the idle period, keeping the encryption keys. */
+  private async idleLock(secs: number): Promise<void> {
+    this.notice.set('');
+    try {
+      await this.client!.signOut({ keepKeys: true });
+    } finally {
+      this.selected.set(undefined);
+      this.signedIn.set(false);
+    }
+    const mins = Math.round(secs / 60);
+    this.notice.set(
+      `You were signed out after ${mins === 1 ? '1 minute' : mins > 1 ? `${mins} minutes` : `${secs} seconds`} without activity. Sign in again to continue.`,
+    );
   }
 
   private watchAccount(a: AccountSession): void {

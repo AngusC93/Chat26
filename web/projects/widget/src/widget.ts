@@ -19,9 +19,10 @@ import {
   sessionEnded,
   ssoPopup,
   ssoLogoutUrl,
+  watchIdle,
   type DeviceInfo,
 } from '@xmppd/chat-state';
-import { bare, loginInfo, type LoginInfo, type LoginMethod } from '@xmppd/xmpp';
+import { bannerParagraphs, bare, loginInfo, type LoginInfo, type LoginMethod } from '@xmppd/xmpp';
 import {
   frameGuest,
   FrameHost,
@@ -176,13 +177,13 @@ export class XmppChatWidget extends LitElement {
     this.renderRoot.querySelector<HTMLInputElement>('input[name=user]')?.focus();
   }
 
-  /** Signs out and forgets this device's sign-in token. */
   /**
    * Signs out and, after a single sign-on, ends the provider's session too
    * in a popup (single logout; the host page stays). idpLogout is false when
-   * the server ended the session.
+   * the server ended the session. keepKeys keeps the encryption keys, for
+   * the idle lock.
    */
-  async signOut(idpLogout = true): Promise<void> {
+  async signOut(idpLogout = true, keepKeys = false): Promise<void> {
     if (this.isolated) return this.frameHost?.command('signOut');
     if (this.phase !== 'ready' || this.busy) return;
     // Opened before any await, so popup blockers see the user's click.
@@ -191,7 +192,7 @@ export class XmppChatWidget extends LitElement {
     this.busy = true;
     this.requestUpdate();
     try {
-      await this.client?.signOut();
+      await this.client?.signOut({ keepKeys });
     } catch {
       // Offline or the like: the local session ends all the same.
     } finally {
@@ -322,6 +323,10 @@ export class XmppChatWidget extends LitElement {
         if (sessionEnded(err)) void this.sessionEndedByServer();
       }),
     );
+    // The idle lock (ISM-0428). Input inside the widget reaches the
+    // document too: the events are composed.
+    const secs = this.info?.idle_lock_seconds;
+    if (secs) this.accountSubs.push(watchIdle(secs * 1000, () => void this.idleLock(secs)));
     this.emit('signedin', { jid: a.id });
     await this.openConversation();
   }
@@ -329,6 +334,13 @@ export class XmppChatWidget extends LitElement {
   private async sessionEndedByServer(): Promise<void> {
     await this.signOut(false);
     this.error = 'You were signed out. Sign in again to continue.';
+    this.requestUpdate();
+  }
+
+  private async idleLock(secs: number): Promise<void> {
+    await this.signOut(false, true);
+    const mins = Math.round(secs / 60);
+    this.error = `Signed out after ${mins > 1 ? `${mins} minutes` : mins === 1 ? '1 minute' : `${secs} seconds`} without activity. Sign in again to continue.`;
     this.requestUpdate();
   }
 
@@ -515,6 +527,7 @@ export class XmppChatWidget extends LitElement {
           password: this.passwordAllowed(),
           busy: this.busy,
           error: this.error,
+          banner: bannerParagraphs(this.info?.banner),
           onSso: (m) => void this.signInWithSso(m),
           onPassword: (e) => void this.signInWithPassword(e),
         });

@@ -223,7 +223,10 @@ type WebConfig struct {
 	// SecurityContacts and SecurityPolicy make /.well-known/security.txt
 	// (RFC 9116, ISM-1717), served while a contact is set.
 	SecurityContacts []string `json:"security_contacts" label:"Security contacts" help:"Where to report vulnerabilities: mailto:, https: or tel: URIs. Served in /.well-known/security.txt. Empty: no security.txt."`
-	SecurityPolicy   string   `json:"security_policy" label:"Vulnerability disclosure policy" help:"An https URL of your disclosure policy, for security.txt."`
+	// SignInBanner is shown before every sign-in: admin console, web client
+	// and widget (ISM-0408).
+	SignInBanner   string `json:"sign_in_banner" label:"Sign-in banner" help:"Shown before sign-in in the admin console, web client and widget, e.g. conditions of use and that use is monitored. Plain text; blank lines separate paragraphs. Empty: no banner." format:"multiline"`
+	SecurityPolicy string `json:"security_policy" label:"Vulnerability disclosure policy" help:"An https URL of your disclosure policy, for security.txt."`
 }
 
 // ChatClientConfig is the browser chat client, how its users sign in, and
@@ -238,8 +241,11 @@ type ChatClientConfig struct {
 	SSOOnly bool `json:"sso_only" label:"Single sign-on only" help:"Hide the password form in the web client. Native apps can still use the directory password."`
 	// RefusePasswords turns password sign-in off in the server, for every
 	// client, so the identity provider's MFA cannot be bypassed (ISM-0974).
-	RefusePasswords bool        `json:"refuse_passwords" label:"Refuse password sign-in" help:"All clients must sign in through single sign-on (or with a fast reconnect token it issued). Native apps that only know passwords can no longer sign in."`
-	Relay           RelayConfig `json:"relay" label:"Relay to other servers" help:"Lets signed-in users reach accounts on servers their browser cannot connect to directly. This server can read relayed traffic that is not end-to-end encrypted."`
+	RefusePasswords bool `json:"refuse_passwords" label:"Refuse password sign-in" help:"All clients must sign in through single sign-on (or with a fast reconnect token it issued). Native apps that only know passwords can no longer sign in."`
+	// IdleLock signs the web client and widget out after this long without
+	// input (ISM-0428). Their encryption keys stay on the device.
+	IdleLock Duration    `json:"idle_lock" label:"Idle sign-out" help:"Sign the web client and widget out after this long without keyboard, mouse or touch input; signing in again is needed to continue. The ISM asks for 15m or less. 0s turns it off."`
+	Relay    RelayConfig `json:"relay" label:"Relay to other servers" help:"Lets signed-in users reach accounts on servers their browser cannot connect to directly. This server can read relayed traffic that is not end-to-end encrypted."`
 }
 
 // SSOConfig is an OIDC provider whose tokens sign users in.
@@ -529,6 +535,12 @@ func (r *Runtime) Validate() error {
 		add("chat_client.relay.max_per_user: must not be negative")
 	}
 
+	if len(r.Web.SignInBanner) > 4000 {
+		add("web.sign_in_banner: at most 4000 characters")
+	}
+	if r.ChatClient.IdleLock < 0 {
+		add("chat_client.idle_lock: must not be negative")
+	}
 	if r.Limits.AccountLockoutAttempts < 0 || r.Limits.AccountLockoutDuration < 0 {
 		add("limits: account_lockout_attempts and account_lockout_duration must not be negative")
 	}
