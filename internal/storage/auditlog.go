@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"log/slog"
 	"net/netip"
@@ -50,8 +51,8 @@ func (au *auditor) record(ctx context.Context, by Actor, action, target string, 
 		Before: nullRaw(before), After: nullRaw(after)}
 	if err := au.tx.QueryRow(ctx, `
 		INSERT INTO audit_log (actor, actor_name, actor_ip, action, target, before, after) VALUES ($1, $2, $3, $4, $5, $6, $7)
-		RETURNING id, at`,
-		by.Subject, by.Name, ip, action, target, nullJSON(before), nullJSON(after)).Scan(&e.ID, &e.At); err != nil {
+		RETURNING id, at, hash`,
+		by.Subject, by.Name, ip, action, target, nullJSON(before), nullJSON(after)).Scan(&e.ID, &e.At, &e.Hash); err != nil {
 		return err
 	}
 	au.pending = append(au.pending, e)
@@ -72,6 +73,11 @@ func logAudit(l *slog.Logger, e AuditEntry) {
 		"audit_id", e.ID, "audit_at", e.At.UTC().Format(time.RFC3339Nano),
 		"action", e.Action, "actor", e.Actor, "actor_name", e.ActorName,
 	}
+	if len(e.Hash) > 0 {
+		// The chain hash: the central copy can show entries removed from the
+		// end of the table, which the chain alone cannot.
+		attrs = append(attrs, "audit_hash", hex.EncodeToString(e.Hash))
+	}
 	if e.IP.IsValid() {
 		attrs = append(attrs, "ip", e.IP.String())
 	}
@@ -91,4 +97,16 @@ func logAudit(l *slog.Logger, e AuditEntry) {
 		}
 	}
 	l.Info("audit", attrs...)
+}
+
+// Verify recomputes the audit log's hash chain (migration 0015). It returns
+// how many entries it checked and the id of the first whose hash does not
+// follow from the entry before it (0 when the chain is intact): that entry
+// or the one before it was changed, or entries between them were removed.
+func (s *AuditStore) Verify(ctx context.Context) (checked int64, firstBad int64, err error) {
+	err = s.pool.QueryRow(ctx, `
+		SELECT count(*), coalesce(min(id) FILTER (WHERE hash IS DISTINCT FROM want), 0)
+		FROM (SELECT id, hash, audit_log_hash(lag(hash) OVER (ORDER BY id), a) AS want FROM audit_log a) c`).
+		Scan(&checked, &firstBad)
+	return checked, firstBad, err
 }

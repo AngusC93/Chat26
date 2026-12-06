@@ -22,6 +22,7 @@ type AuditEntry struct {
 	Target    string
 	Before    json.RawMessage // nil when absent
 	After     json.RawMessage
+	Hash      []byte // the hash chain entry (migration 0015)
 }
 
 // AuditFilter selects audit entries. Zero fields match everything.

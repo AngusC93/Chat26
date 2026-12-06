@@ -5,6 +5,7 @@
 //	xmppd [-config FILE] init -domain DOMAIN       store a default runtime config (first run only)
 //	xmppd [-config FILE] config import -f FILE     replace the runtime config from a JSON file
 //	xmppd [-config FILE] config export [-redact]   print the active runtime config as JSON
+//	xmppd [-config FILE] audit verify              check the audit log's hash chain
 //
 // It runs in FIPS 140-3 mode (fips140=on): crypto/tls then negotiates only
 // approved versions, ciphers and curves, and the approved algorithms run in
@@ -52,7 +53,7 @@ import (
 func main() {
 	cfgPath := flag.String("config", "/etc/xmppd/xmppd.toml", "bootstrap configuration file")
 	flag.Usage = func() {
-		fmt.Fprintf(os.Stderr, "usage: xmppd [-config FILE] [serve | migrate | init -domain D | config import -f FILE | config export [-redact] |\n\tadmin login -reason TEXT [-role R] | admin versions | admin rollback -to N]\n")
+		fmt.Fprintf(os.Stderr, "usage: xmppd [-config FILE] [serve | migrate | init -domain D | config import -f FILE | config export [-redact] |\n\tadmin login -reason TEXT [-role R] | admin versions | admin rollback -to N | audit verify]\n")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
@@ -81,7 +82,7 @@ func run(ctx context.Context, cfgPath, cmd string, args []string) error {
 	}
 
 	switch cmd {
-	case "serve", "migrate", "init", "config", "admin":
+	case "serve", "migrate", "init", "config", "admin", "audit":
 	default:
 		return fmt.Errorf("unknown command %q", cmd)
 	}
@@ -110,6 +111,8 @@ func run(ctx context.Context, cfgPath, cmd string, args []string) error {
 		return configCmd(ctx, boot, store, args)
 	case "admin":
 		return adminCmd(ctx, boot, store, storage.NewAdminSessionStore(pool), args)
+	case "audit":
+		return auditCmd(ctx, storage.NewAuditStore(pool), args)
 	}
 	return serve(ctx, boot, pool, store)
 }
