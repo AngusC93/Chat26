@@ -72,6 +72,9 @@ import type { LoginMethod } from '@xmppd/xmpp';
       } @else if (!ssoMethods().length) {
         <p class="sub">This server offers no sign-in for the web client yet.</p>
       }
+      @if (chat.notice()) {
+        <p class="error" role="status">{{ chat.notice() }}</p>
+      }
       @if (chat.ssoError()) {
         <p class="error" role="alert">Single sign-on failed: {{ chat.ssoError() }}</p>
       }

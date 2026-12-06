@@ -33,7 +33,7 @@ You can change `with` and `theme` at any time. The widget switches conversation 
 | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `open(jid)` | Shows the conversation with `jid`, the same as setting `with`.                                                                                             |
 | `signIn()`  | Starts sign-in. When single sign-on is the only method, this opens the provider's popup. Call it from a click handler, or the browser may block the popup. |
-| `signOut()` | Signs out and forgets this browser's sign-in token.                                                                                                        |
+| `signOut()` | Signs out: revokes this browser's sign-in token on the server, takes this browser off the account's encryption devices and deletes its keys.               |
 
 ## Events
 
@@ -42,7 +42,7 @@ The events are DOM `CustomEvent`s on the element. They bubble and cross shadow r
 | Event       | `detail`                                                                                                         |
 | ----------- | ---------------------------------------------------------------------------------------------------------------- |
 | `signedin`  | `{ jid }`: the account that signed in, including a silent sign-in when the page reloads.                         |
-| `signedout` | none                                                                                                             |
+| `signedout` | none. Also sent when the server ends the session (a ban, or the account removed); the widget then shows sign-in. |
 | `unread`    | `{ count }`: unread messages in the open conversation.                                                           |
 | `message`   | `{ from, body, outgoing, encrypted, time }`: each incoming message as it is shown. `time` is an ISO 8601 string. |
 

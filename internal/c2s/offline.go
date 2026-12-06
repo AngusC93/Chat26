@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"xmppd/internal/offline"
 	"xmppd/internal/stanza"
 	"xmppd/internal/xmlstream"
 )
@@ -70,43 +71,119 @@ func (srv *Server) Offline(st *stanza.Stanza) {
 }
 
 // deliverOffline sends ss the messages stored while the user was offline,
-// once per session, when it is available with non-negative priority.
+// once per session, when it is available with non-negative priority. It
+// keeps pace with the connection: a backlog larger than the outbound queue
+// would otherwise overflow it, and the session would be closed as a slow
+// client with the backlog stored again, on every login.
+//
+// The flush runs on its own goroutine, so the session keeps reading while a
+// large backlog drains, and it holds the shared owner lock only around each
+// store call: a slow client must not stall subscriptions, blocking or offline
+// storage for every user whose lock stripe it shares.
 func (ss *session) deliverOffline() {
 	if ss.priority.Load() < 0 || ss.offlineDone.Swap(true) {
 		return
 	}
+	user := ss.jid.Bare().String()
+	// One flush per user at a time: a second session would otherwise list,
+	// and deliver, the same messages.
+	if _, busy := ss.srv.offlineFlushes.LoadOrStore(user, struct{}{}); busy {
+		return
+	}
+	go func() {
+		defer ss.srv.offlineFlushes.Delete(user)
+		if !ss.flushOffline(user) {
+			// Stopped early (slow client, store error): the rest is kept, and
+			// the next presence from this session tries again.
+			ss.offlineDone.Store(false)
+		}
+	}()
+}
+
+// flushOffline delivers user's stored messages to ss. It reports whether
+// the store was left with nothing for ss to deliver.
+func (ss *session) flushOffline(user string) bool {
 	srv := ss.srv
-	user := ss.jid.Bare()
-	unlock := srv.locks.lock(user.String())
-	defer unlock()
-	ctx, cancel := context.WithTimeout(context.Background(), storeTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), offlineDeliveryTimeout)
 	defer cancel()
 	for range 3 { // a few rounds, in case messages are stored meanwhile
-		msgs, err := srv.OfflineStore.List(ctx, user.String())
+		// Under the lock Offline holds, so a message stored just before this
+		// session became available is in the list.
+		unlock := srv.locks.lock(user)
+		msgs, err := withTimeout(ctx, func(ctx context.Context) ([]offline.Message, error) {
+			return srv.OfflineStore.List(ctx, user)
+		})
+		unlock()
 		if err != nil {
 			srv.Log.Error("offline read", "err", err)
-			return
+			return false
 		}
 		if len(msgs) == 0 {
-			return
+			return true
 		}
 		var last int64
 		for _, m := range msgs {
+			if !ss.waitQueueRoom(ctx) {
+				break // gone, or not reading: keep the rest
+			}
 			e, err := xmlstream.ParseElement(m.Stanza, xmlstream.NSClient, nil)
 			if err == nil && !ss.Deliver(stanza.FromElement(e)) {
-				break // queue full: keep the rest for the next login
+				break
 			}
 			last = m.ID
 		}
 		if last == 0 {
-			return
+			return false
 		}
-		if err := srv.OfflineStore.Delete(ctx, user.String(), last); err != nil {
+		// Only what was delivered: anything stored meanwhile has a higher ID.
+		unlock = srv.locks.lock(user)
+		_, err = withTimeout(ctx, func(ctx context.Context) (struct{}, error) {
+			return struct{}{}, srv.OfflineStore.Delete(ctx, user, last)
+		})
+		unlock()
+		if err != nil {
 			srv.Log.Error("offline delete", "err", err)
-			return
+			return false
 		}
 		if last != msgs[len(msgs)-1].ID {
-			return
+			return false
+		}
+	}
+	return true
+}
+
+// offlineDeliveryTimeout bounds a whole offline flush: a client that stops
+// reading keeps the rest for its next presence or login.
+const offlineDeliveryTimeout = 30 * time.Second
+
+// withTimeout runs a store call with its own deadline, so that a long
+// delivery does not leave the final delete without time.
+func withTimeout[T any](parent context.Context, f func(context.Context) (T, error)) (T, error) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), storeTimeout)
+	defer cancel()
+	return f(ctx)
+}
+
+// waitQueueRoom waits until the session's outbound queue is no more than
+// three quarters full, leaving the rest for live traffic. It returns false
+// if the connection closes (or is parked) or ctx ends first.
+func (ss *session) waitQueueRoom(ctx context.Context) bool {
+	for {
+		l := ss.ln.Load()
+		select {
+		case <-l.done:
+			return false
+		default:
+		}
+		if l.out == nil || len(l.out) < cap(l.out)*3/4 {
+			return true
+		}
+		select {
+		case <-l.done:
+			return false
+		case <-ctx.Done():
+			return false
+		case <-time.After(2 * time.Millisecond):
 		}
 	}
 }

@@ -88,6 +88,11 @@ interface KnownDevice {
 
 const PREKEYS = 100;
 const SPK_ROTATE_MS = 7 * 24 * 3600_000;
+/** Devices retired at once when the account has no PEP node left for us. */
+const RETIRE = 10;
+
+const outOfNodes = (e: unknown) =>
+  e instanceof StanzaError && e.condition === 'resource-constraint';
 /** Device lists are refreshed from the server at most this often (PEP pushes changes anyway). */
 const DEVICES_TTL_MS = 10 * 60_000;
 
@@ -156,9 +161,19 @@ export class Omemo {
         await this.publishBundle(c);
       } catch (e) {
         // Out of PEP nodes: bundles of devices gone from our list take them up.
-        if (!(e instanceof StanzaError) || e.condition !== 'resource-constraint') throw e;
+        if (!outOfNodes(e)) throw e;
         await this.pruneBundles(c, d.id);
-        await this.publishBundle(c);
+        try {
+          await this.publishBundle(c);
+        } catch (e) {
+          // Every node is a listed device's. Retire the earliest listed: one
+          // still in use puts itself back the next time it runs (onDevices,
+          // start), so only devices that will never run again stay gone.
+          if (!outOfNodes(e)) throw e;
+          const listed = (await fetchDevices(c, this.account)).filter((id) => id !== d.id);
+          await this.removeDevices(c, listed.slice(0, RETIRE));
+          await this.publishBundle(c);
+        }
       }
       const mine = await fetchDevices(c, this.account).catch((): number[] => []);
       this.devices.set(this.account, { ids: mine, fetched: Date.now() });
@@ -217,13 +232,63 @@ export class Omemo {
     this.bundleDirty = false;
   }
 
+  /**
+   * This device leaves the account: off the device list, its bundle deleted,
+   * and every key, session, trust decision and kept message forgotten.
+   * With no connection only the local part happens.
+   */
+  forget(c?: Connection): Promise<void> {
+    return this.serial(async () => {
+      const d = this.device;
+      // Cleared first, so the list we publish without us is not "repaired".
+      this.device = undefined;
+      this.preKeys = new Map();
+      if (c && d) {
+        try {
+          const mine = await fetchDevices(c, this.account);
+          if (mine.includes(d.id))
+            await publishDevices(
+              c,
+              mine.filter((id) => id !== d.id),
+            );
+          await deleteBundle(c, d.id);
+        } catch {
+          // Offline or refused: other devices just keep a stale entry.
+        }
+      }
+      await this.store.clear();
+      this.own.set(undefined);
+    });
+  }
+
+  /**
+   * Takes other devices of ours off the device list and deletes their
+   * bundles. A device still in use puts itself back the next time it sees
+   * the list, as OMEMO clients do.
+   */
+  async removeDevices(c: Connection, ids: number[]): Promise<void> {
+    const own = this.device?.id;
+    const drop = new Set(ids.filter((id) => id !== own));
+    // Bundles first: once the list goes out, a device still in use republishes
+    // its bundle, and deleting after that would undo it.
+    for (const id of drop) await deleteBundle(c, id).catch(() => undefined);
+    const keep = (await fetchDevices(c, this.account)).filter((id) => !drop.has(id));
+    await publishDevices(c, keep);
+    this.devices.set(this.account, { ids: keep, fetched: Date.now() });
+    this.changed.update((n) => n + 1);
+  }
+
   /** A device list pushed to us. Our own list must keep listing us. */
   onDevices(c: Connection, jid: string, ids: number[]): void {
     this.devices.set(jid, { ids, fetched: Date.now() });
     this.changed.update((n) => n + 1);
     const d = this.device;
+    // Removed by another device of ours while still in use: back on the list,
+    // with our bundle, which the removal deleted.
     if (d && jid === this.account && !ids.includes(d.id))
-      void publishDevices(c, [...ids, d.id]).catch(() => undefined);
+      void this.publishBundle(c)
+        .then(() => publishDevices(c, [...ids, d.id]))
+        .catch(() => undefined);
   }
 
   private async deviceIds(c: Connection, jid: string): Promise<number[]> {

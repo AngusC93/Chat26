@@ -9,6 +9,8 @@ export interface OmemoStore {
   get<T>(key: string): Promise<T | undefined>;
   /** Stores a value; undefined deletes the key. */
   set(key: string, value: unknown): Promise<void>;
+  /** Deletes everything this store holds. */
+  clear(): Promise<void>;
 }
 
 /** For tests and for browsers without IndexedDB (keys last as long as the page). */
@@ -17,6 +19,9 @@ export class MemoryOmemoStore implements OmemoStore {
   async get<T>(key: string): Promise<T | undefined> {
     const v = this.m.get(key);
     return v === undefined ? undefined : (structuredClone(v) as T);
+  }
+  async clear(): Promise<void> {
+    this.m.clear();
   }
   async set(key: string, value: unknown): Promise<void> {
     if (value === undefined) this.m.delete(key);
@@ -102,6 +107,12 @@ export class IdbOmemoStore implements OmemoStore {
         return (await this.req<CryptoKey>('readonly', (s) => s.get('wrap-key')))!;
       }
     })());
+  }
+
+  /** Deletes this account's values (the wrapping key is shared and stays). */
+  async clear(): Promise<void> {
+    const from = `${this.prefix}/`;
+    await this.req('readwrite', (s) => s.delete(IDBKeyRange.bound(from, `${from}\uffff`)));
   }
 
   async get<T>(key: string): Promise<T | undefined> {

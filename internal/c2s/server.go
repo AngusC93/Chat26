@@ -108,22 +108,23 @@ type Server struct {
 	// registration.
 	PushInterval time.Duration
 
-	loginLimiter limits.PerIP
-	conns        limits.Conns
-	locks        ownerLocks
-	blockLists   blockCache
-	caps         capsCache
-	pepData      pepCache
-	seen         seenPresence
-	avatars      sync.Map // localpart -> *avatar
-	push         pushState
-	oidc         oidcVerifiers
-	mamCache     mamCache
-	mu           sync.Mutex
-	all          map[*session]struct{} // every session with a connection, for shutdown
-	resumable    sync.Map              // stream management id -> *session
-	wg           sync.WaitGroup
-	closing      bool
+	loginLimiter   limits.PerIP
+	conns          limits.Conns
+	locks          ownerLocks
+	offlineFlushes sync.Map // bare JID -> struct{}: an offline flush is running
+	blockLists     blockCache
+	caps           capsCache
+	pepData        pepCache
+	seen           seenPresence
+	avatars        sync.Map // localpart -> *avatar
+	push           pushState
+	oidc           oidcVerifiers
+	mamCache       mamCache
+	mu             sync.Mutex
+	all            map[*session]struct{} // every session with a connection, for shutdown
+	resumable      sync.Map              // stream management id -> *session
+	wg             sync.WaitGroup
+	closing        bool
 }
 
 // New wires a Server into r: it becomes r's handler for server- and

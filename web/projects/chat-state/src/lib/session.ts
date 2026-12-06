@@ -76,6 +76,17 @@ export interface Room {
  * subscription requests, rooms and conversations. It re-attaches to each new
  * connection the account manager makes (after reconnects).
  */
+/**
+ * Whether an account's error means the server ended this device's session
+ * for good (account removed or disabled, sign-in token revoked): the UI
+ * should sign out rather than wait for a reconnect.
+ */
+export function sessionEnded(error: string | undefined): boolean {
+  return (
+    !!error && /not-authorized|credentials-expired|account-disabled|needs-password/.test(error)
+  );
+}
+
 export class AccountSession {
   readonly status = new State<AccountState['status']>('connecting');
   readonly error = new State<string | undefined>(undefined);
@@ -135,6 +146,15 @@ export class AccountSession {
     this.relayed = st.config.route?.kind === 'relay';
     if (st.connection && st.connection !== this.conn && st.connection.status === 'online')
       void this.attach(st.connection);
+  }
+
+  /** Signing out: this device leaves the account's OMEMO devices and forgets its keys. */
+  async forgetDevice(): Promise<void> {
+    const c = this.conn?.status === 'online' ? this.conn : undefined;
+    // A device that never started OMEMO here may still have keys stored.
+    const o = this.omemo ?? new Omemo(this.id, this.omemoStore(this.id));
+    await o.forget(c);
+    this.omemoReady.set(undefined);
   }
 
   /** Opens (or returns) the conversation with peer. */
@@ -414,9 +434,16 @@ export class AccountSession {
    * with a client that takes Jingle file transfer.
    */
   async directTarget(peer: string): Promise<string | undefined> {
-    const best = this.presence.best(bare(peer));
-    if (!best || !this.transfers) return undefined;
-    return (await this.transfers.supports(best.from)) ? best.from : undefined;
+    const t = this.transfers;
+    if (!t) return undefined;
+    // Ask every resource at once: one that has gone away but can still be
+    // resumed (a closed tab) looks available, yet answers nothing.
+    return Promise.any(
+      this.presence.all(bare(peer)).map(async (p) => {
+        if (await t.supports(p.from)) return p.from;
+        throw new Error('no file transfer');
+      }),
+    ).catch(() => undefined);
   }
 
   /** Sends a file straight to a contact's client. */

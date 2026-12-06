@@ -1,7 +1,7 @@
 GO ?= go
 TEST_DSN ?= postgres://xmppd:xmppd-dev-only@127.0.0.1:55432/xmppd?sslmode=disable
 
-.PHONY: ui packages ui-test chat-it omemo-interop e2e build dev-ui test test-db test-ldap test-integration race fuzz bench dev-up dev-down dev-certs dev-init dev-run vet dev-federation dev-federation-smoke
+.PHONY: ui packages ui-test e2e-chat chat-it omemo-interop e2e build dev-ui test test-db test-ldap test-integration race fuzz bench dev-up dev-down dev-certs dev-init dev-run vet dev-federation dev-federation-smoke image dev-app
 
 NODE_BIN ?= $(HOME)/.local/node/bin
 NPM = PATH=$(NODE_BIN):$$PATH npm
@@ -48,6 +48,17 @@ omemo-interop:
 # dev-run in another terminal). They sign in through Dex and change state.
 e2e:
 	cd web && PATH=$(NODE_BIN):$$PATH npx playwright test
+
+# End-to-end tests of the web chat client and the widget, in Chromium,
+# against make dev-federation dev-init, and dev-run with the UI built in.
+e2e-chat:
+	cd web && PATH=$(NODE_BIN):$$PATH node projects/widget/build.mjs
+	cd web/examples/react && $(NPM) ci --no-audit --no-fund && $(NPM) run build
+	cd web && PATH=$(NODE_BIN):$$PATH npx playwright test --project chat
+
+# Container image of the server (UIs built inside; no local Node or Go needed).
+image:
+	docker build -t xmppd:dev .
 
 build: ui
 	$(GO) build -o bin/xmppd ./cmd/xmppd
@@ -121,10 +132,19 @@ dev-init: dev-up $(DEV_BOOT)
 dev-run: $(DEV_BOOT)
 	$(GO) run ./cmd/xmppd -config $(DEV_BOOT) serve
 
+# Bootstrap file for the containerised server: the dev one with the repo mounted at /work.
+deploy/dev/xmppd.container.toml: deploy/dev/xmppd.toml.in deploy/dev/secrets.key deploy/dev/oidc-client-secret
+	sed -e 's#@DIR@#/work#g' deploy/dev/xmppd.toml.in > $@
+
+# The server as a container on the dev stack, instead of dev-run (same ports; stop one first).
+# Run `make dev-init` once beforehand to load the runtime config.
+dev-app: dev-up deploy/dev/xmppd.container.toml
+	UID=$$(id -u) GID=$$(id -g) docker compose -f deploy/compose.yaml --profile app up -d --build xmppd
+
 # Admin UI with live reload on http://localhost:4200, proxying the API to dev-run.
 # Sign in once at https://localhost:8443 first (cookies are shared across localhost ports).
 dev-ui:
 	cd web && $(NPM) exec ng serve admin
 
 dev-down:
-	docker compose -f deploy/compose.yaml --profile federation down
+	docker compose -f deploy/compose.yaml --profile federation --profile app down

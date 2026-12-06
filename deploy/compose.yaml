@@ -72,5 +72,30 @@ services:
       - ./dev/peer:/etc/prosody/certs:ro
       - ./dev/certs/ca.crt:/etc/prosody/xmppd-ca.crt:ro
 
+  # The server itself, from the repo's Dockerfile (profile "app"; `make dev-app`).
+  # Host networking, because the dev configuration reaches Postgres, LDAP and Dex
+  # on localhost and Dex's issuer is https://localhost:5556/dex. So it conflicts
+  # with `make dev-run` (same ports). Bootstrap file: deploy/dev/xmppd.container.toml
+  # (the repo is mounted at /work, so the runtime config's relative paths resolve).
+  # Runs as your user so it can read the mode-0600 dev keys: UID and GID must be set.
+  xmppd:
+    build:
+      context: ..
+    image: xmppd:dev
+    profiles: [app]
+    network_mode: host
+    user: "${UID:-1000}:${GID:-1000}"
+    working_dir: /work
+    command: ["-config", "/work/deploy/dev/xmppd.container.toml", "serve"]
+    tmpfs:
+      - /tmp/xmppd-dev-upload:mode=1777 # uploads (dev: lost on restart)
+    volumes:
+      - ..:/work:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      dex:
+        condition: service_healthy
+
 volumes:
   pgdata:

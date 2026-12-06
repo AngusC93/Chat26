@@ -12,6 +12,28 @@ Status: phases 1–4 of 7 are done (foundations; client connections, LDAP login,
 console; federation).
 See [docs/compliance.md](docs/compliance.md) for per-specification status.
 
+## Container image
+
+```sh
+make image      # docker build -t xmppd:dev .  (UIs and binary are built inside; no local Node or Go)
+```
+
+The image is distroless, runs as uid 65532, and exposes 5222, 5223, 5269, 5270, 5443 and 8443. Mount a
+bootstrap file at `/etc/xmppd/xmppd.toml` (see `deploy/xmppd.example.toml`), plus the secrets key and
+certificates it names, and a volume at `/var/lib/xmppd` if `file_transfer.storage_path` points there.
+To run it on the dev stack instead of `make dev-run`, use `make dev-app` (after `make dev-init` once). It is
+the `xmppd` service in `deploy/compose.yaml`, profile `app`, with host networking because the dev config
+reaches Postgres, LDAP and Dex on localhost. It uses the same ports as `dev-run`, so stop one before starting
+the other. `make dev-down` stops it. Uploads in this setup live in a tmpfs and are lost on restart.
+
+Notes:
+
+- Listeners (`server.listeners.*` in the runtime config, `admin.listen` in the bootstrap file) must bind
+  `0.0.0.0`, not `127.0.0.1`, to be reachable through published ports.
+- Key and certificate files must be readable by uid 65532 (or run with `--user`).
+- Relative paths in the runtime config resolve against the container's working directory (`-w`).
+- The database, LDAP and the OIDC provider are not part of the image. Point the config at them.
+
 ## Development
 
 Requires Go 1.27+, Node 24 (for the admin UI) and Docker.

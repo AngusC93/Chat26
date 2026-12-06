@@ -97,6 +97,10 @@ export class ChatClient {
   }
 
   async removeAccount(id: string): Promise<void> {
+    await this.accounts.value
+      .find((a) => a.id === id)
+      ?.forgetDevice()
+      .catch(() => undefined);
     await this.manager.remove(id);
     this.accounts.update((l) => l.filter((a) => a.id !== id));
     await this.persist();
@@ -104,7 +108,11 @@ export class ChatClient {
 
   async signOut(): Promise<void> {
     this.unwatch?.();
-    for (const a of [...this.accounts.value].reverse()) await this.manager.remove(a.id);
+    // Secondary accounts first: relayed ones need the home account for their tickets.
+    for (const a of [...this.accounts.value].reverse()) {
+      await a.forgetDevice().catch(() => undefined);
+      await this.manager.remove(a.id);
+    }
     this.accounts.set([]);
     this.o.remember?.set(undefined);
   }

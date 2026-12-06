@@ -59,6 +59,11 @@ export interface ConnectionOptions {
   /** Bind2 tag: the client's name, used for the resource. */
   tag?: string;
   relayTicket?: string;
+  /**
+   * Sign in with credentials.fast only to revoke that token (XEP-0484
+   * invalidate): the server deletes it and the connection is closed at once.
+   */
+  invalidateFast?: boolean;
   /** Resume this session instead of binding a new one. */
   resume?: SmState;
   /** With resume: stanzas the old connection had not had acknowledged. */
@@ -211,6 +216,7 @@ export class Connection {
     this.mechanism = mech;
     const c = this.o.credentials;
     const usingFast = mech === c.fast?.mechanism;
+    if (this.o.invalidateFast && !usingFast) throw new Error('the server does not offer FAST');
     const el = x(
       'authenticate',
       NS.sasl2,
@@ -222,8 +228,13 @@ export class Connection {
         { id: this.o.agentId },
         x('software', NS.sasl2, {}, this.o.software ?? 'xmppd web client'),
       ),
-      usingFast && x('fast', NS.fast, { count: c.fast!.count }),
+      usingFast &&
+        x('fast', NS.fast, {
+          count: c.fast!.count,
+          invalidate: this.o.invalidateFast ? 'true' : undefined,
+        }),
       !usingFast &&
+        !this.o.invalidateFast &&
         fastOffered.includes(FAST_MECH) &&
         x('request-token', NS.fast, { mechanism: FAST_MECH }),
       this.o.resume

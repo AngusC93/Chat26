@@ -8,6 +8,7 @@ import {
 } from '@angular/core';
 import {
   AccountSession,
+  sessionEnded,
   ChatClient,
   Conversation,
   IdbSecretStore,
@@ -23,6 +24,12 @@ export interface ChatConfig {
   homeHost: string;
   /** The home XMPP domain, if not the one the server announces. */
   homeDomain?: string;
+  /**
+   * Development only: reach the home server through this origin instead,
+   * e.g. `http://localhost:4200` with the dev server's proxy (no certificate
+   * in the browser). Its WebSocket is ws(s)://origin/xmpp-websocket.
+   */
+  homeOrigin?: string;
 }
 
 export const CHAT_CONFIG = new InjectionToken<ChatConfig>('xc.config');
@@ -48,6 +55,8 @@ export class ChatService {
   readonly signedIn = signal<boolean | undefined>(undefined);
   /** A sign-in error from the identity provider's redirect back. */
   readonly ssoError = signal('');
+  /** Why the last session ended without the user signing out. */
+  readonly notice = signal('');
   readonly selected = signal<{ account: AccountSession; conv: Conversation } | undefined>(
     undefined,
   );
@@ -57,11 +66,13 @@ export class ChatService {
   /** Loads the server's sign-in options and restores the last session, if any. */
   async start(): Promise<void> {
     this.applyTheme((localStorage.getItem(THEME) as Theme | null) ?? 'dark');
-    const info = await loginInfo(this.cfg.homeHost);
+    const info = await loginInfo(this.cfg.homeOrigin ?? this.cfg.homeHost);
     this.info.set(info);
     const domain = this.cfg.homeDomain ?? info?.domain ?? this.cfg.homeHost.split(':')[0]!;
     this.client = new ChatClient({
-      homeUrl: `wss://${this.cfg.homeHost}/xmpp-websocket`,
+      homeUrl: this.cfg.homeOrigin
+        ? `${this.cfg.homeOrigin.replace(/^http/, 'ws')}/xmpp-websocket`
+        : `wss://${this.cfg.homeHost}/xmpp-websocket`,
       homeDomain: domain,
       secrets: new IdbSecretStore(),
       agentId: this.agentId(),
@@ -108,9 +119,13 @@ export class ChatService {
   }
 
   async signOut(): Promise<void> {
-    await this.client!.signOut();
-    this.selected.set(undefined);
-    this.signedIn.set(false);
+    this.notice.set('');
+    try {
+      await this.client!.signOut();
+    } finally {
+      this.selected.set(undefined);
+      this.signedIn.set(false);
+    }
   }
 
   select(account: AccountSession, conv: Conversation): void {
@@ -163,6 +178,14 @@ export class ChatService {
   private watchAccount(a: AccountSession): void {
     this.watch(a.status);
     this.watch(a.error);
+    // The server ended the home session (account removed, token revoked): back to sign-in.
+    if (a.home)
+      a.error.subscribe((e) => {
+        if (!sessionEnded(e) || !this.signedIn()) return;
+        void this.signOut().then(() =>
+          this.notice.set('You were signed out. Sign in again to continue.'),
+        );
+      });
     this.watch(a.contacts);
     this.watch(a.requests);
     this.watch(a.rooms);
