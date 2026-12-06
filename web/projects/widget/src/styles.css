@@ -203,6 +203,21 @@ button.text {
   flex-direction: column;
   gap: 8px;
 }
+.banner {
+  max-height: 180px;
+  overflow-y: auto;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-sm);
+  padding: 8px 10px;
+  font-size: 13px;
+}
+.banner p {
+  margin: 0 0 6px;
+  white-space: pre-line;
+}
+.banner p:last-child {
+  margin: 0;
+}
 .error {
   color: var(--ds-critical-text);
   font-size: 13px;

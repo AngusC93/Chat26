@@ -230,6 +230,11 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 			"Set [admin.oidc] in the bootstrap file. Until then, use the command line.")
 		return
 	}
+	// The sign-in banner (ISM-0408), acknowledged before the provider.
+	if b := s.Config.Load().Web.SignInBanner; b != "" && r.URL.Query().Get("ack") != "1" {
+		s.bannerPage(w, b, safeReturn(r.URL.Query().Get("return")))
+		return
+	}
 	p, err := o.getProvider()
 	if err != nil {
 		s.log.Warn("admin sign-in: discovery failed", "err", err)
@@ -489,6 +494,39 @@ h1{font-size:1.25rem;margin:0 0 .5rem}a{color:#3a55c4}
 @media (prefers-color-scheme:dark){body{background:#111318;color:#e3e3e8}main{background:#1d2027}a{color:#b6c4ff}}
 </style>
 <main><h1>{{.Title}}</h1><p>{{.Detail}}</p><p><a href="/auth/login">Sign in again</a></p></main></html>`))
+
+var bannerPageTmpl = template.Must(template.New("").Parse(`<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sign in · xmppd admin</title>
+<style nonce="{{.Nonce}}">
+body{font:16px/1.5 system-ui,sans-serif;display:grid;place-items:center;min-height:100vh;margin:0;background:#f4f5f8;color:#1b1c20}
+main{max-width:36rem;padding:2rem;background:#fff;border-radius:16px;box-shadow:0 1px 3px #0002}
+h1{font-size:1.25rem;margin:0 0 .5rem}p{white-space:pre-line}
+button{font:inherit;padding:.5rem 1.25rem;border:0;border-radius:999px;background:#3a55c4;color:#fff;cursor:pointer}
+@media (prefers-color-scheme:dark){body{background:#111318;color:#e3e3e8}main{background:#1d2027}button{background:#b6c4ff;color:#102a7a}}
+</style>
+<main><h1>Before you sign in</h1>{{range .Paras}}<p>{{.}}</p>{{end}}
+<form method="get" action="/auth/login"><input type="hidden" name="return" value="{{.Return}}"><input type="hidden" name="ack" value="1">
+<button type="submit">Accept and sign in</button></form></main></html>`))
+
+// BannerParagraphs splits a sign-in banner into paragraphs at blank lines.
+func BannerParagraphs(b string) []string {
+	var out []string
+	for p := range strings.SplitSeq(strings.ReplaceAll(b, "\r\n", "\n"), "\n\n") {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func (s *Server) bannerPage(w http.ResponseWriter, banner, ret string) {
+	nonce := randomToken()[:22]
+	setSecurityHeaders(w, nonce)
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = bannerPageTmpl.Execute(w, map[string]any{"Paras": BannerParagraphs(banner), "Return": ret, "Nonce": nonce})
+}
 
 func (s *Server) authPage(w http.ResponseWriter, status int, title, detail string) {
 	nonce := randomToken()[:22]

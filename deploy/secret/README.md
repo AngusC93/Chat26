@@ -39,7 +39,10 @@ Set these in the admin console (Configuration) or with
 | `mam.retention` | your records-retention period | Default is forever. |
 | `retention.uploads`, `retention.offline_messages`, `retention.spam_reports` | your records-retention periods | Deleted hourly once older. Default is forever. Open spam reports are never deleted. |
 | `web.security_contacts`, `web.security_policy` | your vulnerability contacts | Serves `/.well-known/security.txt` (ISM-1717). |
-| `motd` | your usage notice | Shown after sign-in only; no pre-logon banner yet (ISM-0408). |
+| `web.sign_in_banner` | your conditions of use | Shown before sign-in in the admin console, web client and widget (ISM-0408). |
+| `chat_client.idle_lock` | `15m` | The web client and widget sign out after 15 minutes without input (ISM-0428). |
+| `limits.account_lockout_attempts`, `limits.account_lockout_duration` | `5`, `0s` | Five failed password sign-ins lock the account until an admin lifts it (ISM-1403). |
+| `motd` | optional | Shown after sign-in. |
 
 ## Not covered by configuration
 

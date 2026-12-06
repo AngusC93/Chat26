@@ -15,6 +15,8 @@ export interface SignInView {
   password: boolean;
   busy: boolean;
   error: string;
+  /** The sign-in banner's paragraphs (ISM-0408). */
+  banner: string[];
   onSso(m: LoginMethod): void;
   onPassword(e: SubmitEvent): void;
 }
@@ -44,6 +46,13 @@ export function signInView(v: SignInView) {
   </form>`;
   return centered(html`
     <h2>Sign in to chat</h2>
+    ${
+      v.banner.length
+        ? html`<section class="banner" aria-label="Before you sign in">
+            ${v.banner.map((p) => html`<p>${p}</p>`)}
+          </section>`
+        : nothing
+    }
     ${v.sso.map(ssoButton)} ${v.password ? passwordForm : nothing} ${errorLine(v.error)}
   `);
 }
