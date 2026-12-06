@@ -74,9 +74,14 @@ func (ss *session) fastMechanisms() []string {
 
 // passwordMechanisms are offered in both SASL and SASL2.
 // OAUTHBEARER is added while single sign-on is configured.
+// With chat_client.refuse_passwords only OAUTHBEARER is left.
 func (ss *session) passwordMechanisms() []string {
-	m := append(ss.scramMechanisms(), "PLAIN")
-	if ss.srv.Config.Load().ChatClient.SSO.Configured() {
+	cc := ss.srv.Config.Load().ChatClient
+	var m []string
+	if !cc.RefusePasswords {
+		m = append(ss.scramMechanisms(), "PLAIN")
+	}
+	if cc.SSO.Configured() {
 		m = append(m, mechOAuthBearer)
 	}
 	return m
@@ -111,6 +116,7 @@ func (ss *session) appendAuthFeatures(b []byte) []byte {
 
 // startMech begins an exchange, applying the per-IP login rate limit.
 func (ss *session) startMech(name string, sasl2 bool) (saslMech, error) {
+	ss.authMech = name
 	cfg := ss.srv.Config.Load()
 	// Burst: one second's worth of attempts, and at least 5.
 	if !ss.srv.loginLimiter.Allow(ss.ip, cfg.Limits.LoginRatePerIP, max(5, int(cfg.Limits.LoginRatePerIP))) {
@@ -118,11 +124,11 @@ func (ss *session) startMech(name string, sasl2 bool) (saslMech, error) {
 		return nil, failed("temporary-auth-failure", "Too many login attempts; try again later.")
 	}
 	switch {
-	case name == "PLAIN":
+	case name == "PLAIN" && contains(ss.passwordMechanisms(), name):
 		return &plainMech{ss: ss}, nil
 	case sasl2 && (name == mechHTNone || name == mechHTExpr) && contains(ss.fastMechanisms(), name):
 		return &htMech{ss: ss, name: name}, nil
-	case contains(ss.scramMechanisms(), name):
+	case contains(ss.scramMechanisms(), name) && contains(ss.passwordMechanisms(), name):
 		return newSCRAM(ss, name)
 	case name == mechOAuthBearer && contains(ss.passwordMechanisms(), name):
 		return &oauthMech{ss: ss}, nil
@@ -170,6 +176,7 @@ func (ss *session) checkAuthzid(authzid, local string) error {
 func (ss *session) passwordLogin(authcid, password string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
+	ss.authTried = authcid
 	local, err := ss.srv.Auth.Authenticate(ctx, authcid, password)
 	switch {
 	case err == nil:
@@ -250,6 +257,7 @@ func (m *htMech) next(in []byte) ([]byte, bool, error) {
 		return nil, false, failed("malformed-request", "")
 	}
 	name, proof := string(in[:i]), in[i+1:]
+	ss.authTried = name
 	if at := strings.IndexByte(name, '@'); at >= 0 {
 		if name[at+1:] != ss.domain {
 			return nil, false, failed("not-authorized", "")
@@ -389,6 +397,17 @@ func (ss *session) saslFailure(err error) error {
 	if !errors.As(err, &se) {
 		return err
 	}
+	if se.cond != "aborted" {
+		// ISM-1911: failed logons are logged with who and from where (the
+		// session's logger carries the IP). The username is as sent, whether
+		// or not such an account exists.
+		user := ss.authTried
+		if ss.mech != nil && ss.mech.local() != "" {
+			user = ss.mech.local()
+		}
+		ss.log.Warn("authentication failed", "user", user, "mechanism", ss.authMech, "condition", se.cond)
+	}
+	ss.authTried = ""
 	ss.mech = nil
 	ns, elem := nsSASL, "failure"
 	if ss.sasl2 != nil {

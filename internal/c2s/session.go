@@ -126,6 +126,8 @@ type session struct {
 	mech         saslMech  // the mechanism in progress
 	sasl2        *sasl2Req // the SASL2 request in progress
 	authFailures int
+	authTried    string // the username of the last password attempt, for the log
+	authMech     string // the mechanism of the current attempt, for the log
 	local        string
 	bound        atomic.Bool
 	rate         limits.Bucket

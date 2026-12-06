@@ -58,6 +58,11 @@ type OIDCBootstrap struct {
 	CAFile string `toml:"ca_file"`
 	// Audience accepted on bearer tokens for automation (client-credentials).
 	APIAudience string `toml:"api_audience"`
+	// RequiredACR and RequiredAMR are what an admin's sign-in must show the
+	// provider required (ISM-1173): one of the acr values, all amr values.
+	// RequiredACR is also sent as acr_values. Not applied to API tokens.
+	RequiredACR []string `toml:"required_acr"`
+	RequiredAMR []string `toml:"required_amr"`
 }
 
 // RoleMapBootstrap maps values of the role claim to admin roles.

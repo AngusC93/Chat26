@@ -5,6 +5,16 @@
 //	xmppd [-config FILE] init -domain DOMAIN       store a default runtime config (first run only)
 //	xmppd [-config FILE] config import -f FILE     replace the runtime config from a JSON file
 //	xmppd [-config FILE] config export [-redact]   print the active runtime config as JSON
+//
+// It runs in FIPS 140-3 mode (fips140=on): crypto/tls then negotiates only
+// approved versions, ciphers and curves, and the approved algorithms run in
+// the Go Cryptographic Module. Release builds also pin the module to a
+// validated snapshot with GOFIPS140 (Makefile, Dockerfile). Non-approved
+// algorithms the XMPP protocols require as identifiers (SHA-1 in entity
+// capabilities and avatar ids) still work in this mode; fips140=only would
+// refuse them. See docs/security-compliance.md.
+//
+//go:debug fips140=on
 package main
 
 import (

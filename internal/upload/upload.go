@@ -269,6 +269,7 @@ func (s *Service) get(w http.ResponseWriter, r *http.Request, id, name string) {
 	// Uploaded content is untrusted: never let it run as a page of this origin.
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Content-Security-Policy", "default-src 'none'; sandbox")
+	h.Set("X-Frame-Options", "DENY")
 	h.Set("Cache-Control", "private, max-age=31536000, immutable")
 	if !strings.HasPrefix(f.ContentType, "image/") && !strings.HasPrefix(f.ContentType, "video/") && !strings.HasPrefix(f.ContentType, "audio/") {
 		h.Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": f.Name}))

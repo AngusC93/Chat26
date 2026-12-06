@@ -18,7 +18,7 @@ import (
 )
 
 // FuzzSASL drives every mechanism this server offers without TLS (PLAIN,
-// SCRAM-SHA-1/256/512 and HT-SHA-256-NONE) with two arbitrary client
+// SCRAM-SHA-256/512 and HT-SHA-256-NONE) with two arbitrary client
 // messages. Whatever arrives, an exchange must not panic, must fail only
 // with a SASL condition, and may only ever succeed for alice; PLAIN only
 // with her password.
@@ -35,23 +35,23 @@ func FuzzSASL(f *testing.F) {
 	for _, h := range scramHashes {
 		salt := make([]byte, 16)
 		rand.Read(salt)
-		stored, server := scramKeys(h, "alice-pw", salt, scramIters)
+		stored, server, _ := scramKeys(h, "alice-pw", salt, scramIters)
 		b, _ := json.Marshal(scramCreds{Salt: salt, Iters: scramIters, Stored: stored, Server: server, Created: time.Now()})
 		if err := srv.UserData.Put(context.Background(), "alice@example.com", scramKind, h.name, b); err != nil {
 			f.Fatal(err)
 		}
 	}
-	mechs := []string{"PLAIN", "SCRAM-SHA-1", "SCRAM-SHA-256", "SCRAM-SHA-512", mechHTNone}
+	mechs := []string{"PLAIN", "SCRAM-SHA-256", "SCRAM-SHA-512", mechHTNone}
 
 	f.Add(uint8(0), []byte("\x00alice\x00alice-pw"), []byte(nil))
 	f.Add(uint8(0), []byte("alice@example.com\x00alice\x00wrong"), []byte(nil))
 	f.Add(uint8(0), []byte(nil), []byte("\x00alice\x00alice-pw"))
 	f.Add(uint8(2), []byte("n,,n=alice,r=abcdefgh"), []byte("c=biws,r=abcdefgh,p=AAAA"))
 	f.Add(uint8(1), []byte("y,a=alice@example.com,n=al=2Cice,r=x"), []byte("c=eSxhPWFsaWNl,r=x,p="))
-	f.Add(uint8(3), []byte("p=tls-exporter,,n=alice,r=x"), []byte(""))
+	f.Add(uint8(2), []byte("p=tls-exporter,,n=alice,r=x"), []byte(""))
 	f.Add(uint8(2), []byte("n,,m=ext,n=alice,r=x"), []byte(nil))
-	f.Add(uint8(4), []byte("alice\x00"+string(make([]byte, 32))), []byte(nil))
-	f.Add(uint8(4), []byte("alice@other.example\x00proof"), []byte(nil))
+	f.Add(uint8(3), []byte("alice\x00"+string(make([]byte, 32))), []byte(nil))
+	f.Add(uint8(3), []byte("alice@other.example\x00proof"), []byte(nil))
 
 	f.Fuzz(func(t *testing.T, which uint8, first, second []byte) {
 		name := mechs[int(which)%len(mechs)]

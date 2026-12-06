@@ -312,8 +312,11 @@ func TestSCRAMCache(t *testing.T) {
 		t.Fatal(err)
 	}
 	f := open(t, e, "alice").StreamFeatures
-	if !strings.Contains(f.String(), "SCRAM-SHA-256-PLUS") || !strings.Contains(f.String(), "SCRAM-SHA-1") {
+	if !strings.Contains(f.String(), "SCRAM-SHA-256-PLUS") {
 		t.Fatalf("SCRAM not offered: %s", f)
+	}
+	if strings.Contains(f.String(), "SCRAM-SHA-1") {
+		t.Fatalf("SCRAM-SHA-1 offered: %s", f)
 	}
 	newClient := func(pw string) *scramClient {
 		return &scramClient{h: sha256.New, user: "alice", pw: pw, gs2: "n,,"}

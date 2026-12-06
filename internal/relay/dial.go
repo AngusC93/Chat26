@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"xmppd/internal/certs"
 
 	"xmppd/internal/config"
 )
@@ -239,7 +240,7 @@ func (s *Service) tlsConfig(domain string, direct bool) (*tls.Config, error) {
 			return nil, fmt.Errorf("relay ca_file: no certificates in %s", f)
 		}
 	}
-	conf := &tls.Config{ServerName: domain, RootCAs: roots, MinVersion: tls.VersionTLS13}
+	conf := &tls.Config{ServerName: domain, RootCAs: roots, MinVersion: tls.VersionTLS13, CurvePreferences: certs.CurvePreferences}
 	if direct {
 		conf.NextProtos = []string{"xmpp-client"} // XEP-0368
 	}

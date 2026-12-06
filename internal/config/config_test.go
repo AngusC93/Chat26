@@ -455,3 +455,19 @@ func TestChatClientValidation(t *testing.T) {
 		t.Fatalf("sso_only without SSO: %v", err)
 	}
 }
+
+// Values sealed before the random-nonce GCM (nonce chosen by the caller,
+// then prepended) still open: the layout is the same.
+func TestSealerOpensEarlierFormat(t *testing.T) {
+	s, err := NewSealer([]byte("0123456789abcdef0123456789abcdef"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := Secret{Enc: "GzvRqUvlbyjSvg1FV3bjbE18Ewbvn6XttQvRudACAVJyg6Q="}
+	if pt, err := s.Open(old, "ldap.bind_password"); err != nil || pt != "bind-pw" {
+		t.Fatalf("Open = %q, %v", pt, err)
+	}
+	if _, err := s.Open(old, "other.field"); err == nil {
+		t.Fatal("opened for another field")
+	}
+}

@@ -137,14 +137,31 @@ func (s *Store) GetCertificate(hello *tls.ClientHelloInfo) (*tls.Certificate, er
 // Info lists the loaded certificates.
 func (s *Store) Info() []Info { return s.cur.Load().info }
 
+// CurvePreferences are the key exchanges this server offers and accepts, for
+// every TLS connection it makes or takes: NIST curves only (ISM-1761, 1763),
+// also in hybrids with ML-KEM (ISM-1990, 1996). X25519 and X25519MLKEM768
+// are left out: X25519 is not an ASD-approved algorithm, so in the hybrid
+// ML-KEM-768 alone would carry the approval. crypto/tls ignores the order
+// of this list (it uses its own), so it says what is allowed, not which is
+// preferred: to require P-384 (ISM-1763's preference), drop the P-256 and
+// P-521 entries.
+var CurvePreferences = []tls.CurveID{
+	tls.SecP384r1MLKEM1024,
+	tls.CurveP384,
+	tls.SecP256r1MLKEM768,
+	tls.CurveP256,
+	tls.CurveP521,
+}
+
 // ServerConfig returns a TLS 1.3-only server config. alpn is the list of
 // supported protocols for Direct TLS (XEP-0368), or nil for STARTTLS.
 func (s *Store) ServerConfig(alpn ...string) *tls.Config {
 	return &tls.Config{
-		MinVersion:     tls.VersionTLS13,
-		MaxVersion:     tls.VersionTLS13,
-		GetCertificate: s.GetCertificate,
-		NextProtos:     alpn,
+		MinVersion:       tls.VersionTLS13,
+		MaxVersion:       tls.VersionTLS13,
+		CurvePreferences: CurvePreferences,
+		GetCertificate:   s.GetCertificate,
+		NextProtos:       alpn,
 	}
 }
 
