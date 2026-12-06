@@ -28,7 +28,11 @@ type Source interface {
 type Changes struct {
 	Old, New *Snapshot // Old is nil after the first sync
 	Removed  []string  // accounts that were removed or disabled
-	Shared   map[string][]string
+	// PasswordChanged are accounts whose pwdChangedTime changed: their
+	// password was changed or reset in the directory (ISM-2049). Directories
+	// that do not keep pwdChangedTime report none.
+	PasswordChanged []string
+	Shared          map[string][]string
 }
 
 // Status describes the last syncs, for the admin console.
@@ -199,9 +203,14 @@ func (s *Syncer) Sync(ctx context.Context, full bool) (err error) {
 
 	ch := Changes{Old: old, New: cur, Shared: SharedDiff(old, cur)}
 	if old != nil {
-		for l := range old.Users {
-			if users[l] == nil {
+		for l, ou := range old.Users {
+			nu := users[l]
+			if nu == nil {
 				ch.Removed = append(ch.Removed, l)
+				continue
+			}
+			if p := pwdChanged(nu); p != "" && p != pwdChanged(ou) {
+				ch.PasswordChanged = append(ch.PasswordChanged, l)
 			}
 		}
 	}
@@ -229,4 +238,12 @@ func (s *Syncer) Sync(ctx context.Context, full bool) (err error) {
 		s.OnChange(ch)
 	}
 	return nil
+}
+
+// pwdChanged is the user's pwdChangedTime (RFC 3112 password policy), or "".
+func pwdChanged(u *User) string {
+	if v := u.Attrs["pwdchangedtime"]; len(v) > 0 {
+		return string(v[0])
+	}
+	return ""
 }

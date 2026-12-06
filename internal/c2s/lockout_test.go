@@ -1,6 +1,7 @@
 package c2s_test
 
 import (
+	"context"
 	"errors"
 	"testing"
 
@@ -74,5 +75,34 @@ func TestAccountLockout(t *testing.T) {
 	defer c.Close()
 	if err := c.Authenticate(); err != nil {
 		t.Fatalf("bob: %v", err)
+	}
+}
+
+// A password changed in the directory ends the account's sessions and
+// revokes its FAST tokens, and is audited; other accounts are untouched.
+func TestPasswordChangedEndsSessions(t *testing.T) {
+	e := newEnv(t)
+	var audited []string
+	e.srv.Audit = func(actor, action, target string, _ map[string]any) { audited = append(audited, action+" "+target) }
+	alice := e.connect(t, e.opts("alice", "alice-pw", "desk"))
+	online(t, alice)
+	bob := e.connect(t, e.opts("bob", "bob-pw", "desk"))
+	online(t, bob)
+
+	e.srv.PasswordChanged("alice")
+	if _, err := alice.Expect(func(*xmlstream.Element) bool { return false }); err == nil {
+		t.Fatal("alice's session is still open")
+	}
+	bob.Send(`<iq type='get' id='p'><ping xmlns='urn:xmpp:ping'/></iq>`)
+	if _, err := bob.Expect(func(e *xmlstream.Element) bool { return e.Local == "iq" && e.Attr("id") == "p" }); err != nil {
+		t.Fatalf("bob's session ended: %v", err)
+	}
+	if len(audited) != 1 || audited[0] != "account.password_changed alice@example.com" {
+		t.Fatalf("audit = %v", audited)
+	}
+	if e.srv.FAST != nil {
+		if toks, _ := e.srv.FAST.List(context.Background(), "alice@example.com"); len(toks) != 0 {
+			t.Fatalf("FAST tokens kept: %d", len(toks))
+		}
 	}
 }
