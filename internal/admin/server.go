@@ -330,6 +330,7 @@ func setSecurityHeaders(w http.ResponseWriter, nonce string) {
 	h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'nonce-"+nonce+"'; "+
 		"img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; "+
 		"form-action 'self'; frame-ancestors 'none'")
+	h.Set("X-Frame-Options", "DENY") // ISM-1424; frame-ancestors 'none' in current browsers
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Referrer-Policy", "no-referrer")
 	h.Set("Cross-Origin-Opener-Policy", "same-origin")

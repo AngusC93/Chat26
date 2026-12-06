@@ -5,7 +5,6 @@ import (
 	"crypto/hmac"
 	"crypto/pbkdf2"
 	"crypto/rand"
-	"crypto/sha1"
 	"crypto/sha256"
 	"crypto/sha512"
 	"encoding/base64"
@@ -26,8 +25,11 @@ import (
 // removed or disabled.
 
 const (
-	scramKind  = "scram"
-	scramIters = 4096
+	scramKind = "scram"
+	// scramIters is the PBKDF2 count for newly cached keys: OWASP's figure
+	// for PBKDF2-HMAC-SHA-512. Keys cached with fewer are derived again at
+	// the next PLAIN login. Derivation runs off the login path.
+	scramIters = 210_000
 )
 
 type scramHash struct {
@@ -35,7 +37,9 @@ type scramHash struct {
 	new  func() hash.Hash
 }
 
-var scramHashes = []scramHash{{"SHA-512", sha512.New}, {"SHA-256", sha256.New}, {"SHA-1", sha1.New}}
+// scramHashes are SHA-2 only (ISM-1767: SHA-2 of at least 256 bits at
+// SECRET); SCRAM-SHA-1 is not offered, and is refused in FIPS-only mode.
+var scramHashes = []scramHash{{"SHA-512", sha512.New}, {"SHA-256", sha256.New}}
 
 type scramCreds struct {
 	Salt    []byte    `json:"salt"`
@@ -85,8 +89,12 @@ func (srv *Server) passwordStamp(bare jid.JID) string {
 	return ""
 }
 
-func scramKeys(h scramHash, password string, salt []byte, iters int) (stored, server []byte) {
-	salted, _ := pbkdf2.Key(h.new, password, salt, iters, h.new().Size())
+func scramKeys(h scramHash, password string, salt []byte, iters int) (stored, server []byte, err error) {
+	// Fails in FIPS mode for a password or salt too short to be approved.
+	salted, err := pbkdf2.Key(h.new, password, salt, iters, h.new().Size())
+	if err != nil {
+		return nil, nil, err
+	}
 	mac := func(key []byte, s string) []byte {
 		m := hmac.New(h.new, key)
 		m.Write([]byte(s))
@@ -95,7 +103,7 @@ func scramKeys(h scramHash, password string, salt []byte, iters int) (stored, se
 	clientKey := mac(salted, "Client Key")
 	sum := h.new()
 	sum.Write(clientKey)
-	return sum.Sum(nil), mac(salted, "Server Key")
+	return sum.Sum(nil), mac(salted, "Server Key"), nil
 }
 
 // scramLearn derives SCRAM keys after a successful PLAIN login, in the
@@ -113,16 +121,20 @@ func (srv *Server) scramLearn(domain, local, password string) {
 		ctx, cancel := context.WithTimeout(context.Background(), storeTimeout)
 		defer cancel()
 		stamp := srv.passwordStamp(bare)
-		if c, ok := srv.scramCreds(ctx, bare, "SHA-256"); ok && c.Stamp == stamp && time.Since(c.Created) < cfg.SCRAMCacheMaxAge.D()/2 {
-			stored, _ := scramKeys(scramHashes[1], password, c.Salt, c.Iters)
-			if hmac.Equal(stored, c.Stored) {
+		if c, ok := srv.scramCreds(ctx, bare, "SHA-256"); ok && c.Stamp == stamp && c.Iters >= scramIters && time.Since(c.Created) < cfg.SCRAMCacheMaxAge.D()/2 {
+			stored, _, err := scramKeys(scramHashes[1], password, c.Salt, c.Iters)
+			if err == nil && hmac.Equal(stored, c.Stored) {
 				return // fresh, and for this password
 			}
 		}
 		for _, h := range scramHashes {
 			salt := make([]byte, 16)
 			rand.Read(salt)
-			stored, server := scramKeys(h, password, salt, scramIters)
+			stored, server, err := scramKeys(h, password, salt, scramIters)
+			if err != nil {
+				srv.Log.Warn("scram cache: key derivation", "user", bare.String(), "err", err)
+				return
+			}
 			b, _ := json.Marshal(scramCreds{Salt: salt, Iters: scramIters, Stored: stored, Server: server, Stamp: stamp, Created: time.Now()})
 			if err := srv.UserData.Put(ctx, bare.String(), scramKind, h.name, b); err != nil {
 				srv.Log.Error("scram cache", "err", err)

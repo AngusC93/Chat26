@@ -14,11 +14,13 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"io"
 	"io/fs"
 	"net/http"
 	"path"
 	"regexp"
 	"strings"
+	"time"
 
 	"xmppd/internal/config"
 )
@@ -66,6 +68,30 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	})
 	mux.HandleFunc("GET /.well-known/xmpp-login.json", h.serveLogin)
 	mux.HandleFunc("OPTIONS /.well-known/xmpp-login.json", h.serveLogin)
+	mux.HandleFunc("GET /.well-known/security.txt", h.serveSecurityTxt)
+}
+
+// serveSecurityTxt is RFC 9116's security.txt, from web.security_contacts
+// and web.security_policy. Expires is kept a year ahead: the file is made
+// from live configuration, so it is current while the contacts are.
+func (h *Handler) serveSecurityTxt(w http.ResponseWriter, r *http.Request) {
+	web := h.Config.Load().Web
+	if len(web.SecurityContacts) == 0 {
+		http.NotFound(w, r)
+		return
+	}
+	var b strings.Builder
+	for _, c := range web.SecurityContacts {
+		b.WriteString("Contact: " + c + "\n")
+	}
+	b.WriteString("Expires: " + time.Now().UTC().AddDate(1, 0, 0).Truncate(24*time.Hour).Format(time.RFC3339) + "\n")
+	if web.SecurityPolicy != "" {
+		b.WriteString("Policy: " + web.SecurityPolicy + "\n")
+	}
+	b.WriteString("Preferred-Languages: en\n")
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	io.WriteString(w, b.String())
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -129,10 +155,17 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // framed by the sites in web.frame_ancestors.
 func (h *Handler) securityHeaders(w http.ResponseWriter, nonce string) {
 	ancestors := "'self'"
-	for _, o := range h.Config.Load().Web.FrameAncestors {
+	others := h.Config.Load().Web.FrameAncestors
+	for _, o := range others {
 		ancestors += " " + o
 	}
 	hd := w.Header()
+	// ISM-1424. The header can name no other origin: with sites allowed to
+	// frame the widget it would block them in browsers that honour it over
+	// the CSP, so then frame-ancestors alone decides.
+	if len(others) == 0 {
+		hd.Set("X-Frame-Options", "SAMEORIGIN")
+	}
 	hd.Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'nonce-"+nonce+"'; "+
 		"img-src 'self' data: blob: https:; media-src 'self' blob: https:; font-src 'self'; "+
 		"connect-src 'self' https: wss:; worker-src 'self' blob:; frame-src 'self'; object-src 'none'; "+
@@ -192,7 +225,7 @@ func (h *Handler) serveLogin(w http.ResponseWriter, r *http.Request) {
 		info.Methods = append(info.Methods, LoginMethod{Name: "sso", Kind: "oidc", Label: label,
 			Issuer: sso.Issuer, ClientID: sso.ClientID, Scopes: Scopes(sso)})
 	}
-	if !cc.SSOOnly || !cc.SSO.Configured() {
+	if (!cc.SSOOnly && !cc.RefusePasswords) || !cc.SSO.Configured() {
 		info.Methods = append(info.Methods, LoginMethod{Name: "password", Kind: "password", Label: "Password"})
 	}
 	if cc.Enabled {

@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"xmppd/internal/certs"
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"golang.org/x/oauth2"
@@ -130,7 +131,7 @@ func newOIDCAuth(ctx context.Context, b *config.Bootstrap) (*oidcAuth, error) {
 		}
 	}
 	tr := http.DefaultTransport.(*http.Transport).Clone()
-	tr.TLSClientConfig = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS13}
+	tr.TLSClientConfig = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS13, CurvePreferences: certs.CurvePreferences}
 	o.client = &http.Client{Transport: tr, Timeout: 10 * time.Second}
 	o.baseCtx = oidc.ClientContext(ctx, o.client)
 	return o, nil
@@ -249,7 +250,11 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	// binds the callback to this browser, which stops login CSRF.
 	http.SetCookie(w, &http.Cookie{Name: loginCookie, Value: state, Path: "/", MaxAge: int(loginTTL.Seconds()),
 		Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode})
-	http.Redirect(w, r, o.oauth2(p).AuthCodeURL(state, oidc.Nonce(nonce), oauth2.S256ChallengeOption(verifier)), http.StatusFound)
+	opts := []oauth2.AuthCodeOption{oidc.Nonce(nonce), oauth2.S256ChallengeOption(verifier)}
+	if acr := o.cfg.RequiredACR; len(acr) > 0 {
+		opts = append(opts, oauth2.SetAuthURLParam("acr_values", strings.Join(acr, " ")))
+	}
+	http.Redirect(w, r, o.oauth2(p).AuthCodeURL(state, opts...), http.StatusFound)
 }
 
 // handleCallback completes sign-in: GET /auth/callback?code=...&state=...
@@ -307,6 +312,13 @@ func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) {
 	str := func(k string) string { v, _ := claims[k].(string); return v }
 	name := cmpOr(str("name"), str("preferred_username"), str("email"), idt.Subject)
 	ip := clientIP(r)
+	if err := config.CheckAuthStrength(claims, o.cfg.RequiredACR, o.cfg.RequiredAMR); err != nil {
+		s.log.Warn("admin sign-in: authentication not strong enough", "subject", idt.Subject, "ip", ip, "err", err)
+		_ = s.audit.Record(r.Context(), storage.Actor{Subject: idt.Subject, Name: name, IP: ip}, "admin.login_denied", "", nil)
+		s.authPage(w, http.StatusForbidden, "Stronger sign-in needed",
+			"The admin console needs multi-factor sign-in. Sign in again with your second factor.")
+		return
+	}
 	role := o.roleFrom(claims)
 	if role == RoleNone {
 		_ = s.audit.Record(r.Context(), storage.Actor{Subject: idt.Subject, Name: name, IP: ip}, "admin.login_denied", "", nil)

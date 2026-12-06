@@ -206,6 +206,10 @@ type WebConfig struct {
 	AllowedOrigins []string `json:"allowed_origins" label:"Allowed WebSocket origins" help:"Sites whose pages may connect, e.g. https://app.example.com. Same-origin is always allowed."`
 	// FrameAncestors for embedding the chat client in an iframe (CSP).
 	FrameAncestors []string `json:"frame_ancestors" label:"Allowed embedders" help:"Sites that may embed the web client in an iframe."`
+	// SecurityContacts and SecurityPolicy make /.well-known/security.txt
+	// (RFC 9116, ISM-1717), served while a contact is set.
+	SecurityContacts []string `json:"security_contacts" label:"Security contacts" help:"Where to report vulnerabilities: mailto:, https: or tel: URIs. Served in /.well-known/security.txt. Empty: no security.txt."`
+	SecurityPolicy   string   `json:"security_policy" label:"Vulnerability disclosure policy" help:"An https URL of your disclosure policy, for security.txt."`
 }
 
 // ChatClientConfig is the browser chat client, how its users sign in, and
@@ -217,8 +221,11 @@ type ChatClientConfig struct {
 	SSO SSOConfig `json:"sso" label:"Single sign-on" help:"An OIDC provider for signing in to this server. Leave the issuer empty to turn it off."`
 	// SSOOnly hides the password form in the web client. The zero value
 	// keeps it, so configurations stored before the field existed do too.
-	SSOOnly bool        `json:"sso_only" label:"Single sign-on only" help:"Hide the password form in the web client. Native apps can still use the directory password."`
-	Relay   RelayConfig `json:"relay" label:"Relay to other servers" help:"Lets signed-in users reach accounts on servers their browser cannot connect to directly. This server can read relayed traffic that is not end-to-end encrypted."`
+	SSOOnly bool `json:"sso_only" label:"Single sign-on only" help:"Hide the password form in the web client. Native apps can still use the directory password."`
+	// RefusePasswords turns password sign-in off in the server, for every
+	// client, so the identity provider's MFA cannot be bypassed (ISM-0974).
+	RefusePasswords bool        `json:"refuse_passwords" label:"Refuse password sign-in" help:"All clients must sign in through single sign-on (or with a fast reconnect token it issued). Native apps that only know passwords can no longer sign in."`
+	Relay           RelayConfig `json:"relay" label:"Relay to other servers" help:"Lets signed-in users reach accounts on servers their browser cannot connect to directly. This server can read relayed traffic that is not end-to-end encrypted."`
 }
 
 // SSOConfig is an OIDC provider whose tokens sign users in.
@@ -230,6 +237,8 @@ type SSOConfig struct {
 	UsernameClaim string   `json:"username_claim" label:"Username claim" help:"The claim holding the directory username. Empty: preferred_username."`
 	Scopes        []string `json:"scopes" label:"Scopes" help:"Scopes the client asks for. Empty: openid profile."`
 	CAFile        string   `json:"ca_file" label:"CA file" help:"PEM CAs for the provider. Empty: system roots."`
+	RequiredACR   []string `json:"required_acr" label:"Required authentication context" help:"acr values a token must carry one of, e.g. your provider's MFA level. Empty: any."`
+	RequiredAMR   []string `json:"required_amr" label:"Required authentication methods" help:"amr values a token must carry all of, e.g. mfa. Empty: any."`
 }
 
 // Configured reports whether single sign-on is on.
@@ -484,8 +493,13 @@ func (r *Runtime) Validate() error {
 		if sso.ClientID == "" {
 			add("chat_client.sso.client_id: required with an issuer")
 		}
-	} else if r.ChatClient.SSOOnly {
-		add("chat_client.sso_only: needs single sign-on configured")
+	} else {
+		if r.ChatClient.SSOOnly {
+			add("chat_client.sso_only: needs single sign-on configured")
+		}
+		if r.ChatClient.RefusePasswords {
+			add("chat_client.refuse_passwords: needs single sign-on configured")
+		}
 	}
 	for _, d := range r.ChatClient.Relay.Allowed {
 		if !ValidRelayDestination(d) {
@@ -501,6 +515,14 @@ func (r *Runtime) Validate() error {
 		add("chat_client.relay.max_per_user: must not be negative")
 	}
 
+	for _, c := range r.Web.SecurityContacts {
+		if !strings.HasPrefix(c, "mailto:") && !strings.HasPrefix(c, "https://") && !strings.HasPrefix(c, "tel:") {
+			add("web.security_contacts: %s must be a mailto:, https:// or tel: URI", c)
+		}
+	}
+	if p := r.Web.SecurityPolicy; p != "" && !strings.HasPrefix(p, "https://") {
+		add("web.security_policy: must be an https URL")
+	}
 	for _, list := range [][]string{r.Web.AllowedOrigins, r.Web.FrameAncestors} {
 		for _, o := range list {
 			if u, err := url.Parse(o); err != nil || u.Scheme != "https" || u.Host == "" || u.Path != "" {

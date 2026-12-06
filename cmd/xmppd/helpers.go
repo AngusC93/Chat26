@@ -2,13 +2,17 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"fmt"
 	"log/slog"
 	"net"
+	"net/netip"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"xmppd/internal/certs"
@@ -52,6 +56,7 @@ func openDB(ctx context.Context, boot *config.Bootstrap) (*pgxpool.Pool, error) 
 		return nil, fmt.Errorf("database dsn: %w", err)
 	}
 	pc.MaxConns = boot.Database.MaxConns
+	secureDBTLS(pc.ConnConfig)
 	pool, err := pgxpool.NewWithConfig(ctx, pc)
 	if err != nil {
 		return nil, err
@@ -63,10 +68,39 @@ func openDB(ctx context.Context, boot *config.Bootstrap) (*pgxpool.Pool, error) 
 	return pool, nil
 }
 
+// secureDBTLS holds database TLS (from sslmode in the DSN) to the same
+// settings as every other connection: TLS 1.3 and the approved curves
+// (ISM-1139, 1761, 1781). A connection off this host without TLS is
+// allowed, as the DSN asks, but logged: use sslmode=verify-full.
+func secureDBTLS(cc *pgx.ConnConfig) {
+	tighten := func(t *tls.Config) {
+		if t != nil {
+			t.MinVersion, t.MaxVersion = tls.VersionTLS13, tls.VersionTLS13
+			t.CurvePreferences = certs.CurvePreferences
+		}
+	}
+	tighten(cc.TLSConfig)
+	for _, f := range cc.Fallbacks {
+		tighten(f.TLSConfig)
+	}
+	if cc.TLSConfig == nil && !localDBHost(cc.Host) {
+		slog.Warn("the database connection is not encrypted; set sslmode=verify-full in the DSN", "host", cc.Host)
+	}
+}
+
+// localDBHost reports whether host is a Unix socket or a loopback address.
+func localDBHost(host string) bool {
+	if strings.HasPrefix(host, "/") || host == "localhost" {
+		return true
+	}
+	ip, err := netip.ParseAddr(host)
+	return err == nil && ip.IsLoopback()
+}
+
 func newLogger(l config.LogBootstrap) *slog.Logger {
 	var level slog.Level
 	_ = level.UnmarshalText([]byte(l.Level))
-	opts := &slog.HandlerOptions{Level: level}
+	opts := &slog.HandlerOptions{Level: level, ReplaceAttr: utcTime}
 	if l.Format == "text" {
 		return slog.New(slog.NewTextHandler(os.Stderr, opts))
 	}
@@ -87,4 +121,13 @@ func uploadBaseURL(h *config.Holder) string {
 		host = net.JoinHostPort(host, port)
 	}
 	return "https://" + host
+}
+
+// utcTime writes log times in UTC whatever the host's zone (ISM-0988), so
+// lines from several servers and the audit log line up.
+func utcTime(groups []string, a slog.Attr) slog.Attr {
+	if len(groups) == 0 && a.Key == slog.TimeKey && a.Value.Kind() == slog.KindTime {
+		a.Value = slog.TimeValue(a.Value.Time().UTC())
+	}
+	return a
 }

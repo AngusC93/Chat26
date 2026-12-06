@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"xmppd/internal/certs"
 
 	"golang.org/x/net/idna"
 
@@ -329,9 +330,10 @@ func (c *conn) clientTLS(ctx context.Context, direct bool) error {
 	sni, _ := idna.Lookup.ToASCII(c.remote)
 	local := c.local
 	cfg := &tls.Config{
-		MinVersion: tls.VersionTLS13,
-		MaxVersion: tls.VersionTLS13,
-		ServerName: sni,
+		MinVersion:       tls.VersionTLS13,
+		MaxVersion:       tls.VersionTLS13,
+		CurvePreferences: certs.CurvePreferences,
+		ServerName:       sni,
 		// Verification happens in certValidFor, per domain and policy.
 		InsecureSkipVerify: true, //nolint:gosec
 		GetClientCertificate: func(*tls.CertificateRequestInfo) (*tls.Certificate, error) {

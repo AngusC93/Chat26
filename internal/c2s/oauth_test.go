@@ -225,3 +225,63 @@ func TestOAuthBearer(t *testing.T) {
 		}
 	})
 }
+
+// With refuse_passwords, password mechanisms are neither offered nor taken
+// (so the provider's MFA cannot be bypassed by a native client), and a token
+// must show the authentication strength configured.
+func TestSSORequired(t *testing.T) {
+	e := newEnv(t)
+	idp := newTestIdP(t)
+	dir := &directory.Directory{}
+	dir.Store(directory.Build("example.com", map[string]*directory.User{
+		"alice": {Local: "alice", DN: "uid=alice"}}, nil, 500))
+	e.srv.Directory = dir
+	setConfig(t, e, func(r *config.Runtime) {
+		r.LDAP.SCRAMCache = true
+		r.ChatClient.RefusePasswords = true
+		r.ChatClient.SSO = config.SSOConfig{Issuer: idp.URL, ClientID: "chat", CAFile: idp.caFile,
+			RequiredACR: []string{"urn:example:mfa"}, RequiredAMR: []string{"mfa"}}
+	})
+	const agent = "<user-agent xmlns='urn:xmpp:sasl:2' id='7c1f0b52-sso-required'><software>test</software></user-agent>"
+	open := func(t *testing.T) *xmpptest.Client {
+		t.Helper()
+		c, err := xmpptest.Open(e.opts("alice", "alice-pw", "w"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(c.Close)
+		return c
+	}
+
+	c := open(t)
+	for _, m := range []string{"PLAIN", "SCRAM-SHA-256", "SCRAM-SHA-512-PLUS"} {
+		if hasMechanism(c.StreamFeatures, m) {
+			t.Fatalf("%s offered: %s", m, c.StreamFeatures)
+		}
+	}
+	if !hasMechanism(c.StreamFeatures, "OAUTHBEARER") {
+		t.Fatalf("OAUTHBEARER not offered: %s", c.StreamFeatures)
+	}
+	if r, _ := c.Authenticate2("PLAIN", []byte("\x00alice\x00alice-pw"), agent); r == nil || !strings.Contains(r.String(), "invalid-mechanism") {
+		t.Fatalf("PLAIN taken: %v", r)
+	}
+
+	strong := map[string]any{"preferred_username": "alice", "acr": "urn:example:mfa", "amr": []string{"pwd", "otp", "mfa"}}
+	for name, claims := range map[string]map[string]any{
+		"no-acr":   {"preferred_username": "alice", "amr": []string{"mfa"}},
+		"weak-acr": {"preferred_username": "alice", "acr": "urn:example:pwd", "amr": []string{"mfa"}},
+		"no-amr":   {"preferred_username": "alice", "acr": "urn:example:mfa"},
+		"pwd-only": {"preferred_username": "alice", "acr": "urn:example:mfa", "amr": []string{"pwd"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, err := open(t).Authenticate2("OAUTHBEARER", bearer("", idp.token(t, claims, nil)), agent)
+			if err != nil || r.Local == "success" {
+				t.Fatalf("accepted: %v %v", r, err)
+			}
+		})
+	}
+	r, err := open(t).Authenticate2("OAUTHBEARER", bearer("", idp.token(t, strong, nil)), agent)
+	if err != nil || r.Local != "success" {
+		t.Fatalf("strong sign-in refused: %v %v", r, err)
+	}
+}

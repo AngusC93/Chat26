@@ -12,6 +12,7 @@ import (
 	"os"
 	"sync"
 	"time"
+	"xmppd/internal/certs"
 
 	"github.com/go-ldap/ldap/v3"
 
@@ -138,7 +139,7 @@ func (l *LDAP) dial(ctx context.Context, cfg config.LDAPConfig) (*ldap.Conn, err
 			errs = append(errs, err)
 			continue
 		}
-		tlsCfg := &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: pool, ServerName: u.Hostname()}
+		tlsCfg := &tls.Config{MinVersion: tls.VersionTLS13, CurvePreferences: certs.CurvePreferences, RootCAs: pool, ServerName: u.Hostname()}
 		d := &net.Dialer{Timeout: 5 * time.Second}
 		if dl, ok := ctx.Deadline(); ok {
 			d.Deadline = dl

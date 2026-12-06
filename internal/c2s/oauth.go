@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"xmppd/internal/certs"
 
 	"github.com/coreos/go-oidc/v3/oidc"
 
@@ -64,6 +65,7 @@ func (m *oauthMech) next(in []byte) ([]byte, bool, error) {
 	if !ok {
 		return nil, false, failed("malformed-request", "")
 	}
+	m.ss.authTried = authzid // may be empty: the token names the user
 	local, err := m.ss.srv.verifyLoginToken(m.ss.domain, token)
 	if err != nil {
 		m.ss.log.Info("oauthbearer sign-in refused", "err", err)
@@ -156,6 +158,9 @@ func (srv *Server) verifyLoginToken(domain, token string) (string, error) {
 	if err := tok.Claims(&claims); err != nil {
 		return "", err
 	}
+	if err := config.CheckAuthStrength(claims, m.RequiredACR, m.RequiredAMR); err != nil {
+		return "", err
+	}
 	claim := m.UsernameClaim
 	if claim == "" {
 		claim = "preferred_username"
@@ -227,7 +232,7 @@ func discover(m config.SSOConfig) (*oidc.IDTokenVerifier, error) {
 		}
 	}
 	tr := http.DefaultTransport.(*http.Transport).Clone()
-	tr.TLSClientConfig = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS13}
+	tr.TLSClientConfig = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS13, CurvePreferences: certs.CurvePreferences}
 	ctx := oidc.ClientContext(context.Background(), &http.Client{Transport: tr, Timeout: 10 * time.Second})
 	p, err := oidc.NewProvider(ctx, m.Issuer)
 	if err != nil {

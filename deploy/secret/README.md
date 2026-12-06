@@ -1,0 +1,51 @@
+# Running xmppd at SECRET
+
+Settings for an xmppd deployment on a SECRET network, following
+[docs/security-compliance.md](../../docs/security-compliance.md). They turn off
+everything that would carry data across the security boundary and turn on
+the controls the server offers. They do not make the system compliant by
+themselves: the platform, the identity provider, HACE between sites and
+organisational processes are needed too.
+
+## Build
+
+Use the container image or `make build`. Both build on the validated Go
+Cryptographic Module (`GOFIPS140`, CMVP #5247 for v1.0.0) and run in FIPS
+140-3 mode. Record the module version and certificate in the release notes.
+
+## Bootstrap
+
+Start from [xmppd.toml](xmppd.toml): Postgres over verified TLS, the admin
+console on an internal address, MFA required for admins, break-glass off.
+
+## Runtime configuration
+
+Set these in the admin console (Configuration) or with
+`xmppd config export` / `config import`. Each change is versioned and audited.
+
+| Setting | Value | Why |
+|---|---|---|
+| `federation.enabled` | `false` | Data would leave for other servers (§5). |
+| `listeners.s2s`, `listeners.s2s_direct_tls` | empty | No federation ports. |
+| `listeners.component`, `components` | empty | XEP-0114 is unencrypted and uses SHA-1. |
+| `chat_client.relay.enabled` | `false` | The server would connect out for browsers. |
+| `web.allowed_origins`, `web.frame_ancestors` | empty | No third-party sites host the client. |
+| `chat_client.sso` | the internal IdP, with `required_acr` / `required_amr` | Users sign in with MFA (ISM-0974, 1504). |
+| `chat_client.refuse_passwords` | `true` | Native clients cannot bypass MFA with the directory password. |
+| `chat_client.sso_only` | `true` | The web client shows only single sign-on. |
+| `stream.fast_token_ttl` | `12h` | A device signs in again at least every 12 hours (ISM-0428). |
+| `ldap.scram_cache` | `false` | Not needed once passwords are refused. |
+| `file_transfer.enabled` | `false`, or a quota and platform-encrypted storage | Uploads are capability URLs, kept forever. |
+| `mam.retention` | your records-retention period | Default is forever. |
+| `web.security_contacts`, `web.security_policy` | your vulnerability contacts | Serves `/.well-known/security.txt` (ISM-1717). |
+| `motd` | your usage notice | Shown after sign-in only; no pre-logon banner yet (ISM-0408). |
+
+## Not covered by configuration
+
+- **Push notifications** (XEP-0357): users register push services from their
+  own clients, and the server has no switch to refuse them. Block outbound
+  traffic to push services at the network boundary.
+- **OMEMO**: end-to-end encryption in the web client uses algorithms that are
+  not ASD-approved. It cannot be turned off from the server yet.
+- **Logs**: xmppd writes JSON to stderr. Collect it with the container runtime
+  and forward it over approved TLS to the central log facility.

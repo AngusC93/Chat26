@@ -25,21 +25,21 @@ This is a technical assessment of the code and its default configuration. It is 
 
 | Area | Status |
 |---|---|
-| TLS on the server | **Mostly met.** TLS 1.3 only, everywhere. Fails on cipher and curve selection (§4.1). |
-| Approved algorithms (AACA) | **Server: partial.** Uses SHA-1 and X25519, which are not approved. **OMEMO: not met.** |
-| FIPS 140-3 | **Not enabled.** The server is stdlib-only, so it can run on Go's validated module. The default build does not use it (§3). |
-| Multi-factor authentication | **Not met in the server.** Password logins bypass the IdP and so bypass MFA (§4.2). |
-| Session and account controls | **Partial.** No account lockout, no session lock, long-lived chat tokens, no logon banner. |
-| Event logging | **Partial.** Good audit table. No forwarding, no integrity protection, failed chat logins are not logged. |
-| Web application controls | **Mostly met.** Cookies, CSP and HSTS are good. `X-Frame-Options` is missing. |
-| Software development and supply chain | **Not met.** No CI, no scanning, no SBOM, images unsigned. |
+| TLS on the server | **Met.** TLS 1.3 only, AES-GCM only, NIST curves only (FIPS mode, §4.1). |
+| Approved algorithms (AACA) | **Server: mostly met.** SHA-1 remains only as an XMPP protocol identifier (caps, avatars) and in the XEP-0114 component handshake. **OMEMO: not met.** |
+| FIPS 140-3 | **Enabled.** Builds use the validated module (v1.0.0, CMVP #5247) and run with `fips140=on` (§3). |
+| Multi-factor authentication | **Met when configured.** `chat_client.refuse_passwords` closes the password bypass; `required_acr` / `required_amr` check the IdP's MFA (§4.2). |
+| Session and account controls | **Partial.** No account lockout, no idle lock in the clients, no pre-logon banner. Token lifetime is configurable. |
+| Event logging | **Partial.** Failed logins logged, UTC times. No forwarding, no integrity protection on the audit table. |
+| Web application controls | **Met.** Cookies, CSP, HSTS and `X-Frame-Options`. |
+| Software development and supply chain | **Mostly met in the pipeline.** CI with SCA, SAST, secret scanning, SBOMs and signed images; base images pinned by digest. Needs the pipeline to run and a disclosure policy (§4.5). |
 | Data at rest | **Mostly not met.** Only two config fields are encrypted by the application. Everything else relies on the platform. |
 
 **Three findings that decide whether this can run at SECRET**
 
 1. **Federation, relay and external push cross the security domain.** At SECRET they must be off or behind an approved cross-domain solution. The same goes for the widget on third-party origins. See §5.
 2. **OMEMO is not ASD-compliant.** It is built on X25519, XEdDSA, AES-CBC with a truncated HMAC, in JavaScript that is not FIPS-validated. ISM-0471 and ISM-0481 allow only approved algorithms and protocols. OMEMO should be disabled at SECRET, or replaced with a profile built on approved algorithms. Transport protection (TLS 1.3 with approved settings, plus HACE between sites) is what the ISM actually asks for.
-3. **FIPS mode is close.** Nothing in the server needs replacing. It needs a build setting and seven small code changes (§3.3).
+3. **FIPS mode is on.** The server builds on the validated module and runs in `fips140=on` mode (§3). The client side (OMEMO, browser crypto) is unchanged.
 
 ## 3. FIPS 140-3
 
@@ -49,8 +49,8 @@ This is a technical assessment of the code and its default configuration. It is 
 |---|---|
 | Module | The Go Cryptographic Module. The toolchain ships two snapshots in `$GOROOT/lib/fips140`: `v1.0.0` and `v1.26.0`. |
 | Certification | The toolchain's own `certified.txt` lists only **v1.0.0** (CMVP #5247). `inprocess.txt` lists **v1.26.0**. A third-party newsletter reports that v1.26.0 was later certified as #5581 and adds ML-KEM and ML-DSA. **Check the NIST CMVP page for the module you deploy before relying on it.** |
-| Server build | Default `go build`. No `GOFIPS140`, no `//go:debug fips140=…`, no `crypto/fips140` import. FIPS mode is **off**. |
-| Docker build | `CGO_ENABLED=0` with the default toolchain (`Dockerfile`). Same: off. |
+| Server build | `make build` sets `GOFIPS140=v1.0.0`; `cmd/xmppd/main.go` has `//go:debug fips140=on`. FIPS mode is **on** even for `go run`. |
+| Docker build | `ARG GOFIPS140=v1.0.0` (`Dockerfile`). Checked: the image's binary reports `GOFIPS140=v1.0.0-c2097c7c` and `DefaultGODEBUG=fips140=on`. |
 | Dependencies | Only Go stdlib crypto is used by this code. `golang.org/x/crypto` is an indirect dependency (through `go-ldap`) and is not imported by xmppd. |
 | Browser | Not covered. WebCrypto depends on the browser's own module. `@noble/curves` and `@noble/hashes` are pure JavaScript and are not validated. |
 
@@ -59,6 +59,8 @@ This is a technical assessment of the code and its default configuration. It is 
 ### 3.2 Test results
 
 `GODEBUG=fips140=on go test ./...`: **everything passes.** In `on` mode non-approved algorithms still work, so this shows that the approved parts run on the validated module and nothing is broken by it.
+
+**After the changes (6 December 2026):** with `GOFIPS140=v1.0.0`, `fips140=on` passes everything; `fips140=only` fails only `TestCapsVer` (c2s) and `TestFederatedPEP` (s2s), both on SHA-1 as an XMPP protocol identifier (item 5 below). The secrets-sealing failures are fixed. The table below is the original result.
 
 `GODEBUG=fips140=only go test ./...` (non-approved algorithms refused): five tests fail in three packages. Each panic stops the rest of its package, so more would appear after these are fixed.
 
@@ -72,18 +74,18 @@ This is a technical assessment of the code and its default configuration. It is 
 
 | Use | Algorithm | File | FIPS |
 |---|---|---|---|
-| TLS 1.3 (c2s, s2s, https, admin, LDAP, OIDC, relay) | AES-128/256-GCM, ChaCha20-Poly1305; X25519MLKEM768, X25519, P-256, P-384 (Go defaults, nothing configured) | `internal/certs/store.go:142-149`, `internal/relay/dial.go:242`, `internal/auth/ldap.go:141`, `internal/s2s/out.go:331` | AES-GCM and P-curves yes. ChaCha20 and plain X25519 are not approved. Go removes them in FIPS mode. |
-| SCRAM-SHA-512/256/1 | PBKDF2 (4,096 iterations), HMAC, SHA-512/256/**1** | `internal/c2s/scram.go:30,38,89` | SHA-1 no. Iteration count is below current guidance. |
+| TLS 1.3 (c2s, s2s, https, admin, LDAP, OIDC, relay, Postgres) | AES-128/256-GCM; SecP384r1MLKEM1024, P-384, SecP256r1MLKEM768, P-256, P-521 (`certs.CurvePreferences`, used by every TLS config) | `internal/certs/store.go`, `internal/relay/dial.go`, `internal/auth/ldap.go`, `internal/s2s/out.go`, `internal/admin/auth.go`, `internal/c2s/oauth.go`, `cmd/xmppd/helpers.go` | yes. ChaCha20 is removed by FIPS mode; X25519 is not configured. Probed: X25519 and ChaCha20 refused (alert 40). |
+| SCRAM-SHA-512/256 | PBKDF2 (210,000 iterations for new keys; older keys re-derived at the next PLAIN login), HMAC, SHA-512/256 | `internal/c2s/scram.go` | yes. SCRAM-SHA-1 is no longer offered. The `pbkdf2.Key` error is checked. |
 | FAST tokens | HMAC-SHA-256 | `internal/fast/fast.go:48-52` | yes |
 | Upload slot URLs | HMAC-SHA-256, 32-byte random key per process | `internal/upload/upload.go:95-98` | yes |
 | s2s dialback | HMAC-SHA-256 | `internal/s2s/conn.go:45-49` | yes |
-| Component handshake (XEP-0114) | **SHA-1** | `internal/component/component.go:289` | no |
+| Component handshake (XEP-0114) | **SHA-1** | `internal/component/component.go:289` | no. Do not configure components at SECRET. |
 | Entity caps, avatar and PEP hashes | **SHA-1** (protocol identifiers) | `caps.go:197`, `avatar.go:224`, `pep.go:162` | no (not a security use, but it panics in `only` mode) |
-| Config secrets at rest | AES-256-GCM, 12-byte random nonce, JSON path as associated data | `internal/config/types.go:78-82,108-114` | GCM yes, but built with `NewGCM`, which `only` mode refuses |
+| Config secrets at rest | AES-256-GCM with `NewGCMWithRandomNonce`, JSON path as associated data | `internal/config/types.go` | yes. Same stored layout, so existing values open (`TestSealerOpensEarlierFormat`). |
 | Key derivation | HMAC-SHA-256 of a label; SHA-256 of a prefix and key | `internal/config/types.go:67-71,86` | primitives yes, not a NIST-approved KDF |
 | Admin session token, break-glass code | 32 random bytes, stored as SHA-256 | `internal/admin/auth.go:198-204`, `internal/storage/adminsession.go:127` | yes |
 | Randomness | `crypto/rand` everywhere. No `math/rand` in non-test code. | | yes |
-| PostgreSQL | pgx defaults. Shipped DSNs use `sslmode=disable`. | `cmd/xmppd/helpers.go:45-55`, `deploy/xmppd.example.toml:9` | no TLS by default |
+| PostgreSQL | When the DSN asks for TLS, xmppd holds it to TLS 1.3 and the approved curves. A non-local connection without TLS logs a warning. Dev DSNs still use `sslmode=disable`. | `cmd/xmppd/helpers.go` (`secureDBTLS`), `deploy/secret/xmppd.toml` | yes with `sslmode=verify-full` (*deployment*) |
 | Linked, unused | `go-ldap` links MD4, MD5 and NTLM code for binds xmppd never makes | `go.mod` | not used |
 
 ### 3.4 Cryptography inventory (web clients)
@@ -105,6 +107,8 @@ This is a technical assessment of the code and its default configuration. It is 
 
 In order. Items 1 to 3 give a server that runs in `fips140=on` mode on the validated module.
 
+Items 1, 2, 3 and 6 are done (6 December 2026); 4 and 5 are deployment and documentation; 7 is open.
+
 1. **Build on the validated module.** Set `GOFIPS140=v1.26.0` (or the version you are certified for) in the `Dockerfile` and the `Makefile`, and add `//go:debug fips140=on` to `cmd/xmppd`. Record the module and certificate number in the release notes.
 2. **Secrets sealing.** `config/types.go:82`: switch to `cipher.NewGCMWithRandomNonce` and derive keys with `crypto/hkdf` using SHA-384. This changes the stored format, so re-seal existing values on the next config write.
 3. **SCRAM.** Remove SHA-1 from `scramHashes` (`scram.go:38`). Check the error from `pbkdf2.Key` (`scram.go:89`; it is ignored now). Raise the iteration count above 4,096 and make it configurable.
@@ -123,21 +127,21 @@ Status: **Met**, **Partial**, **Not met**, **Deployment** (depends on how it is 
 
 | ISM | Requirement (short) | Status | Evidence and remediation |
 |---|---|---|---|
-| 0471, 0481, 0469 | Only AACAs and AACPs are used by applications and libraries, and for data in transit | **Not met** | Server: SHA-1 (§3.3) and ChaCha20/X25519 accepted. Client: OMEMO's X25519, XEdDSA and AES-CBC. Fix: §3.5, and the TLS settings below. |
+| 0471, 0481, 0469 | Only AACAs and AACPs are used by applications and libraries, and for data in transit | **Server: Partial. Client: Not met** | Server: TLS and SCRAM are approved-only now. SHA-1 remains as a protocol identifier and in XEP-0114 (do not configure components). Client: OMEMO's X25519, XEdDSA and AES-CBC. |
 | 1139 | Latest TLS version only | **Met** | TLS 1.3 min and max (`certs/store.go:144-145`). A TLS 1.2 client is refused (alert 70, probed). |
-| 1369 | AES-GCM for TLS | **Not met** | ChaCha20-Poly1305 is accepted (probed). Fix: not configurable in Go. Needs FIPS mode, which removes it. |
+| 1369 | AES-GCM for TLS | **Met** | FIPS mode removes ChaCha20-Poly1305. Probed: a ChaCha20-only client is refused. |
 | 1370, 1373, 1553 | Server-initiated renegotiation only, no anonymous DH, no compression | **Met** | TLS 1.3 has none of these. |
 | 1372, 1453 | Ephemeral DH/ECDH, forward secrecy | **Met** | TLS 1.3. |
 | 1374, 1375 | SHA-2 certificates, SHA-2 for HMAC and PRF | **Met** (certs: **Deployment**) | TLS 1.3 uses SHA-256/384. Certificate hash is the deployer's choice. Dev certs are ECDSA P-256. |
-| 1761, 1763 | At SECRET, ECDH and ECDSA use NIST P-256, P-384 or P-521, preferably P-384 | **Not met** | The server accepts X25519 and offers X25519MLKEM768 first (probed: X25519 negotiated by default). Fix: set `CurvePreferences` (P-384 first; SecP384r1MLKEM1024 once the module supports it). FIPS mode does this. |
-| 1767 | SHA-2 with output of at least 256 bits at SECRET | **Partial** | SHA-1 in SCRAM and protocol identifiers (§3.3). |
+| 1761, 1763 | At SECRET, ECDH and ECDSA use NIST P-256, P-384 or P-521, preferably P-384 | **Met** (1761) / **Partial** (1763) | `certs.CurvePreferences`: NIST curves and their ML-KEM hybrids only. Probed: X25519 refused; P-256 and P-384 accepted. Go ignores the list's order, so P-384 cannot be made the preference: to require it, drop P-256 and P-521 from the list. |
+| 1767 | SHA-2 with output of at least 256 bits at SECRET | **Partial** | SCRAM is SHA-2 only. SHA-1 remains in protocol identifiers and XEP-0114 (§3.3). |
 | 1769 | AES-128, 192 or 256 at SECRET | **Met** (server) / **Partial** (client OMEMO uses AES-128-GCM for payloads, `payload.ts:17-18`) | |
 | 0479 | No ECB | **Met** | None found. |
 | 1990, 1995, 1991, 1996 | ML-KEM and ML-DSA: use FIPS 203/204, FIPS 140-3 validated, ML-KEM-768 or 1024, hybrid allowed if one part is an AACA | **Partial** | Go offers X25519MLKEM768 by default. X25519 is not an AACA, so ML-KEM-768 would have to be the AACA half (ISM-1996). ASD prefers ML-KEM-1024. |
 | 1917, 2073 | Support ML-DSA-87, ML-KEM-1024, SHA-384/512 and AES-256 by 2030, with a transition plan | **Not met** | No transition plan. Go module v1.26.0 adds ML-KEM and ML-DSA. |
 | 0507 | Key management processes and procedures | **Not met** | The secrets key (`secrets.key`) has no rotation or re-seal procedure. The FAST key is derived from the secrets key (`cmd/xmppd/main.go:146`), and is random per process only when none is set (`c2s/server.go:138-140`). Rotating the secrets key therefore invalidates every FAST token and sealed value, and there is no procedure for it. |
 | 1080, 1059, 0460 | Approved crypto and HACE for data at rest, SECRET media with HACE | **Mostly Deployment** | The application encrypts only two config fields (`ldap.bind_password`, component secrets). Uploads (`upload.go:216-221`), the archive, offline messages and the SCRAM cache are plaintext in Postgres or on disk. Fix: HACE-protected storage, or application-level encryption. |
-| 1781 | All data on network infrastructure is encrypted with approved crypto | **Partial** | PostgreSQL connections are plaintext in every shipped config. The component protocol (XEP-0114) is unencrypted by design. |
+| 1781 | All data on network infrastructure is encrypted with approved crypto | **Partial** (*deployment*) | Postgres: TLS 1.3 with approved curves when the DSN uses TLS (`deploy/secret/xmppd.toml` does); a warning otherwise. The component protocol (XEP-0114) is unencrypted by design: do not use it. |
 | 0467, 0499, 1802 | HACE protects SECRET data over insecure networks | **Deployment** | |
 | 0457, 0465 | Common Criteria evaluated crypto for PROTECTED and OFFICIAL: Sensitive data | **N/A** at SECRET (HACE applies instead) | |
 
@@ -145,12 +149,12 @@ Status: **Met**, **Partial**, **Not met**, **Deployment** (depends on how it is 
 
 | ISM | Requirement (short) | Status | Evidence and remediation |
 |---|---|---|---|
-| 0974, 1173, 1504, 1505 | MFA for unprivileged and privileged users and for online services | **Not met** | The server never checks `amr`, `acr` or `auth_time`. Password sign-in (SASL PLAIN and SCRAM) goes straight to LDAP (`auth/ldap.go:42-103`), so native clients get single-factor access even when the IdP enforces MFA. `sso_only` hides the password form in the web client only (`runtime.go:220`). Fix: a server-side `sso_only` that refuses password mechanisms, and a check of `amr` or `acr`. |
+| 0974, 1173, 1504, 1505 | MFA for unprivileged and privileged users and for online services | **Met when configured** | `chat_client.refuse_passwords` stops offering and accepting PLAIN and SCRAM for every client (`c2s/sasl.go`). `chat_client.sso.required_acr` / `required_amr` and `[admin.oidc] required_acr` / `required_amr` refuse tokens without the required strength (`config/mfa.go`, `TestSSORequired`); the admin console also sends `acr_values`. `auth_time` is not checked. |
 | 1401, 1682, 1872 | MFA is phishing-resistant | **IdP** | Depends on the IdP. Not enforced or checked here. |
 | 1683 | Log successful and unsuccessful MFA events | **IdP** | |
 | 1403 | Account lockout after at most five failed logons | **Not met** | There is a per-IP rate limit (`c2s/sasl.go:112-118`) and a stream closes after 3 failures (`session.go:32`), but no per-account lockout. A distributed guesser is not stopped. Fix: per-account failure counting in the server. |
 | 0421, 1557 | Password length for single-factor use (17 characters at SECRET) | **Deployment** | The directory sets password policy. The server does not check. |
-| 0428 | Session lock after at most 15 minutes of inactivity and 12 hours overall | **Not met** | Admin console: 1-hour idle, 8-hour absolute (`admin/auth.go:81-82`). Chat: FAST tokens last 14 days with no idle timeout (`runtime.go:200`). Fix: an idle lock in the clients, and a configurable shorter FAST lifetime. |
+| 0428 | Session lock after at most 15 minutes of inactivity and 12 hours overall | **Partial** | Admin console: 1-hour idle, 8-hour absolute (`admin/auth.go:81-82`). Chat: `stream.fast_token_ttl` is configurable (default 14 days; `deploy/secret/README.md` sets 12 hours). Still needed: an idle lock in the clients and a 15-minute admin idle timeout. |
 | 0408 | Logon banner | **Not met** | Only a MOTD after sign-in (`c2s/moderation.go:277`). No pre-logon banner on the admin console, `/chat/` or the widget. |
 | 0430 | Access removed the same day it is no longer needed | **Met** | Directory removal ends sessions and revokes FAST tokens (`c2s/directory.go:49-53`), subject to the sync interval (default 5 minutes). |
 | 2049 | Changing permissions or credentials forces re-authentication | **Partial** | A removed directory user is signed out. A password change in the directory does not end FAST tokens or sessions. A cached SCRAM key may keep working until the next sync (`scram_cache_max_age`, 7 days). |
@@ -165,8 +169,8 @@ Status: **Met**, **Partial**, **Not met**, **Deployment** (depends on how it is 
 | 1405, 1983, 1984 | Central event logging, sent promptly, encrypted in transit | **Not met** | Logs go to stderr (`cmd/xmppd/helpers.go:66-74`). No syslog or forwarding. Collection depends on the container runtime. |
 | 1815, 1985 | Logs protected from modification, deletion and unauthorised access | **Not met** | The `audit_log` table has no hash chain, no write-once store and no retention. A database admin can alter it. |
 | 0585 | Log date and time, user, description, equipment | **Partial** | The audit table has time, actor, IP, action, target and before/after. App log lines carry time, IP and user. |
-| 0988 | Accurate and consistent time source | **Partial** | Timestamps use the process's local timezone. Nothing forces UTC. Time sync is the deployer's. |
-| 1911, 1978, 2051 | Security-relevant events logged, sufficient to detect cyber security events | **Partial** | **Failed chat password logins are only counted in a metric, not logged** (`c2s/sasl.go:184,410`). Successful sign-ins, bans and admin actions are logged. Fix: log failures with user and IP. |
+| 0988 | Accurate and consistent time source | **Met** (time sync: *deployment*) | Log times are written in UTC (`cmd/xmppd/helpers.go`, `utcTime`). Time sync is the deployer's. |
+| 1911, 1978, 2051 | Security-relevant events logged, sufficient to detect cyber security events | **Met** | Every failed SASL sign-in is logged at WARN with user (as sent), IP, mechanism and condition (`c2s/sasl.go`, `saslFailure`). Admin sign-ins refused for weak authentication are logged and audited. |
 | 2052, 2046 | Sensitive data is protected in logs | **Met** | Message content is not logged. The `broadcast` audit entry stores the announcement text. Spam reports store message text (`migrations/0012_moderation.sql:18`). |
 | 1910, 2015 | Log network API calls that change data or read data not releasable | **Partial** | Mutations are audited. Reads of the audit log and config are not. |
 | 1536 | Log database queries and errors | **Not met** | Not done by the application. Depends on Postgres settings. |
@@ -179,7 +183,7 @@ Status: **Met**, **Partial**, **Not met**, **Deployment** (depends on how it is 
 |---|---|---|---|
 | 1552 | All content over HTTPS | **Met** | HTTPS only. The admin listener refuses plain HTTP unless bound to loopback (`admin/server.go:203-218`). |
 | 2063, 2064, 2065, 2066 | Cookie flags, opaque signed tokens, 128+ bits, server-side sessions | **Met** | `__Host-` cookie with Secure, HttpOnly, SameSite=Strict, 32 random bytes, stored hashed (`admin/auth.go:73,198-204,328-329`). |
-| 1424 | `Content-Security-Policy`, `Strict-Transport-Security` and `X-Frame-Options` are set | **Partial** | CSP and HSTS are set on the admin console and `/chat/`. **`X-Frame-Options` is not set anywhere.** `frame-ancestors` in the CSP does the same job in current browsers, but the control names the header. Fix: add it (`DENY` on the admin console). |
+| 1424 | `Content-Security-Policy`, `Strict-Transport-Security` and `X-Frame-Options` are set | **Met** | `X-Frame-Options: DENY` on the admin console and uploads; `SAMEORIGIN` on `/chat/` unless `web.frame_ancestors` lists other sites, when the CSP's `frame-ancestors` alone applies (the header cannot name them). |
 | 1239, 1241 | Robust frameworks, output encoding | **Met** | Angular. No `bypassSecurityTrust` and no `innerHTML` in `web/projects`. |
 | 0971, 1849, 1850 | OWASP ASVS, Proactive Controls and Top 10 | **Not met** | No ASVS review. Needs doing. |
 | (CSRF) | | **Met** | `X-Requested-With` header plus `http.NewCrossOriginProtection` (`admin/server.go:115`). |
@@ -188,15 +192,15 @@ Status: **Met**, **Partial**, **Not met**, **Deployment** (depends on how it is 
 
 | ISM | Requirement (short) | Status | Evidence and remediation |
 |---|---|---|---|
-| 0402 | SAST, DAST and SCA before every release | **Not met** | No CI (no `.github`). The Makefile has `vet`, `test`, `race` and `fuzz`. `govulncheck` is not run. The `Dockerfile` runs `npm ci --no-audit`. |
-| 1797, 2027 | Installers and updates are signed or have checksums. Artefacts verified. | **Not met** | Images and the binary are unsigned. Base images use tags, not digests (`Dockerfile`). |
-| 2030 | Scan commits for credentials | **Not met** | No scanning. Dev secrets are gitignored. |
-| 1730, 2054 | SBOM produced and used | **Not met** | |
+| 0402 | SAST, DAST and SCA before every release | **Partial** | `.github/workflows/ci.yml`: CodeQL (SAST, Go and TypeScript), `govulncheck` and `npm audit` (SCA) on every change; releases wait for them. No DAST. `npm audit` found 0 vulnerabilities locally (6 Dec 2026); `govulncheck` has not been run yet. |
+| 1797, 2027 | Installers and updates are signed or have checksums. Artefacts verified. | **Met in the pipeline** | Release images are signed with cosign (keyless) and pushed by digest. Base images and CI actions are pinned by digest/SHA. Deployers must verify signatures (`cosign verify`). |
+| 2030 | Scan commits for credentials | **Met in the pipeline** | gitleaks over the full history on every change. |
+| 1730, 2054 | SBOM produced and used | **Partial** | SPDX SBOMs of the source and of each release image (attested to the image). Using them (2054) is a process. |
 | 2083, 2082 | CBOM produced and used | **Not met** | This document's inventory (§3.3, §3.4) is the starting point. |
-| 1616, 1755, 1756, 1717 | Vulnerability disclosure programme, policy, and `security.txt` | **Not met** | |
+| 1616, 1755, 1756, 1717 | Vulnerability disclosure programme, policy, and `security.txt` | **Partial** | `/.well-known/security.txt` (RFC 9116) is served once `web.security_contacts` is set (`chat/chat.go`). The programme and policy are organisational. |
 | 1754, 1908, 1909 | Vulnerabilities fixed in a timely way, disclosed, root-caused | **Deployment** | |
 | 2044 | No default credentials | **Met** | There are none. Dev credentials are in `deploy/dev` only. |
-| (Dec 2026) | CI/CD pipeline definitions are version-controlled and reviewed, release-branch changes are independently reviewed, signing operations are logged | **Not checked** | Controls not read. See §1. |
+| (Dec 2026) | CI/CD pipeline definitions are version-controlled and reviewed, release-branch changes are independently reviewed, signing operations are logged | **Partial, not checked against the text** | The pipeline is in the repo. Keyless cosign signing is logged in the Rekor transparency log. Branch protection and review are repository settings. |
 
 ## 5. Features that cross the security domain
 
@@ -206,36 +210,40 @@ These do not break a control by themselves. They mean data leaves, or can enter 
 |---|---|---|
 | **s2s federation** (5269, 5270, SRV lookups, dialback) | Data goes to other servers. SASL EXTERNAL trusts public CAs by default (`s2s/verify.go:87-115`). Dialback is a weaker fallback. | `federation.enabled = false`. If kept: `allow_domains`, `require_valid_certs`, `dialback_fallback = false`. |
 | **Relay** (`/xmpp-relay`) | The server connects out to arbitrary hosts for a browser. It sees the stream, including SASL, in the clear (`relay/relay.go:22-23`). | `chat_client.relay.enabled = false`. |
-| **Push** (XEP-0357) | Notifications go to an external push service. | Do not register push services. |
+| **Push** (XEP-0357) | Notifications go to an external push service. | Users register push services from their clients; the server has no switch. Block push services at the network boundary. |
 | **Widget on other origins** | Allows other websites to host the client. | Leave `web.allowed_origins` and `web.frame_ancestors` empty. |
 | **Uploads** | Capability URLs, no authentication on download, `Access-Control-Allow-Origin: *`, never deleted (`upload.go:147-178`). | `file_transfer.enabled = false`, or put limits and cleaning in place. |
 | **Component protocol** (XEP-0114) | Unencrypted, SHA-1. | Do not configure `components`. |
 | **SSO** | Needs the IdP to be inside the SECRET boundary. | Deployment. |
 
+`deploy/secret/` has a bootstrap file and a checklist of runtime settings that turn these off.
+
 ## 6. Remediation roadmap
+
+Done on 6 December 2026: FIPS build and mode, approved TLS curves, sealing, SCRAM, server-side password refusal and MFA claim checks, failed-login logging, UTC logs, Postgres TLS, `X-Frame-Options`, the CI pipeline, digest-pinned images, `security.txt`, and the SECRET settings in `deploy/secret/`. They are struck through below.
 
 **P1: blocks use at SECRET**
 - Turn off federation, relay, push, components and third-party widget origins (§5).
 - Disable OMEMO, or specify an approved profile (§2, finding 2).
-- Enable FIPS mode and the validated module (§3.5, items 1 to 3), which also fixes the cipher and curve findings (ISM-1369, 1761, 1763).
-- Enforce MFA: a server-side `sso_only` and an `amr` or `acr` check (ISM-0974, 1173).
-- Session lock in the clients, a shorter FAST lifetime, a logon banner (ISM-0428, 0408).
-- Forward logs to a central facility over approved TLS, log failed chat logins, protect the audit table (ISM-1405, 1984, 1815, 1911).
+- ~~Enable FIPS mode and the validated module (§3.5, items 1 to 3), which also fixes the cipher and curve findings (ISM-1369, 1761, 1763).~~
+- ~~Enforce MFA: a server-side `sso_only` and an `amr` or `acr` check (ISM-0974, 1173).~~
+- Session lock in the clients, a logon banner (ISM-0428, 0408). ~~A shorter FAST lifetime~~ (configurable).
+- Forward logs to a central facility over approved TLS, protect the audit table (ISM-1405, 1984, 1815). ~~Log failed chat logins (ISM-1911).~~
 
 **P2**
-- Postgres over TLS with `verify-full` (ISM-1781).
+- ~~Postgres over TLS with `verify-full` (ISM-1781).~~
 - Application-level or platform encryption for uploads, the archive and the SCRAM cache (ISM-1080).
 - Per-account lockout (ISM-1403). End FAST tokens on password change (ISM-2049). IdP logout from chat (ISM-2067).
-- `X-Frame-Options` (ISM-1424).
-- A CI pipeline with `govulncheck`, `npm audit`, SAST, secret scanning, an SBOM and CBOM, digest-pinned base images, and signed images (ISM-0402, 1797, 2027, 2030, 1730, 2083).
+- ~~`X-Frame-Options` (ISM-1424).~~
+- ~~A CI pipeline with `govulncheck`, `npm audit`, SAST, secret scanning, an SBOM, digest-pinned base images, and signed images (ISM-0402, 1797, 2027, 2030, 1730).~~ A CBOM (ISM-2083) and DAST are still to do.
 - Seal the browser secrets store (§3.5, item 7).
 
 **P3**
 - Post-quantum transition plan (ISM-2073, 1917).
 - An ASVS review (ISM-0971).
 - Key management and rotation procedures (ISM-0507).
-- `security.txt` and a disclosure policy (ISM-1717, 1755).
-- UTC timestamps, log and data retention settings (ISM-0988).
+- ~~`security.txt`~~ (ISM-1717) and a disclosure policy (ISM-1755).
+- ~~UTC timestamps~~, log and data retention settings (ISM-0988).
 - Check the December 2026 controls.
 
 ## 7. Unverified

@@ -60,8 +60,13 @@ e2e-chat:
 image:
 	docker build -t xmppd:dev .
 
+# The Go Cryptographic Module snapshot release builds use (FIPS 140-3).
+# v1.0.0 holds CMVP certificate #5247; check the CMVP entry for the one you
+# ship and record it in the release notes.
+GOFIPS140 ?= v1.0.0
+
 build: ui
-	$(GO) build -o bin/xmppd ./cmd/xmppd
+	GOFIPS140=$(GOFIPS140) $(GO) build -o bin/xmppd ./cmd/xmppd
 
 vet:
 	$(GO) vet ./...

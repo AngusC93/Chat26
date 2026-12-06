@@ -4,7 +4,6 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/hmac"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -79,7 +78,10 @@ func NewSealer(key []byte) (*Sealer, error) {
 	if err != nil {
 		return nil, err
 	}
-	aead, err := cipher.NewGCM(blk)
+	// The random-nonce GCM (SP 800-38D §8.2.2) generates and prepends the
+	// nonce itself, in the same layout Seal always wrote, so stored values
+	// still open. FIPS 140-3 mode refuses GCM with caller-supplied nonces.
+	aead, err := cipher.NewGCMWithRandomNonce(blk)
 	if err != nil {
 		return nil, err
 	}
@@ -106,11 +108,7 @@ func LoadSealer(path string) (*Sealer, error) {
 // Seal encrypts plaintext. field (the JSON path, e.g. "ldap.bind_password")
 // is bound as associated data, so ciphertext cannot be moved to another field.
 func (s *Sealer) Seal(plaintext, field string) (Secret, error) {
-	nonce := make([]byte, s.aead.NonceSize())
-	if _, err := rand.Read(nonce); err != nil {
-		return Secret{}, err
-	}
-	out := s.aead.Seal(nonce, nonce, []byte(plaintext), []byte(field))
+	out := s.aead.Seal(nil, nil, []byte(plaintext), []byte(field))
 	return Secret{Enc: base64.StdEncoding.EncodeToString(out)}, nil
 }
 
@@ -126,11 +124,7 @@ func (s *Sealer) Open(sec Secret, field string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("secret %s: %w", field, err)
 	}
-	ns := s.aead.NonceSize()
-	if len(raw) < ns {
-		return "", fmt.Errorf("secret %s: truncated", field)
-	}
-	pt, err := s.aead.Open(nil, raw[:ns], raw[ns:], []byte(field))
+	pt, err := s.aead.Open(nil, nil, raw, []byte(field))
 	if err != nil {
 		return "", fmt.Errorf("secret %s: decryption failed (wrong key or tampered)", field)
 	}

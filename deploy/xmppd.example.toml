@@ -5,7 +5,8 @@
 # and stored with full version history in Postgres.
 
 [database]
-# Prefer dsn_file (mode 0600) so credentials stay out of this file.
+# Prefer dsn_file (mode 0600) so credentials stay out of this file. Off this
+# host use sslmode=verify-full: xmppd then holds the connection to TLS 1.3.
 dsn = "postgres://xmppd:xmppd-dev-only@127.0.0.1:55432/xmppd?sslmode=disable"
 # dsn_file = "/etc/xmppd/db.dsn"
 max_conns = 16
@@ -21,6 +22,9 @@ listen = "127.0.0.1:8443"
 # client_secret_file = "/etc/xmppd/oidc-client-secret"
 # redirect_url       = "https://admin.chat.example.com/auth/callback"
 # role_claim         = "groups"
+# Require MFA: one of these acr values, all of these amr values in the ID token.
+# required_acr       = ["phr"]
+# required_amr       = ["mfa"]
 
 [admin.roles]
 # Values of the role claim that grant each role.
