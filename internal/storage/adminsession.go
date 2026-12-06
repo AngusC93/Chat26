@@ -59,7 +59,10 @@ func (s *AdminSessionStore) Create(ctx context.Context, token string, a AdminSes
 
 // Get returns the session for token if it has not expired and was used within
 // idle. It refreshes last_seen_at at most once a minute.
-func (s *AdminSessionStore) Get(ctx context.Context, token string, idle time.Duration) (*AdminSession, error) {
+// With touch, the request counts as the user's activity and extends the
+// idle window; background requests (live updates, timed refreshes) do not,
+// so an unattended console still times out.
+func (s *AdminSessionStore) Get(ctx context.Context, token string, idle time.Duration, touch bool) (*AdminSession, error) {
 	var a AdminSession
 	var ip *netip.Addr
 	err := s.pool.QueryRow(ctx, `
@@ -77,7 +80,7 @@ func (s *AdminSessionStore) Get(ctx context.Context, token string, idle time.Dur
 	if ip != nil {
 		a.IP = *ip
 	}
-	if time.Since(a.LastSeenAt) > time.Minute {
+	if touch && time.Since(a.LastSeenAt) > time.Minute {
 		_, _ = s.pool.Exec(ctx, `UPDATE admin_sessions SET last_seen_at = now() WHERE token_hash = $1`, hashToken(token))
 	}
 	return &a, nil

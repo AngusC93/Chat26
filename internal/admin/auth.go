@@ -78,9 +78,17 @@ const (
 	// without a CORS preflight, which this server never approves.
 	csrfHeader = "X-Requested-With"
 	csrfValue  = "xmppd-admin"
+	// backgroundHeader marks a request the console made on its own (a timed
+	// refresh), not because the admin did something: it does not keep the
+	// session from going idle. The live stats stream is always background.
+	backgroundHeader = "X-Xmppd-Background"
+	statsStreamPath  = "/api/v1/stats/stream"
 
 	sessionTTL  = 8 * time.Hour // absolute lifetime
-	sessionIdle = time.Hour     // ends after this long without a request
+	// sessionIdle ends a session after this long without the admin doing
+	// anything (ISM-0428: at most 15 minutes). Background requests do not
+	// count: see backgroundHeader.
+	sessionIdle = 15 * time.Minute
 	loginTTL    = 10 * time.Minute
 	maxPending  = 10000
 )
@@ -427,7 +435,8 @@ func (s *Server) authenticate(r *http.Request) (*Principal, error) {
 	if err != nil {
 		return nil, errSignedOut
 	}
-	a, err := s.sessions.Get(r.Context(), c.Value, sessionIdle)
+	active := r.Header.Get(backgroundHeader) == "" && r.URL.Path != statsStreamPath
+	a, err := s.sessions.Get(r.Context(), c.Value, sessionIdle, active)
 	if errors.Is(err, storage.ErrNotFound) {
 		return nil, errSignedOut
 	}
@@ -442,7 +451,7 @@ func (s *Server) stillValid(ctx context.Context, p *Principal) bool {
 	if p.Bearer {
 		return true // a stream outliving a bearer token is bounded by the token's own lifetime at connect
 	}
-	_, err := s.sessions.Get(ctx, p.token, sessionIdle)
+	_, err := s.sessions.Get(ctx, p.token, sessionIdle, false)
 	return err == nil
 }
 

@@ -166,21 +166,21 @@ func TestAuditAndAdminSessions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, err := sessions.Get(ctx, "tok", time.Hour)
+	a, err := sessions.Get(ctx, "tok", time.Hour, true)
 	if err != nil || a.Subject != "sub-1" || a.Role != "admin" || a.IP != ip {
 		t.Fatalf("get = %+v %v", a, err)
 	}
-	if _, err := sessions.Get(ctx, "other", time.Hour); !errors.Is(err, ErrNotFound) {
+	if _, err := sessions.Get(ctx, "other", time.Hour, true); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("unknown token: %v", err)
 	}
 	if _, err := sessions.Delete(ctx, "tok"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := sessions.Get(ctx, "tok", time.Hour); !errors.Is(err, ErrNotFound) {
+	if _, err := sessions.Get(ctx, "tok", time.Hour, true); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("after logout: %v", err)
 	}
 	_ = sessions.Create(ctx, "old", AdminSession{Subject: "sub-2", Role: "viewer", ExpiresAt: time.Now().Add(-time.Second)})
-	if _, err := sessions.Get(ctx, "old", time.Hour); !errors.Is(err, ErrNotFound) {
+	if _, err := sessions.Get(ctx, "old", time.Hour, true); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("expired session: %v", err)
 	}
 	if n, _ := sessions.DeleteExpired(ctx, time.Hour); n != 1 {
@@ -206,5 +206,49 @@ func TestAuditAndAdminSessions(t *testing.T) {
 	}
 	if logins[0].IP != ip || !strings.Contains(string(logins[0].After), `Al \"Admin\"`) {
 		t.Fatalf("login entry = %+v %s", logins[0], logins[0].After)
+	}
+}
+
+// Background requests (touch=false) do not extend a session's idle window;
+// the user's own requests do.
+func TestAdminSessionIdleTouch(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	sessions := NewAdminSessionStore(pool)
+	if err := sessions.Create(ctx, "tok", AdminSession{Subject: "sub-1", Role: "admin", ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	idleFor := func(d time.Duration) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, `UPDATE admin_sessions SET last_seen_at = now() - $1::interval`, d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lastSeen := func() time.Duration {
+		t.Helper()
+		var age time.Duration
+		if err := pool.QueryRow(ctx, `SELECT now() - last_seen_at FROM admin_sessions`).Scan(&age); err != nil {
+			t.Fatal(err)
+		}
+		return age
+	}
+
+	idleFor(10 * time.Minute)
+	if _, err := sessions.Get(ctx, "tok", 15*time.Minute, false); err != nil {
+		t.Fatalf("background request: %v", err)
+	}
+	if age := lastSeen(); age < 9*time.Minute {
+		t.Fatalf("background request moved last_seen to %v ago", age)
+	}
+	if _, err := sessions.Get(ctx, "tok", 15*time.Minute, true); err != nil {
+		t.Fatalf("user request: %v", err)
+	}
+	if age := lastSeen(); age > time.Minute {
+		t.Fatalf("user request left last_seen %v ago", age)
+	}
+
+	idleFor(16 * time.Minute)
+	if _, err := sessions.Get(ctx, "tok", 15*time.Minute, false); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("after 16 idle minutes: %v", err)
 	}
 }

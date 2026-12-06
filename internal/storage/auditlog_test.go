@@ -104,3 +104,26 @@ func TestAuditLoggedAfterCommit(t *testing.T) {
 		t.Fatalf("audit_id %v, stored id %d", lines[0]["audit_id"], all[0].ID)
 	}
 }
+
+// The audit log is append-only: entries are added, never changed or removed.
+func TestAuditLogAppendOnly(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	if err := NewAuditStore(pool).Record(ctx, Actor{Subject: "sub-1"}, "user.ban", "bob@example.com", nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`UPDATE audit_log SET actor = 'someone-else'`,
+		`DELETE FROM audit_log`,
+		`TRUNCATE audit_log`,
+	} {
+		if _, err := pool.Exec(ctx, q); err == nil || !strings.Contains(err.Error(), "append-only") && !strings.Contains(err.Error(), "permission denied") {
+			t.Errorf("%s: %v", q, err)
+		}
+	}
+	var n int
+	var actor string
+	if err := pool.QueryRow(ctx, `SELECT count(*), min(actor) FROM audit_log`).Scan(&n, &actor); err != nil || n != 1 || actor != "sub-1" {
+		t.Fatalf("after attempts: %d %q %v", n, actor, err)
+	}
+}
