@@ -1,0 +1,902 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "serialNumber": "urn:uuid:1ec24bab-0150-5db4-9009-f4a52c0f30c0",
+  "version": 1,
+  "metadata": {
+    "timestamp": "2026-12-06T00:00:00Z",
+    "component": {
+      "type": "application",
+      "bom-ref": "xmppd",
+      "name": "xmppd",
+      "description": "XMPP server with admin console, web chat client and widget"
+    },
+    "properties": [
+      {
+        "name": "xmppd:source",
+        "value": "docs/security-compliance.md sections 3.3 and 3.4"
+      }
+    ]
+  },
+  "components": [
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "aes-128-gcm",
+      "name": "AES-128-GCM",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "ae",
+          "certificationLevel": [
+            "fips140-3-l1"
+          ],
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "encrypt",
+            "decrypt"
+          ],
+          "parameterSetIdentifier": "128",
+          "mode": "gcm",
+          "classicalSecurityLevel": 128,
+          "nistQuantumSecurityLevel": 1
+        },
+        "oid": "2.16.840.1.101.3.4.1.6"
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "internal/certs/store.go"
+          }
+        ]
+      },
+      "description": "TLS 1.3 record protection. server (Go Cryptographic Module v1.0.0, CMVP #5247, fips140=on)"
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "aes-256-gcm",
+      "name": "AES-256-GCM",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "ae",
+          "certificationLevel": [
+            "fips140-3-l1"
+          ],
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "encrypt",
+            "decrypt"
+          ],
+          "parameterSetIdentifier": "256",
+          "mode": "gcm",
+          "classicalSecurityLevel": 256,
+          "nistQuantumSecurityLevel": 5
+        },
+        "oid": "2.16.840.1.101.3.4.1.46"
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "internal/certs/store.go"
+          },
+          {
+            "location": "internal/config/types.go"
+          }
+        ]
+      },
+      "description": "TLS 1.3 records; sealing of configuration secrets (NewGCMWithRandomNonce, JSON path as associated data). server (Go Cryptographic Module v1.0.0, CMVP #5247, fips140=on)"
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "ecdh-p-256",
+      "name": "ECDH P-256",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "key-agree",
+          "certificationLevel": [
+            "fips140-3-l1"
+          ],
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "keygen",
+            "keyderive"
+          ],
+          "curve": "nist/P-256",
+          "classicalSecurityLevel": 128,
+          "nistQuantumSecurityLevel": 0
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "internal/certs/store.go"
+          }
+        ]
+      },
+      "description": "TLS 1.3 key exchange (certs.CurvePreferences; [tls] require_p384 leaves P-384 only). server (Go Cryptographic Module v1.0.0, CMVP #5247, fips140=on)"
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "ecdh-p-384",
+      "name": "ECDH P-384",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "key-agree",
+          "certificationLevel": [
+            "fips140-3-l1"
+          ],
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "keygen",
+            "keyderive"
+          ],
+          "curve": "nist/P-384",
+          "classicalSecurityLevel": 192,
+          "nistQuantumSecurityLevel": 0
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "internal/certs/store.go"
+          }
+        ]
+      },
+      "description": "TLS 1.3 key exchange (certs.CurvePreferences; [tls] require_p384 leaves P-384 only). server (Go Cryptographic Module v1.0.0, CMVP #5247, fips140=on)"
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "ecdh-p-521",
+      "name": "ECDH P-521",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "key-agree",
+          "certificationLevel": [
+            "fips140-3-l1"
+          ],
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "keygen",
+            "keyderive"
+          ],
+          "curve": "nist/P-521",
+          "classicalSecurityLevel": 256,
+          "nistQuantumSecurityLevel": 0
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "internal/certs/store.go"
+          }
+        ]
+      },
+      "description": "TLS 1.3 key exchange (certs.CurvePreferences; [tls] require_p384 leaves P-384 only). server (Go Cryptographic Module v1.0.0, CMVP #5247, fips140=on)"
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "mlkem-768-p256",
+      "name": "SecP256r1MLKEM768",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "kem",
+          "certificationLevel": [
+            "fips140-3-l1"
+          ],
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "encapsulate",
+            "decapsulate"
+          ],
+          "parameterSetIdentifier": "768",
+          "classicalSecurityLevel": 128,
+          "nistQuantumSecurityLevel": 3
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "internal/certs/store.go"
+          }
+        ]
+      },
+      "description": "Hybrid TLS 1.3 key exchange: ECDH P-256 with ML-KEM-768 (FIPS 203). server (Go Cryptographic Module v1.0.0, CMVP #5247, fips140=on)"
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "mlkem-1024-p384",
+      "name": "SecP384r1MLKEM1024",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "kem",
+          "certificationLevel": [
+            "fips140-3-l1"
+          ],
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "encapsulate",
+            "decapsulate"
+          ],
+          "parameterSetIdentifier": "1024",
+          "classicalSecurityLevel": 192,
+          "nistQuantumSecurityLevel": 5
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "internal/certs/store.go"
+          }
+        ]
+      },
+      "description": "Hybrid TLS 1.3 key exchange: ECDH P-384 with ML-KEM-1024 (FIPS 203). server (Go Cryptographic Module v1.0.0, CMVP #5247, fips140=on)"
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "ecdsa-certs",
+      "name": "ECDSA or RSA certificate signatures",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "certificationLevel": [
+            "fips140-3-l1"
+          ],
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "sign",
+            "verify"
+          ]
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "internal/certs/store.go"
+          },
+          {
+            "location": "deploy/secret/xmppd.toml"
+          }
+        ]
+      },
+      "description": "Server certificates are the deployer's choice: ECDSA P-384 with SHA-384, or RSA 3072+ (ISM-1374). Dev certificates are ECDSA P-256."
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "sha-256",
+      "name": "SHA-256",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "hash",
+          "certificationLevel": [
+            "fips140-3-l1"
+          ],
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "digest"
+          ],
+          "classicalSecurityLevel": 128
+        },
+        "oid": "2.16.840.1.101.3.4.2.1"
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "internal/c2s/scram.go"
+          },
+          {
+            "location": "internal/fast/fast.go"
+          },
+          {
+            "location": "internal/admin/auth.go"
+          }
+        ]
+      },
+      "description": "TLS, SCRAM, FAST and session-token hashing. server (Go Cryptographic Module v1.0.0, CMVP #5247, fips140=on)"
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "sha-384",
+      "name": "SHA-384",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "hash",
+          "certificationLevel": [
+            "fips140-3-l1"
+          ],
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "digest"
+          ],
+          "classicalSecurityLevel": 192
+        },
+        "oid": "2.16.840.1.101.3.4.2.2"
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "internal/c2s/scram.go"
+          },
+          {
+            "location": "internal/fast/fast.go"
+          },
+          {
+            "location": "internal/admin/auth.go"
+          }
+        ]
+      },
+      "description": "TLS, SCRAM, FAST and session-token hashing. server (Go Cryptographic Module v1.0.0, CMVP #5247, fips140=on)"
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "sha-512",
+      "name": "SHA-512",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "hash",
+          "certificationLevel": [
+            "fips140-3-l1"
+          ],
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "digest"
+          ],
+          "classicalSecurityLevel": 256
+        },
+        "oid": "2.16.840.1.101.3.4.2.3"
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "internal/c2s/scram.go"
+          },
+          {
+            "location": "internal/fast/fast.go"
+          },
+          {
+            "location": "internal/admin/auth.go"
+          }
+        ]
+      },
+      "description": "TLS, SCRAM, FAST and session-token hashing. server (Go Cryptographic Module v1.0.0, CMVP #5247, fips140=on)"
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "hmac-sha-256",
+      "name": "HMAC-SHA-256",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "mac",
+          "certificationLevel": [
+            "fips140-3-l1"
+          ],
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "tag",
+            "verify"
+          ],
+          "classicalSecurityLevel": 256
+        },
+        "oid": "1.2.840.113549.2.9"
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "internal/fast/fast.go"
+          },
+          {
+            "location": "internal/upload/upload.go"
+          },
+          {
+            "location": "internal/s2s/conn.go"
+          },
+          {
+            "location": "internal/config/types.go"
+          }
+        ]
+      },
+      "description": "FAST tokens (XEP-0484), upload slot URLs, s2s dialback keys, purpose keys derived from the secrets key. server (Go Cryptographic Module v1.0.0, CMVP #5247, fips140=on)"
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "hmac-sha-512",
+      "name": "HMAC-SHA-512",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "mac",
+          "certificationLevel": [
+            "fips140-3-l1"
+          ],
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "tag",
+            "verify"
+          ],
+          "classicalSecurityLevel": 256
+        },
+        "oid": "1.2.840.113549.2.11"
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "internal/c2s/scram.go"
+          }
+        ]
+      },
+      "description": "SCRAM-SHA-512. server (Go Cryptographic Module v1.0.0, CMVP #5247, fips140=on)"
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "pbkdf2-sha-512",
+      "name": "PBKDF2-HMAC-SHA-512/256",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "kdf",
+          "certificationLevel": [
+            "fips140-3-l1"
+          ],
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "keyderive"
+          ],
+          "parameterSetIdentifier": "210000",
+          "classicalSecurityLevel": 256
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "internal/c2s/scram.go"
+          }
+        ]
+      },
+      "description": "SCRAM credential cache (off by default), 210,000 iterations for new keys. server (Go Cryptographic Module v1.0.0, CMVP #5247, fips140=on)"
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "ctr-drbg",
+      "name": "CTR_DRBG (crypto/rand)",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "drbg",
+          "certificationLevel": [
+            "fips140-3-l1"
+          ],
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "generate"
+          ]
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "internal/admin/auth.go"
+          },
+          {
+            "location": "internal/upload/upload.go"
+          },
+          {
+            "location": "internal/c2s/scram.go"
+          }
+        ]
+      },
+      "description": "All server randomness: tokens, salts, nonces, upload ids. server (Go Cryptographic Module v1.0.0, CMVP #5247, fips140=on)"
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "sha-1-identifiers",
+      "name": "SHA-1 (protocol identifiers)",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "hash",
+          "certificationLevel": [
+            "fips140-3-l1"
+          ],
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "digest"
+          ],
+          "classicalSecurityLevel": 0
+        },
+        "oid": "1.3.14.3.2.26"
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "internal/c2s/caps.go"
+          },
+          {
+            "location": "internal/c2s/avatar.go"
+          },
+          {
+            "location": "internal/c2s/pep.go"
+          }
+        ]
+      },
+      "description": "Not a security use: XEP-0115 capability hashes and XEP-0084/0153 avatar ids, fixed by the protocols. Allowed in fips140=on; refused in fips140=only. Not an AACA."
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "sha-1-component",
+      "name": "SHA-1 (XEP-0114 handshake)",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "hash",
+          "certificationLevel": [
+            "fips140-3-l1"
+          ],
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "digest"
+          ],
+          "classicalSecurityLevel": 0
+        },
+        "oid": "1.3.14.3.2.26"
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "internal/component/component.go"
+          }
+        ]
+      },
+      "description": "External component handshake, unencrypted by design. Not an AACA: do not configure components at SECRET."
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "omemo-x25519",
+      "name": "X25519",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "key-agree",
+          "certificationLevel": [
+            "none"
+          ],
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "keygen",
+            "keyderive"
+          ],
+          "curve": "curve25519",
+          "classicalSecurityLevel": 128,
+          "nistQuantumSecurityLevel": 0
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "web/projects/omemo/src/lib/keys.ts"
+          }
+        ]
+      },
+      "description": "OMEMO key agreement (@noble/curves). Not an AACA. browser clients (/chat/, widget): not FIPS-validated"
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "omemo-xeddsa",
+      "name": "XEdDSA",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "certificationLevel": [
+            "none"
+          ],
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "sign",
+            "verify"
+          ],
+          "curve": "curve25519",
+          "classicalSecurityLevel": 128,
+          "nistQuantumSecurityLevel": 0
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "web/projects/omemo/src/lib/keys.ts"
+          }
+        ]
+      },
+      "description": "OMEMO signed prekeys. Not an AACA. browser clients (/chat/, widget): not FIPS-validated"
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "omemo-hkdf",
+      "name": "HKDF-SHA-256",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "kdf",
+          "certificationLevel": [
+            "none"
+          ],
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "keyderive"
+          ],
+          "classicalSecurityLevel": 256
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "web/projects/omemo/src/lib/kdf.ts"
+          }
+        ]
+      },
+      "description": "OMEMO ratchet key derivation (@noble/hashes). browser clients (/chat/, widget): not FIPS-validated"
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "omemo-aes-cbc",
+      "name": "AES-256-CBC with HMAC-SHA-256 truncated to 8 bytes",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "block-cipher",
+          "certificationLevel": [
+            "none"
+          ],
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "encrypt",
+            "decrypt"
+          ],
+          "parameterSetIdentifier": "256",
+          "mode": "cbc",
+          "classicalSecurityLevel": 256
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "web/projects/omemo/src/lib/kdf.ts"
+          },
+          {
+            "location": "web/projects/omemo/src/lib/session.ts"
+          }
+        ]
+      },
+      "description": "OMEMO message keys (WebCrypto). browser clients (/chat/, widget): not FIPS-validated"
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "omemo-aes-128-gcm",
+      "name": "AES-128-GCM",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "ae",
+          "certificationLevel": [
+            "none"
+          ],
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "encrypt",
+            "decrypt"
+          ],
+          "parameterSetIdentifier": "128",
+          "mode": "gcm",
+          "classicalSecurityLevel": 128
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "web/projects/omemo/src/lib/payload.ts"
+          }
+        ]
+      },
+      "description": "OMEMO payload (WebCrypto). browser clients (/chat/, widget): not FIPS-validated"
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "files-aes-256-gcm",
+      "name": "AES-256-GCM",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "ae",
+          "certificationLevel": [
+            "none"
+          ],
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "encrypt",
+            "decrypt"
+          ],
+          "parameterSetIdentifier": "256",
+          "mode": "gcm",
+          "classicalSecurityLevel": 256
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "web/projects/omemo/src/lib/aesgcm.ts"
+          },
+          {
+            "location": "web/projects/chat-state/src/lib/omemo-store.ts"
+          }
+        ]
+      },
+      "description": "Encrypted file sharing (key in the URL fragment) and the local OMEMO store (non-extractable key) (WebCrypto). browser clients (/chat/, widget): not FIPS-validated"
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "client-scram",
+      "name": "PBKDF2 / HMAC / SHA-1, SHA-256, SHA-512",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "kdf",
+          "certificationLevel": [
+            "none"
+          ],
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "keyderive"
+          ]
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "web/projects/xmpp/src/lib/scram.ts"
+          }
+        ]
+      },
+      "description": "SCRAM client (WebCrypto). SHA-1 only towards other servers that offer nothing else; this server offers SHA-2 only. browser clients (/chat/, widget): not FIPS-validated"
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "tls-1.3",
+      "name": "TLS 1.3",
+      "description": "Every connection the server makes or takes: c2s (STARTTLS and Direct TLS), s2s, HTTPS/WebSocket, admin console, LDAP, OIDC, relay, Postgres. TLS 1.2 and earlier refused.",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "oid": "1.3.18.0.2.32.104",
+        "protocolProperties": {
+          "type": "tls",
+          "version": "1.3",
+          "cipherSuites": [
+            {
+              "name": "TLS_AES_128_GCM_SHA256",
+              "algorithms": [
+                "aes-128-gcm",
+                "sha-256"
+              ],
+              "identifiers": [
+                "0x13",
+                "0x01"
+              ]
+            },
+            {
+              "name": "TLS_AES_256_GCM_SHA384",
+              "algorithms": [
+                "aes-256-gcm",
+                "sha-384"
+              ],
+              "identifiers": [
+                "0x13",
+                "0x02"
+              ]
+            }
+          ],
+          "cryptoRefArray": [
+            "ecdh-p-256",
+            "ecdh-p-384",
+            "ecdh-p-521",
+            "mlkem-768-p256",
+            "mlkem-1024-p384",
+            "ecdsa-certs"
+          ]
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "internal/certs/store.go"
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "secrets-key",
+      "name": "Bootstrap secrets key",
+      "description": "32 random bytes ([secrets] key_file). Seals configuration secrets with AES-256-GCM; FAST and other purpose keys are derived from it with HMAC-SHA-256. No rotation procedure yet (ISM-0507).",
+      "cryptoProperties": {
+        "assetType": "related-crypto-material",
+        "relatedCryptoMaterialProperties": {
+          "type": "secret-key",
+          "size": 256,
+          "algorithmRef": "aes-256-gcm",
+          "state": "active"
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "internal/config/types.go"
+          }
+        ]
+      }
+    }
+  ],
+  "dependencies": [
+    {
+      "ref": "xmppd",
+      "dependsOn": [
+        "aes-128-gcm",
+        "aes-256-gcm",
+        "ecdh-p-256",
+        "ecdh-p-384",
+        "ecdh-p-521",
+        "mlkem-768-p256",
+        "mlkem-1024-p384",
+        "ecdsa-certs",
+        "sha-256",
+        "sha-384",
+        "sha-512",
+        "hmac-sha-256",
+        "hmac-sha-512",
+        "pbkdf2-sha-512",
+        "ctr-drbg",
+        "sha-1-identifiers",
+        "sha-1-component",
+        "omemo-x25519",
+        "omemo-xeddsa",
+        "omemo-hkdf",
+        "omemo-aes-cbc",
+        "omemo-aes-128-gcm",
+        "files-aes-256-gcm",
+        "client-scram",
+        "tls-1.3",
+        "secrets-key"
+      ]
+    }
+  ]
+}

@@ -88,3 +88,10 @@ func (s *ReportStore) Resolve(ctx context.Context, id int64, by string) (bool, e
 	tag, err := s.pool.Exec(ctx, `UPDATE spam_reports SET resolved_at = now(), resolved_by = $2 WHERE id = $1 AND resolved_at IS NULL`, id, by)
 	return tag.RowsAffected() == 1, err
 }
+
+// PurgeResolved deletes resolved reports made before cutoff, with the
+// messages they quote (retention.spam_reports). Open reports are kept.
+func (s *ReportStore) PurgeResolved(ctx context.Context, cutoff time.Time) (int64, error) {
+	t, err := s.pool.Exec(ctx, `DELETE FROM spam_reports WHERE resolved_at IS NOT NULL AND created_at < $1`, cutoff)
+	return t.RowsAffected(), err
+}

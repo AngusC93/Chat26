@@ -282,3 +282,28 @@ func (s *Service) fail(w http.ResponseWriter, err error) {
 	s.Log.Error("upload", "err", err)
 	http.Error(w, "internal error", http.StatusInternalServerError)
 }
+
+// Purge deletes uploads made before cutoff, file first and then record, so
+// a failure leaves at worst a record of a missing file (served as not
+// found), never a file nothing refers to. It returns how many it deleted.
+func (s *Service) Purge(ctx context.Context, cutoff time.Time) (int, error) {
+	n := 0
+	for {
+		ids, err := s.Meta.Expired(ctx, cutoff, 500)
+		if err != nil || len(ids) == 0 {
+			return n, err
+		}
+		for _, id := range ids {
+			if len(id) < 2 || strings.ContainsAny(id, `/\.`) {
+				return n, fmt.Errorf("upload purge: bad id %q", id)
+			}
+			if err := os.RemoveAll(s.dir(id)); err != nil {
+				return n, err
+			}
+			if err := s.Meta.Delete(ctx, id); err != nil {
+				return n, err
+			}
+			n++
+		}
+	}
+}

@@ -36,6 +36,16 @@ type Runtime struct {
 	ChatClient   ChatClientConfig   `json:"chat_client" label:"Web chat client" help:"The browser chat client served at /chat/ on the HTTPS listener, and how its users sign in."`
 	Components   []ComponentConfig  `json:"components" label:"External components" help:"Services that connect to this server as a subdomain (XEP-0114), such as gateways and bots. Needs the component listener."`
 	MOTD         string             `json:"motd" label:"Message of the day" help:"Shown to users when they sign in. Leave empty for none." format:"multiline"`
+	Retention    RetentionConfig    `json:"retention" label:"Data retention" help:"How long stored data is kept. The message archive has its own setting."`
+}
+
+// RetentionConfig bounds how long data is kept (ISM records retention).
+// Zero keeps it forever, as before the settings existed. Expired data is
+// deleted by an hourly job.
+type RetentionConfig struct {
+	Uploads         Duration `json:"uploads" label:"Uploaded files" help:"Files and their records are deleted this long after upload; links to them stop working. 0s keeps them forever."`
+	OfflineMessages Duration `json:"offline_messages" label:"Undelivered offline messages" help:"Messages waiting for a user who has not signed in for this long are deleted. 0s keeps them until delivered."`
+	SpamReports     Duration `json:"spam_reports" label:"Resolved spam reports" help:"Resolved reports, with the messages they quote, are deleted this long after they were made. Open reports are kept. 0s keeps them forever."`
 }
 
 type ServerConfig struct {
@@ -515,6 +525,12 @@ func (r *Runtime) Validate() error {
 		add("chat_client.relay.max_per_user: must not be negative")
 	}
 
+	for name, d := range map[string]Duration{"uploads": r.Retention.Uploads,
+		"offline_messages": r.Retention.OfflineMessages, "spam_reports": r.Retention.SpamReports} {
+		if d < 0 {
+			add("retention.%s: must not be negative", name)
+		}
+	}
 	for _, c := range r.Web.SecurityContacts {
 		if !strings.HasPrefix(c, "mailto:") && !strings.HasPrefix(c, "https://") && !strings.HasPrefix(c, "tel:") {
 			add("web.security_contacts: %s must be a mailto:, https:// or tel: URI", c)

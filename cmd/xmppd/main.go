@@ -76,6 +76,9 @@ func run(ctx context.Context, cfgPath, cmd string, args []string) error {
 		return err
 	}
 	slog.SetDefault(newLogger(boot.Log))
+	if boot.TLS.RequireP384 {
+		certs.CurvePreferences = certs.P384Only
+	}
 
 	switch cmd {
 	case "serve", "migrate", "init", "config", "admin":
@@ -243,7 +246,9 @@ func serve(ctx context.Context, boot *config.Bootstrap, pool *pgxpool.Pool, stor
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	services := []func(context.Context) error{adm.ListenAndServe, srv.ListenAndServe, fed.ListenAndServe, srv.Components.ListenAndServe}
+	ret := &retention{Config: holder, Uploads: srv.Upload, Offline: srv.OfflineStore.(*storage.OfflineStore),
+		Reports: srv.Reports.(*storage.ReportStore), Log: slog.Default().With("component", "retention")}
+	services := []func(context.Context) error{adm.ListenAndServe, srv.ListenAndServe, fed.ListenAndServe, srv.Components.ListenAndServe, ret.run}
 	errc := make(chan error, len(services))
 	for _, run := range services {
 		go func() { errc <- run(ctx) }()

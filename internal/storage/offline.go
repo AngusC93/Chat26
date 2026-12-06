@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -49,4 +50,11 @@ func (s *OfflineStore) List(ctx context.Context, owner string) ([]offline.Messag
 func (s *OfflineStore) Delete(ctx context.Context, owner string, upTo int64) error {
 	_, err := s.pool.Exec(ctx, `DELETE FROM offline_messages WHERE owner = $1 AND id <= $2`, owner, upTo)
 	return err
+}
+
+// Purge deletes messages stored before cutoff, undelivered, and returns how
+// many it deleted (retention.offline_messages).
+func (s *OfflineStore) Purge(ctx context.Context, cutoff time.Time) (int64, error) {
+	t, err := s.pool.Exec(ctx, `DELETE FROM offline_messages WHERE created_at < $1`, cutoff)
+	return t.RowsAffected(), err
 }

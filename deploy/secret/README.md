@@ -37,6 +37,7 @@ Set these in the admin console (Configuration) or with
 | `ldap.scram_cache` | `false` | Not needed once passwords are refused. |
 | `file_transfer.enabled` | `false`, or a quota and platform-encrypted storage | Uploads are capability URLs, kept forever. |
 | `mam.retention` | your records-retention period | Default is forever. |
+| `retention.uploads`, `retention.offline_messages`, `retention.spam_reports` | your records-retention periods | Deleted hourly once older. Default is forever. Open spam reports are never deleted. |
 | `web.security_contacts`, `web.security_policy` | your vulnerability contacts | Serves `/.well-known/security.txt` (ISM-1717). |
 | `motd` | your usage notice | Shown after sign-in only; no pre-logon banner yet (ISM-0408). |
 

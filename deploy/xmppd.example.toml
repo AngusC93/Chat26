@@ -43,6 +43,11 @@ key_file = "/etc/xmppd/secrets.key"
 # `xmppd admin rollback`, and the /auth/break-glass page. Off by default.
 enabled = false
 
+[tls]
+# Allow only P-384 (and its ML-KEM-1024 hybrid) for key exchange on every
+# connection, the database's included. Off: P-256, P-384, P-521 and hybrids.
+# require_p384 = true
+
 [log]
 level  = "info"   # debug | info | warn | error
 format = "json"   # json | text
