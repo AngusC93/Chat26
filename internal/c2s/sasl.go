@@ -387,6 +387,7 @@ func (ss *session) authenticated(local string) {
 	ss.mech = nil
 	ss.authed, ss.local = true, local
 	ss.srv.Metrics.Logins.Inc()
+	ss.srv.signedIn(local + "@" + ss.domain)
 	ss.log = ss.log.With("user", local+"@"+ss.domain)
 }
 
@@ -406,6 +407,9 @@ func (ss *session) saslFailure(err error) error {
 			user = ss.mech.local()
 		}
 		ss.log.Warn("authentication failed", "user", user, "mechanism", ss.authMech, "condition", se.cond)
+		if se.cond == "not-authorized" && passwordMechanism(ss.authMech) {
+			ss.srv.passwordFailed(user, ss.domain)
+		}
 	}
 	ss.authTried = ""
 	ss.mech = nil
