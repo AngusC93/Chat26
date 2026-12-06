@@ -30,7 +30,7 @@ This is a technical assessment of the code and its default configuration. It is 
 | FIPS 140-3 | **Enabled.** Builds use the validated module (v1.0.0, CMVP #5247) and run with `fips140=on` (§3). |
 | Multi-factor authentication | **Met when configured.** `chat_client.refuse_passwords` closes the password bypass; `required_acr` / `required_amr` check the IdP's MFA (§4.2). |
 | Session and account controls | **Partial.** No account lockout, no idle lock in the clients, no pre-logon banner. Token lifetime is configurable. |
-| Event logging | **Partial.** Failed logins logged, UTC times. No forwarding, no integrity protection on the audit table. |
+| Event logging | **Mostly met.** Failed logins and audit entries logged, UTC times, forwarded to Elasticsearch by Fluent Bit. The `audit_log` table has no integrity protection of its own. |
 | Web application controls | **Met.** Cookies, CSP, HSTS and `X-Frame-Options`. |
 | Software development and supply chain | **Mostly met in the pipeline.** CI with SCA, SAST, secret scanning, SBOMs and signed images; base images pinned by digest. Needs the pipeline to run and a disclosure policy (§4.5). |
 | Data at rest | **Mostly not met.** Only two config fields are encrypted by the application. Everything else relies on the platform. |
@@ -166,8 +166,8 @@ Status: **Met**, **Partial**, **Not met**, **Deployment** (depends on how it is 
 
 | ISM | Requirement (short) | Status | Evidence and remediation |
 |---|---|---|---|
-| 1405, 1983, 1984 | Central event logging, sent promptly, encrypted in transit | **Not met** | Logs go to stderr (`cmd/xmppd/helpers.go:66-74`). No syslog or forwarding. Collection depends on the container runtime. |
-| 1815, 1985 | Logs protected from modification, deletion and unauthorised access | **Not met** | The `audit_log` table has no hash chain, no write-once store and no retention. A database admin can alter it. |
+| 1405, 1983, 1984 | Central event logging, sent promptly, encrypted in transit | **Met with the shipped configuration** (*deployment*) | JSON logs on stderr, now including every committed audit-log entry (`msg: audit`, `storage/auditlog.go`). `deploy/secret/fluent-bit/` forwards them to Elasticsearch within a second, over TLS 1.3 with the server certificate verified, buffered on disk. Tested end to end with the `fluentd` log driver. |
+| 1815, 1985 | Logs protected from modification, deletion and unauthorised access | **Partial** | The central copy is protected when the shipper's Elasticsearch account can only create documents (`deploy/secret/fluent-bit/README.md`). The `audit_log` table itself has no hash chain and a database admin can alter it; revoking UPDATE and DELETE on it from xmppd's role would help. |
 | 0585 | Log date and time, user, description, equipment | **Partial** | The audit table has time, actor, IP, action, target and before/after. App log lines carry time, IP and user. |
 | 0988 | Accurate and consistent time source | **Met** (time sync: *deployment*) | Log times are written in UTC (`cmd/xmppd/helpers.go`, `utcTime`). Time sync is the deployer's. |
 | 1911, 1978, 2051 | Security-relevant events logged, sufficient to detect cyber security events | **Met** | Every failed SASL sign-in is logged at WARN with user (as sent), IP, mechanism and condition (`c2s/sasl.go`, `saslFailure`). Admin sign-ins refused for weak authentication are logged and audited. |
@@ -228,7 +228,7 @@ Done on 6 December 2026: FIPS build and mode, approved TLS curves, sealing, SCRA
 - ~~Enable FIPS mode and the validated module (§3.5, items 1 to 3), which also fixes the cipher and curve findings (ISM-1369, 1761, 1763).~~
 - ~~Enforce MFA: a server-side `sso_only` and an `amr` or `acr` check (ISM-0974, 1173).~~
 - Session lock in the clients, a logon banner (ISM-0428, 0408). ~~A shorter FAST lifetime~~ (configurable).
-- Forward logs to a central facility over approved TLS, protect the audit table (ISM-1405, 1984, 1815). ~~Log failed chat logins (ISM-1911).~~
+- ~~Forward logs to a central facility over approved TLS (ISM-1405, 1984).~~ Protect the audit table itself (ISM-1815). ~~Log failed chat logins (ISM-1911).~~
 
 **P2**
 - ~~Postgres over TLS with `verify-full` (ISM-1781).~~

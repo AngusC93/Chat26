@@ -45,7 +45,7 @@ func (s *AdminSessionStore) Create(ctx context.Context, token string, a AdminSes
 	if a.IP.IsValid() {
 		ip = &a.IP
 	}
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	return auditedTx(ctx, s.pool, func(tx pgx.Tx, au *auditor) error {
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO admin_sessions (token_hash, subject, name, email, role, ip, user_agent, id_token, expires_at)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
@@ -53,7 +53,7 @@ func (s *AdminSessionStore) Create(ctx context.Context, token string, a AdminSes
 			return err
 		}
 		details, _ := json.Marshal(map[string]string{"role": a.Role, "name": a.Name})
-		return audit(ctx, tx, Actor{Subject: a.Subject, Name: a.Name, IP: a.IP}, "admin.login", "", nil, details)
+		return au.record(ctx, Actor{Subject: a.Subject, Name: a.Name, IP: a.IP}, "admin.login", "", nil, details)
 	})
 }
 
@@ -87,7 +87,7 @@ func (s *AdminSessionStore) Get(ctx context.Context, token string, idle time.Dur
 func (s *AdminSessionStore) Delete(ctx context.Context, token string) (*AdminSession, error) {
 	var a AdminSession
 	var ip *netip.Addr
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err := auditedTx(ctx, s.pool, func(tx pgx.Tx, au *auditor) error {
 		err := tx.QueryRow(ctx, `DELETE FROM admin_sessions WHERE token_hash = $1 RETURNING subject, name, role, id_token, ip`,
 			hashToken(token)).Scan(&a.Subject, &a.Name, &a.Role, &a.IDToken, &ip)
 		if err != nil {
@@ -96,7 +96,7 @@ func (s *AdminSessionStore) Delete(ctx context.Context, token string) (*AdminSes
 		if ip != nil {
 			a.IP = *ip
 		}
-		return audit(ctx, tx, Actor{Subject: a.Subject, Name: a.Name, IP: a.IP}, "admin.logout", "", nil, nil)
+		return au.record(ctx, Actor{Subject: a.Subject, Name: a.Name, IP: a.IP}, "admin.logout", "", nil, nil)
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
@@ -122,7 +122,7 @@ type BreakGlassCode struct {
 
 // IssueBreakGlass stores a code, audited as admin.break_glass_issued.
 func (s *AdminSessionStore) IssueBreakGlass(ctx context.Context, code string, c BreakGlassCode) error {
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	return auditedTx(ctx, s.pool, func(tx pgx.Tx, au *auditor) error {
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO break_glass_codes (code_hash, role, reason, issued_by, session_ttl, expires_at)
 			VALUES ($1, $2, $3, $4, $5, $6)`, hashToken(code), c.Role, c.Reason, c.IssuedBy, c.SessionTTL, c.Expires); err != nil {
@@ -130,7 +130,7 @@ func (s *AdminSessionStore) IssueBreakGlass(ctx context.Context, code string, c 
 		}
 		details, _ := json.Marshal(map[string]any{"role": c.Role, "reason": c.Reason,
 			"expires": c.Expires.UTC(), "session_ttl": c.SessionTTL.String()})
-		return audit(ctx, tx, Actor{Subject: "break-glass", Name: c.IssuedBy}, "admin.break_glass_issued", "", nil, details)
+		return au.record(ctx, Actor{Subject: "break-glass", Name: c.IssuedBy}, "admin.break_glass_issued", "", nil, details)
 	})
 }
 

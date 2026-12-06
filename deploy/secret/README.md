@@ -47,5 +47,6 @@ Set these in the admin console (Configuration) or with
   traffic to push services at the network boundary.
 - **OMEMO**: end-to-end encryption in the web client uses algorithms that are
   not ASD-approved. It cannot be turned off from the server yet.
-- **Logs**: xmppd writes JSON to stderr. Collect it with the container runtime
-  and forward it over approved TLS to the central log facility.
+- **Logs**: xmppd writes JSON to stderr, including every audit-log entry.
+  [fluent-bit/](fluent-bit/) ships it to Elasticsearch over TLS 1.3, with
+  audit entries in their own index.
