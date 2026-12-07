@@ -38,7 +38,14 @@ func testFAST(t *testing.T, s fast.Store) {
 	if got := ids(); len(got) != 2 || got["b"] != 0 || got["c"] != 0 {
 		t.Fatalf("tokens: %v", got)
 	}
-	s.SetCount(ctx, u, "c", 7)
+	if ok, err := s.Advance(ctx, u, "c", 6); !ok || err != nil {
+		t.Fatalf("advance: %v %v", ok, err)
+	}
+	for _, n := range []uint32{6, 5} {
+		if ok, _ := s.Advance(ctx, u, "c", n); ok {
+			t.Fatalf("count %d accepted again", n)
+		}
+	}
 	s.Delete(ctx, u, "b")
 	if got := ids(); len(got) != 1 || got["c"] != 7 {
 		t.Fatalf("after delete: %v", got)

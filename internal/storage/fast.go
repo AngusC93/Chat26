@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"math"
 	"context"
 	"time"
 
@@ -68,7 +69,11 @@ func (s *FASTStore) DeleteUser(ctx context.Context, user string) error {
 	return err
 }
 
-func (s *FASTStore) SetCount(ctx context.Context, user, id string, count uint32) error {
-	_, err := s.pool.Exec(ctx, `UPDATE fast_tokens SET count = $3 WHERE owner = $1 AND id = $2`, user, id, int64(count))
-	return err
+func (s *FASTStore) Advance(ctx context.Context, user, id string, count uint32) (bool, error) {
+	if count == math.MaxUint32 {
+		return false, nil
+	}
+	tag, err := s.pool.Exec(ctx, `UPDATE fast_tokens SET count = $3 + 1 WHERE owner = $1 AND id = $2 AND count <= $3`,
+		user, id, int64(count))
+	return err == nil && tag.RowsAffected() == 1, err
 }

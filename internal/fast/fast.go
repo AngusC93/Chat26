@@ -6,6 +6,7 @@
 package fast
 
 import (
+	"math"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -24,7 +25,7 @@ type Token struct {
 	Mechanism string
 	Created   time.Time
 	Expires   time.Time
-	Count     uint32 // highest count the client has used
+	Count     uint32 // lowest count the client may use next
 }
 
 // PerAgent is how many tokens a client may hold: the current one and the
@@ -41,7 +42,10 @@ type Store interface {
 	Delete(ctx context.Context, user, id string) error
 	// DeleteUser revokes every token of the user.
 	DeleteUser(ctx context.Context, user string) error
-	SetCount(ctx context.Context, user, id string, count uint32) error
+	// Advance records a use of the token with count, and reports false if
+	// count is below Count (a replay). Check and update are one step, so two
+	// logins racing with the same count cannot both succeed.
+	Advance(ctx context.Context, user, id string, count uint32) (bool, error)
 }
 
 // Value is the secret the client is given for t.
@@ -105,13 +109,17 @@ func (m *Memory) DeleteUser(_ context.Context, user string) error {
 	return nil
 }
 
-func (m *Memory) SetCount(_ context.Context, user, id string, count uint32) error {
+func (m *Memory) Advance(_ context.Context, user, id string, count uint32) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for i := range m.m[user] {
-		if m.m[user][i].ID == id {
-			m.m[user][i].Count = count
+		if t := &m.m[user][i]; t.ID == id {
+			if count < t.Count || count == math.MaxUint32 {
+				return false, nil
+			}
+			t.Count = count + 1
+			return true, nil
 		}
 	}
-	return nil
+	return false, nil
 }

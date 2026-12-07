@@ -12,10 +12,10 @@ time. Status: **Pass**, **Finding**, **Note** (acceptable, with a reason),
 | Admin console and API | `internal/admin` | yes |
 | File upload and download (XEP-0363) | `internal/upload` | yes |
 | WebSocket (c2s, relay) | `internal/c2s/websocket.go`, `internal/relay/conn.go` | origin check only |
-| Chat UI host, `.well-known` | `internal/chat` | no |
-| XMPP stream parsing, SASL, FAST | `internal/xmlstream`, `internal/c2s`, `internal/fast` | no |
-| Angular apps (admin, chat, widget) | `web/` | no |
-| Storage and SQL | `internal/storage` | no |
+| Chat UI host (headers, framing) | `internal/chat` | yes (second pass) |
+| XMPP stream parsing, SASL, FAST | `internal/xmlstream`, `internal/c2s`, `internal/fast` | yes (second pass) |
+| Angular apps (admin, chat, widget) | `web/` | DOM sinks, redirects, `postMessage`, storage (second pass) |
+| Storage and SQL | `internal/storage` | query construction (second pass) |
 
 ## Results by chapter
 
@@ -101,13 +101,52 @@ time. Status: **Pass**, **Finding**, **Note** (acceptable, with a reason),
   listener, or record a decision that the admin listener is reachable only
   from the management network.
 
+## Second pass (7 December 2026)
+
+### V1 Encoding and sanitisation
+
+- **Pass.** Every SQL statement in `internal/storage` is a constant string with
+  `$n` parameters. No query is built with `Sprintf` or concatenation.
+- **Pass.** The XMPP decoder refuses comments and DTDs, so there are no entities
+  and no XXE (`internal/xmlstream/decoder.go:437,626`). It also limits
+  element size (256 KiB), depth (48) and attributes (64) (`decoder.go:35-41`).
+- **Pass.** The Angular apps use no `innerHTML`, `bypassSecurityTrust*`,
+  `eval` or `new Function`. Message text is rendered through templates
+  (`chat-ui/src/lib/styled-text.ts`), and Angular sanitises bound `href` and
+  `src` values.
+
+### V3 Web frontend (chat client and widget)
+
+- **Pass.** The chat client's CSP has no `unsafe-inline` scripts, and
+  `frame-ancestors` is limited to `web.frame_ancestors`
+  (`internal/chat/chat.go:156-172`).
+- **Pass.** `postMessage` checks the origin and source on both sides: the SSO
+  popup (`chat-state/src/lib/sso.ts:115`) and the widget bridge
+  (`widget/src/bridge.ts:76`). The widget sends events only to its parent's
+  origin, so a page cannot read them by giving another origin.
+- **Pass.** The admin console's `return` redirect accepts only local paths
+  (`internal/admin/auth.go:217`). There is no open redirect.
+
+### V6 Authentication (XMPP)
+
+- **Pass.** No SASL is offered or accepted before TLS
+  (`internal/c2s/session.go:375-399`). SCRAM keys use PBKDF2 with 210,000
+  iterations (`c2s/scram.go:32`). Token proofs are compared in constant time.
+- **Fixed B1 (High).** FAST tokens could be replayed. A count was optional,
+  and a stored count of 0 accepted any count, again and again. With
+  `HT-SHA-256-NONE`, which has no channel binding, the proof is the same every
+  time, so a captured proof would have signed in indefinitely. A count is
+  now required, and the check-and-update is a single SQL statement
+  (`FASTStore.Advance`), so two racing logins cannot both use one count.
+  Migration 0017 moves the stored counts on by one (`TestFASTInvalidate`).
+
 ### Not reviewed yet
 
-V1 (encoding), V2 (business logic), V9-V10 (tokens, OIDC details), V11-V12
-(cryptography and TLS: see `security-compliance.md` §3), V14 (data
-protection), V15 (dependencies and architecture), V16 (logging: see §4),
-V17 (WebRTC, used by the relay). Also the XMPP parser, SASL and FAST, the
-Angular apps and the storage layer.
+V2 (business logic), V9-V10 (tokens, OIDC details), V11-V12 (cryptography
+and TLS: see `security-compliance.md` §3), V14 (data protection), V15
+(dependencies and architecture), V16 (logging: see §4), V17 (WebRTC, used
+by the relay). Also the group chat and PubSub access rules, S2S, and the
+OMEMO library.
 
 ## Findings
 
@@ -127,3 +166,4 @@ All five were fixed on 7 December 2026:
 | A3 | V6 | Low | Break-glass code in a URL |
 | A4 | V6 | Medium | No rate limit on break-glass redemption |
 | A5 | V13 | Medium | `/metrics` without authentication |
+| B1 | V6 | High | FAST token proofs could be replayed |

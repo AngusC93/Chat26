@@ -209,6 +209,17 @@ func TestFASTInvalidate(t *testing.T) {
 		}
 		return r.Local
 	}
+	// The count is required, and an HT-SHA-256-NONE proof (the same every
+	// time) cannot be replayed with the same count (ASVS B1).
+	if got := login(""); got != "failure" {
+		t.Fatalf("no count: %s", got)
+	}
+	if got := login("<fast xmlns='urn:xmpp:fast:0' count='0'/>"); got != "success" {
+		t.Fatalf("first use: %s", got)
+	}
+	if got := login("<fast xmlns='urn:xmpp:fast:0' count='0'/>"); got != "failure" {
+		t.Fatalf("replayed count 0: %s", got)
+	}
 	if got := login("<fast xmlns='urn:xmpp:fast:0' count='1' invalidate='true'/>"); got != "success" {
 		t.Fatal(got)
 	}

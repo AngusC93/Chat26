@@ -294,12 +294,20 @@ func (m *htMech) next(in []byte) ([]byte, bool, error) {
 				continue
 			}
 		}
-		// Replay protection: counts must increase (XEP-0484 §4.2).
-		if r := ss.sasl2; r != nil && r.fastCount != nil {
-			if *r.fastCount <= t.Count && t.Count > 0 {
-				return nil, false, failed("not-authorized", "Token count reused")
-			}
-			ss.srv.FAST.SetCount(ctx, user, t.ID, *r.fastCount)
+		// Replay protection (XEP-0484 §4.2): the count is required and must
+		// increase with every use. Without it an HT-SHA-256-NONE proof is the
+		// same every time, so a captured one could be replayed.
+		r := ss.sasl2
+		if r == nil || r.fastCount == nil {
+			return nil, false, failed("not-authorized", "A token count is required")
+		}
+		ok, err := ss.srv.FAST.Advance(ctx, user, t.ID, *r.fastCount)
+		if err != nil {
+			ss.log.Error("fast token count", "err", err)
+			return nil, false, failed("temporary-auth-failure", "")
+		}
+		if !ok {
+			return nil, false, failed("not-authorized", "Token count reused")
 		}
 		m.user, m.token = local, &t
 		return htHash(value, "Responder", cb), true, nil
