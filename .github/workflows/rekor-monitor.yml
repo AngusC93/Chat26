@@ -1,0 +1,31 @@
+# Watches the Rekor transparency log for signatures made with this
+# repository's identity (ISM-2223). Releases are signed keylessly by
+# ci.yml's release job, so every entry should match a v* tag. Each entry
+# found opens an issue: close it once it matches a release you expected.
+# An entry with no matching tag, or from another workflow or ref, means the
+# signing identity was misused.
+name: rekor-monitor
+
+on:
+  schedule:
+    - cron: '41 * * * *' # hourly, as the monitor recommends
+  workflow_dispatch:
+
+permissions: read-all
+
+jobs:
+  monitor:
+    permissions:
+      contents: read
+      issues: write
+    # Pinned to a commit, like the actions in ci.yml; update deliberately.
+    uses: sigstore/rekor-monitor/.github/workflows/reusable_monitoring.yml@4f3684f06edc8f6623878fcc0e0a6e768d90a9c7 # main, 7 Dec 2026
+    with:
+      file_issue: true
+      artifact_retention_days: 14
+      config: |
+        monitoredValues:
+          certIdentities:
+            - certSubject: (?i)https://github\.com/AngusC93/Chat26/\.github/workflows/.*
+              issuers:
+                - https://token\.actions\.githubusercontent\.com
