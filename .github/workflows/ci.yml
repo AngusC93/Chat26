@@ -2,7 +2,8 @@
 #
 # ISM controls this covers: SAST, DAST, SCA and secret scanning before
 # release (0402, 2030), SBOMs (1730), signed and verifiable artefacts (1797, 2027),
-# and a version-controlled pipeline definition (December 2026). Actions are
+# a version-controlled pipeline definition (2210), and a daily run so that a
+# vulnerability published against unchanged code is found within a day (2202). Actions are
 # pinned to commit SHAs, like the base images in the Dockerfile; update them
 # deliberately, with the tag in the comment.
 name: ci
@@ -12,6 +13,8 @@ on:
     branches: [main]
     tags: ['v*']
   pull_request:
+  schedule:
+    - cron: '17 3 * * *' # daily, 03:17 UTC
 
 permissions:
   contents: read
@@ -31,7 +34,7 @@ jobs:
           GODEBUG: fips140=on
           GOFIPS140: v1.0.0
       - name: Known vulnerabilities (SCA)
-        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
 
   web:
     runs-on: ubuntu-latest

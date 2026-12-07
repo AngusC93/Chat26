@@ -192,7 +192,7 @@ Status: **Met**, **Partial**, **Not met**, **Deployment** (depends on how it is 
 
 | ISM | Requirement (short) | Status | Evidence and remediation |
 |---|---|---|---|
-| 0402 | SAST, DAST and SCA before every release | **Met in the pipeline** | `.github/workflows/ci.yml`: CodeQL (SAST, Go and TypeScript), `govulncheck` and `npm audit` (SCA), and the OWASP ZAP baseline scan of `/chat/` and the admin console against the dev stack (DAST, `make dast`, reviewed exceptions in `.zap/rules.tsv`); releases wait for all of them. ZAP passes locally (0 warnings, 6 Dec 2026) after adding HSTS and `Permissions-Policy` to every HTTPS response. `npm audit` found 0 vulnerabilities locally (6 Dec 2026); `govulncheck` has not been run yet. |
+| 0402 | SAST, DAST and SCA before every release | **Met in the pipeline** | `.github/workflows/ci.yml`: CodeQL (SAST, Go and TypeScript), `govulncheck` and `npm audit` (SCA), and the OWASP ZAP baseline scan of `/chat/` and the admin console against the dev stack (DAST, `make dast`, reviewed exceptions in `.zap/rules.tsv`); releases wait for all of them. ZAP passes locally (0 warnings, 6 Dec 2026) after adding HSTS and `Permissions-Policy` to every HTTPS response. `npm audit` found 0 vulnerabilities locally (6 Dec 2026); `govulncheck` v1.10.0 found none (7 Dec 2026). |
 | 1797, 2027 | Installers and updates are signed or have checksums. Artefacts verified. | **Met in the pipeline** | Release images are signed with cosign (keyless) and pushed by digest. Base images and CI actions are pinned by digest/SHA. Deployers must verify signatures (`cosign verify`). |
 | 2030 | Scan commits for credentials | **Met in the pipeline** | gitleaks over the full history on every change. |
 | 1730, 2054 | SBOM produced and used | **Partial** | SPDX SBOMs of the source and of each release image (attested to the image). Using them (2054) is a process. |
@@ -200,7 +200,42 @@ Status: **Met**, **Partial**, **Not met**, **Deployment** (depends on how it is 
 | 1616, 1755, 1756, 1717 | Vulnerability disclosure programme, policy, and `security.txt` | **Partial** | `/.well-known/security.txt` (RFC 9116) is served once `web.security_contacts` is set (`chat/chat.go`). The programme and policy are organisational. |
 | 1754, 1908, 1909 | Vulnerabilities fixed in a timely way, disclosed, root-caused | **Deployment** | |
 | 2044 | No default credentials | **Met** | There are none. Dev credentials are in `deploy/dev` only. |
-| (Dec 2026) | CI/CD pipeline definitions are version-controlled and reviewed, release-branch changes are independently reviewed, signing operations are logged | **Partial, not checked against the text** | The pipeline is in the repo. Keyless cosign signing is logged in the Rekor transparency log. Branch protection and review are repository settings. |
+| 2210, 2211 | Pipeline definitions are version-controlled, reviewed like code, and protected from change before and during a run | **Partial** | `.github/workflows/ci.yml` is in the repo. Review of changes to it needs branch protection on `main` (2222), and a `CODEOWNERS` entry for `.github/` would require a second reviewer for them. |
+| 2212, 2213 | Runs start only from authorised identities or events; pipelines with secrets, signing keys or deployment access run only on reviewed code | **Partial** | Pull requests run with a read-only token and no secrets (`pull_request`, not `pull_request_target`). Signing and pushing run only on `v*` tags (`release` job). Who may push tags is a repository setting: add a tag ruleset. |
+| 2214, 2215 | Enforced stage order, no unauthorised bypass; emergency bypass authorised, time-limited, logged | **Partial** | `release` needs every check job (`needs:`). Bypass is possible for repository admins and is not logged by the pipeline. Rulesets with required checks and no bypass list close this. |
+| 2216, 2217 | Ephemeral, isolated build environments | **Met** | GitHub-hosted runners: a fresh VM per job, destroyed afterwards. |
+| 2218 | Build environments restricted to the network access each step needs | **Not met** | Jobs have unrestricted egress. An egress allow-list (a hardened runner action or self-hosted runners behind a proxy) is needed. |
+| 2219 | Boundaries between activities at different trust levels | **Met** | Only the `release` job has `packages: write` and `id-token: write`. Other jobs have `contents: read`. |
+| 2220, 2221 | Third-party actions authorised, pinned so content cannot change, re-verified regularly | **Partial** | Every action is pinned to a commit SHA with its tag in a comment, and `govulncheck` to a version. Dependabot raises action updates for review (`.github/dependabot.yml`). Regular re-verification is a process. |
+| 2222 | Changes merged into release or integration branches are reviewed by someone other than the author | **Not met** | Nothing requires review on `main`: a direct push to it was accepted on 7 December 2026. The repository settings were not inspected. Turn on a ruleset requiring a pull request with one approval from someone other than the author. |
+| 2223 | Release signing operations centrally logged and monitored for anomalies | **Partial** | Keyless cosign signing is recorded in the Rekor transparency log. Monitoring it (e.g. a Rekor monitor for this repository's identity) is not in place. |
+| 2224 | A production deployment cannot be authorised only by its initiator or an author of the changes | **Not met** | A tag push releases with no other approval. Put the `release` job in a GitHub environment with required reviewers and "prevent self-review". Deployment itself is outside this repository. |
+| 2225, 2226, 2227 | Least-privilege, short-lived pipeline credentials, given only to the tasks that need them, constrained to approved environments | **Met** | Only the automatic `GITHUB_TOKEN` (per job, expires with it) and the OIDC token for keyless signing. Both are scoped per job by `permissions:`. |
+| 2228 | Stored pipeline secrets rotated every 90 days | **N/A** | No stored secrets. |
+| 2229 | Pipeline logs and artefacts do not disclose secrets | **Met** | GitHub masks the tokens. No step prints credentials. gitleaks scans the source. |
+| 2230 | Third-party artefacts published in the last 24 hours are not imported, except for urgent fixes | **Met for updates** | Dependencies are locked (`go.sum`, `package-lock.json`, action SHAs, image digests) and change only through Dependabot pull requests, whose `cooldown: default-days: 1` keeps out releases published in the last 24 hours (`.github/dependabot.yml`). Dependabot security updates skip the cooldown, which matches the urgent-fix exception. `govulncheck` is pinned. A version a developer adds by hand is not checked. |
+
+### 4.6 Other December 2026 changes
+
+From the "December 2026 changes" list (published 3 December 2026), apart from the CI/CD controls in §4.5.
+
+| ISM | Change | Status | Notes |
+|---|---|---|---|
+| 0988 | Time source: now also covers synchronising several time sources | **Deployment** | Log times are UTC (§4.4). Keep every node, Postgres and the log store on the same time source. |
+| 1989 | Event log retention under AFDA Express: rescinded | **N/A** | This document never relied on it. Retention is set with `mam.retention` and `retention.*`. |
+| 1559 | Minimum MFA password length raised from 6 to 8 characters (up to PROTECTED) | **IdP / directory** | Passwords belong to LDAP and the identity provider. Does not apply at SECRET, which has its own requirement. |
+| 1873 | Phishing-resistant option for online customer services: rescinded in favour of 1874 | **IdP** | Phishing-resistant MFA (e.g. passkeys) is the identity provider's. `required_amr` can require it (§4.2). |
+| 2168, 2169 | AI models in service contracts; AI applications not consenting to training on organisational data | **N/A** | The server and clients use no AI models or services. |
+| 1870, 1871 | Application control for user profiles and temporary folders: rescinded | **N/A** | Host hardening, not this application. |
+| 1807, 2170, 2171 | Daily automated asset discovery from inside and outside, reconciled with asset registers | **Deployment** | |
+| 2172–2200 | Vulnerability management processes, priorities, response timeframes (one hour to two weeks), verification | **Deployment / process** | The project's part: `govulncheck`, `npm audit` and CodeQL run on every change and daily on a schedule (`ci.yml`, 03:17 UTC), so a vulnerability published against unchanged code is found within a day (supports 2202 and 2204). Released images need rebuilding and re-signing within the response timeframes, which needs a documented release procedure. |
+| 1690–1904 (17 controls), 1698–1921 (9 controls) | Earlier patching and scanning controls: rescinded | **N/A** | Replaced by 2172–2203. Not cited in this document. |
+| 2201, 2202, 2203, 2204 | Vulnerability scanning from inside and outside, daily for online services, weekly otherwise, faster when needed | **Deployment** | Scanning running systems is the operator's job. The daily dependency scan above covers the code. |
+| 2205–2208 | Daily automated attack-path analysis | **Deployment** | |
+| 2118, 2209 | Vulnerability assessments and penetration tests before deployment and every six months (now two controls) | **Deployment** | No assessment or test has been done (the ASVS review, ISM-0971, is part of one). |
+| 2231 | DNSSEC-signed authoritative zones | **Deployment** | The XMPP domain's zone, including its SRV records. |
+| 2232, 2233 | Recursive resolvers validate DNSSEC and fail when validation fails | **Deployment** | xmppd uses the system resolver (`s2s/dns.go`, `net.DefaultResolver`) and does not validate DNSSEC itself. Point the host at a validating resolver. At SECRET federation and the relay are off, so xmppd does few external lookups. |
+| Grammatical edits (24 controls) | No change of intent | **N/A** | |
 
 ## 5. Features that cross the security domain
 
@@ -244,11 +279,11 @@ Done on 6 December 2026: FIPS build and mode, approved TLS curves, sealing, SCRA
 - Key management and rotation procedures (ISM-0507).
 - ~~`security.txt`~~ (ISM-1717) and a disclosure policy (ISM-1755).
 - ~~UTC timestamps, data retention settings (ISM-0988).~~
-- Check the December 2026 controls.
+- ~~Check the December 2026 controls~~ (§4.5, §4.6). Repository settings: branch protection with independent review on `main` (ISM-2222, 2210; deferred, to be set up later), a tag ruleset and a release environment with required reviewers (2212, 2224), no bypass (2214). Pipeline: ~~a 24-hour dependency cooldown and a pinned `govulncheck` (2230, 2220), a daily scheduled scan (2202)~~, an egress allow-list (2218), Rekor monitoring (2223).
 
 ## 7. Unverified
 
-- ISM controls added in December 2026.
+- The December 2026 controls were assessed from ASD's change list, not the full catalogue text.
 - Whether Go module v1.26.0 holds a CMVP certificate (the toolchain says it is "in process"; a third party says certificate #5581 was issued).
 - OpenSSL 3.0.2 on the test machine does not know the hybrid ML-KEM groups, so the two hybrid probes returned nothing. Whether the server negotiates X25519MLKEM768 with a client that offers it was not tested. Go's default says it will.
 - Browser-side behaviour was assessed from source only.

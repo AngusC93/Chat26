@@ -1,0 +1,21 @@
+# Dependency updates arrive as pull requests for review. The cooldown keeps
+# out releases published in the last day (ISM-2230). Security updates are not
+# delayed by it, so urgent fixes still come through at once.
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directory: /
+    schedule: { interval: weekly }
+    cooldown: { default-days: 1 }
+  - package-ecosystem: npm
+    directory: /web
+    schedule: { interval: weekly }
+    cooldown: { default-days: 1 }
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+    cooldown: { default-days: 1 }
+  - package-ecosystem: docker
+    directory: /
+    schedule: { interval: weekly }
+    cooldown: { default-days: 1 }
