@@ -6,11 +6,11 @@
 package fast
 
 import (
-	"math"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
+	"math"
 	"slices"
 	"sort"
 	"sync"

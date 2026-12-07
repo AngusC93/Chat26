@@ -1,9 +1,9 @@
 package muc
 
 import (
-	"crypto/subtle"
 	"context"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/xml"
 	"maps"
