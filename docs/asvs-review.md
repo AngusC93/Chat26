@@ -191,13 +191,31 @@ time. Status: **Pass**, **Finding**, **Note** (acceptable, with a reason),
   are tied to one user and destination, and travel in a WebSocket frame,
   never in a URL.
 
+### V8 Authorisation (PEP)
+
+- **Pass.** Only the account itself can publish, retract, create or configure
+  (`internal/c2s/pep.go:442`). Reads, notifications and last items go through
+  one check, `canRead`, which applies blocking and the `open`, `presence`/`roster`
+  and `whitelist` access models (`pep.go:191-204`).
+
+### V14 Data protection (browser)
+
+- **Pass.** FAST tokens and secondary-account passwords sit in IndexedDB,
+  sealed with AES-256-GCM under a non-extractable WebCrypto key, and never
+  sync between devices (`chat-state/src/lib/secrets.ts`). The admin console
+  keeps only the theme in `localStorage`. Single sign-on keeps its PKCE state
+  in `sessionStorage` and the IdP logout URL in `localStorage`, neither of them
+  a credential.
+- **Note.** An XSS in the chat client could still use the sealed values,
+  because the key is usable by script on the page. The strict CSP is what
+  stops that.
+
 ### Not reviewed yet
 
-V2 (business logic: offline storage quotas, archive retention), V11
-(cryptography: see `security-compliance.md` §3), V14 (data protection in
-the browser: what IndexedDB holds), V15 (dependencies: covered by
-`govulncheck`, `npm audit` and Dependabot), PubSub and PEP access models,
-and the OMEMO library.
+V2 business logic in depth (offline and archive quotas are configurable
+limits; not tested for abuse), V11 (cryptography: covered in
+`security-compliance.md` §3), and the OMEMO library (refused at SECRET).
+Level 2 coverage is otherwise complete for the server and web apps.
 
 ## Findings
 
