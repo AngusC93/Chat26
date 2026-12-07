@@ -51,8 +51,8 @@ func (au *auditor) record(ctx context.Context, by Actor, action, target string, 
 		Before: nullRaw(before), After: nullRaw(after)}
 	if err := au.tx.QueryRow(ctx, `
 		INSERT INTO audit_log (actor, actor_name, actor_ip, action, target, before, after) VALUES ($1, $2, $3, $4, $5, $6, $7)
-		RETURNING id, at, hash`,
-		by.Subject, by.Name, ip, action, target, nullJSON(before), nullJSON(after)).Scan(&e.ID, &e.At, &e.Hash); err != nil {
+		RETURNING id, at, hash, coalesce(host, '')`,
+		by.Subject, by.Name, ip, action, target, nullJSON(before), nullJSON(after)).Scan(&e.ID, &e.At, &e.Hash, &e.Host); err != nil {
 		return err
 	}
 	au.pending = append(au.pending, e)

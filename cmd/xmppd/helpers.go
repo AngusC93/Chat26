@@ -56,6 +56,13 @@ func openDB(ctx context.Context, boot *config.Bootstrap) (*pgxpool.Pool, error) 
 		return nil, fmt.Errorf("database dsn: %w", err)
 	}
 	pc.MaxConns = boot.Database.MaxConns
+	// Audit entries record which host wrote them (migration 0016), and
+	// Postgres's own log names it as the application (ISM-0585).
+	host := logHost(boot.Log)
+	pc.ConnConfig.RuntimeParams["xmppd.host"] = host
+	if _, set := pc.ConnConfig.RuntimeParams["application_name"]; !set {
+		pc.ConnConfig.RuntimeParams["application_name"] = "xmppd@" + host
+	}
 	secureDBTLS(pc.ConnConfig)
 	pool, err := pgxpool.NewWithConfig(ctx, pc)
 	if err != nil {
@@ -84,7 +91,7 @@ func secureDBTLS(cc *pgx.ConnConfig) {
 		tighten(f.TLSConfig)
 	}
 	if cc.TLSConfig == nil && !localDBHost(cc.Host) {
-		slog.Warn("the database connection is not encrypted; set sslmode=verify-full in the DSN", "host", cc.Host)
+		slog.Warn("the database connection is not encrypted; set sslmode=verify-full in the DSN", "db_host", cc.Host)
 	}
 }
 
@@ -97,14 +104,31 @@ func localDBHost(host string) bool {
 	return err == nil && ip.IsLoopback()
 }
 
+// logHost names this server in log lines and audit entries (ISM-0585):
+// log.host, or the machine's host name.
+func logHost(l config.LogBootstrap) string {
+	if l.Host != "" {
+		return l.Host
+	}
+	if h, err := os.Hostname(); err == nil {
+		return h
+	}
+	return ""
+}
+
 func newLogger(l config.LogBootstrap) *slog.Logger {
 	var level slog.Level
 	_ = level.UnmarshalText([]byte(l.Level))
 	opts := &slog.HandlerOptions{Level: level, ReplaceAttr: utcTime}
+	var h slog.Handler = slog.NewJSONHandler(os.Stderr, opts)
 	if l.Format == "text" {
-		return slog.New(slog.NewTextHandler(os.Stderr, opts))
+		h = slog.NewTextHandler(os.Stderr, opts)
 	}
-	return slog.New(slog.NewJSONHandler(os.Stderr, opts))
+	lg := slog.New(h)
+	if host := logHost(l); host != "" {
+		lg = lg.With("host", host)
+	}
+	return lg
 }
 
 // uploadBaseURL is file_transfer.public_url, or https://<first domain>:<HTTPS port>.

@@ -18,6 +18,15 @@ Cryptographic Module (`GOFIPS140`, CMVP #5247 for v1.0.0) and run in FIPS
 Start from [xmppd.toml](xmppd.toml): Postgres over verified TLS, the admin
 console on an internal address, MFA required for admins, break-glass off.
 
+## Database logging
+
+Postgres logs its own events: sign-ins, schema, role and privilege changes,
+and failed statements (ISM-1536). Include [postgresql.conf](postgresql.conf)
+in the server's configuration and forward its stderr to the central log
+facility as for xmppd. It does not log ordinary queries, which would copy
+message contents into the log. xmppd connects as `xmppd@<host>`, so each
+line names the xmppd host.
+
 ## Runtime configuration
 
 Set these in the admin console (Configuration) or with
@@ -50,8 +59,9 @@ Set these in the admin console (Configuration) or with
 - **Push notifications** (XEP-0357): users register push services from their
   own clients, and the server has no switch to refuse them. Block outbound
   traffic to push services at the network boundary.
-- **OMEMO**: end-to-end encryption in the web client uses algorithms that are
-  not ASD-approved. It cannot be turned off from the server yet.
 - **Logs**: xmppd writes JSON to stderr, including every audit-log entry.
   [fluent-bit/](fluent-bit/) ships it to Elasticsearch over TLS 1.3, with
-  audit entries in their own index.
+  audit entries in their own index. Every line and audit entry names the
+  xmppd host (`log.host`, default the host name; ISM-0585). Postgres's log
+  (above) needs its own route to the facility: the Fluent Bit config here
+  takes only xmppd's output.

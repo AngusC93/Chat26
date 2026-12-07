@@ -23,6 +23,9 @@ type AuditEntry struct {
 	Before    json.RawMessage // nil when absent
 	After     json.RawMessage
 	Hash      []byte // the hash chain entry (migration 0015)
+	// Host is the xmppd host that wrote the entry (migration 0016); empty
+	// for entries from before it, or written by another program.
+	Host string
 }
 
 // AuditFilter selects audit entries. Zero fields match everything.
@@ -64,7 +67,7 @@ func (s *AuditStore) List(ctx context.Context, f AuditFilter) ([]AuditEntry, err
 		actionExact, actionPrefix = "", f.Action
 	}
 	rows, err := s.pool.Query(ctx, `
-		SELECT id, at, actor, actor_name, actor_ip, action, target, before, after FROM audit_log
+		SELECT id, at, actor, actor_name, actor_ip, action, target, before, after, coalesce(host, '') FROM audit_log
 		WHERE ($1 = 0 OR id < $1)
 		  AND ($2 = '' OR actor = $2)
 		  AND ($3 = '' OR action = $3)
@@ -76,7 +79,7 @@ func (s *AuditStore) List(ctx context.Context, f AuditFilter) ([]AuditEntry, err
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (AuditEntry, error) {
 		var e AuditEntry
 		var ip *netip.Addr
-		err := row.Scan(&e.ID, &e.At, &e.Actor, &e.ActorName, &ip, &e.Action, &e.Target, &e.Before, &e.After)
+		err := row.Scan(&e.ID, &e.At, &e.Actor, &e.ActorName, &ip, &e.Action, &e.Target, &e.Before, &e.After, &e.Host)
 		if ip != nil {
 			e.IP = *ip
 		}

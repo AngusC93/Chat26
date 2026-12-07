@@ -99,6 +99,10 @@ type BreakGlassBootstrap struct {
 type LogBootstrap struct {
 	Level  string `toml:"level"`  // debug, info, warn, error
 	Format string `toml:"format"` // json, text
+	// Host names this server in every log line and audit entry (ISM-0585).
+	// Empty: the machine's host name. Set it where host names are not
+	// stable, e.g. containers.
+	Host string `toml:"host"`
 }
 
 // LoadBootstrap reads, defaults and validates the bootstrap file.

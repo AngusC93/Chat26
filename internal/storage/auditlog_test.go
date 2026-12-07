@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // captureLog points the default logger at a buffer for one test.
@@ -173,5 +174,46 @@ func TestAuditHashChain(t *testing.T) {
 	tamper(`DELETE FROM audit_log WHERE id = ANY($1)`, ids[5:7])
 	if _, bad, _ = audit.Verify(ctx); bad != ids[7] {
 		t.Fatalf("after a removal: first bad = %d, want %d", bad, ids[7])
+	}
+}
+
+// Entries record the host whose connection set xmppd.host (migration 0016);
+// entries without one still verify, and changing the host breaks the chain.
+func TestAuditHost(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	cfg := pool.Config().Copy()
+	cfg.ConnConfig.RuntimeParams["xmppd.host"] = "xmppd-1"
+	named, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(named.Close)
+
+	plain, withHost := NewAuditStore(pool), NewAuditStore(named)
+	if err := plain.Record(ctx, Actor{Subject: "a"}, "test.write", "", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := withHost.Record(ctx, Actor{Subject: "b"}, "test.write", "", nil); err != nil {
+		t.Fatal(err)
+	}
+	es, err := plain.List(ctx, AuditFilter{})
+	if err != nil || len(es) != 2 {
+		t.Fatalf("list = %v %v", es, err)
+	}
+	if es[0].Host != "xmppd-1" || es[1].Host != "" {
+		t.Fatalf("hosts = %q %q", es[0].Host, es[1].Host)
+	}
+	if n, bad, err := plain.Verify(ctx); err != nil || n != 2 || bad != 0 {
+		t.Fatalf("verify = %d %d %v", n, bad, err)
+	}
+	for _, s := range []string{`GRANT UPDATE ON audit_log TO CURRENT_USER`, `ALTER TABLE audit_log DISABLE TRIGGER audit_log_no_update_delete`,
+		`UPDATE audit_log SET host = NULL WHERE id = ` + fmt.Sprint(es[0].ID)} {
+		if _, err := pool.Exec(ctx, s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, bad, _ := plain.Verify(ctx); bad != es[0].ID {
+		t.Fatalf("after clearing the host: first bad = %d, want %d", bad, es[0].ID)
 	}
 }
