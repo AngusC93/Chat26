@@ -63,7 +63,8 @@ type Principal struct {
 	// Bearer is true for API clients with an OIDC access token; false for the
 	// browser UI with a session cookie.
 	Bearer bool
-	token  string // session token, so long-lived streams can re-check it
+	token  string    // session token, so long-lived streams can re-check it
+	expiry time.Time // bearer token expiry, which ends long-lived streams
 }
 
 func (p *Principal) actor() storage.Actor {
@@ -433,8 +434,14 @@ func (s *Server) authenticate(r *http.Request) (*Principal, error) {
 			return nil, &apiError{Status: http.StatusUnauthorized, Title: "Invalid bearer token"}
 		}
 		name, _ := claims["name"].(string)
-		return &Principal{Subject: tok.Subject, Name: cmpOr(name, tok.Subject), Role: s.oidc.roleFrom(claims),
-			IP: clientIP(r), Bearer: true}, nil
+		role := s.oidc.roleFrom(claims)
+		// A token without the sign-in strength the console requires reads
+		// but changes nothing, so machine clients can still monitor.
+		if role > RoleViewer && config.CheckAuthStrength(claims, s.oidc.cfg.RequiredACR, s.oidc.cfg.RequiredAMR) != nil {
+			role = RoleViewer
+		}
+		return &Principal{Subject: tok.Subject, Name: cmpOr(name, tok.Subject), Role: role,
+			IP: clientIP(r), Bearer: true, expiry: tok.Expiry}, nil
 	}
 	c, err := r.Cookie(sessionCookie)
 	if err != nil {
@@ -454,7 +461,7 @@ func (s *Server) authenticate(r *http.Request) (*Principal, error) {
 // stillValid re-checks a cookie session during a long-lived stream.
 func (s *Server) stillValid(ctx context.Context, p *Principal) bool {
 	if p.Bearer {
-		return true // a stream outliving a bearer token is bounded by the token's own lifetime at connect
+		return time.Now().Before(p.expiry)
 	}
 	_, err := s.sessions.Get(ctx, p.token, sessionIdle, false)
 	return err == nil

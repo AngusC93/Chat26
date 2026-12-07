@@ -10,6 +10,7 @@ import (
 
 	"xmppd/internal/config"
 	"xmppd/internal/mam"
+	"xmppd/internal/muc"
 	"xmppd/internal/pep"
 )
 
@@ -36,11 +37,15 @@ func TestSealData(t *testing.T) {
 	ps.PutNode(ctx, u, pep.Node{Name: "n", Access: pep.AccessPresence})
 	ps.PutItem(ctx, u, "n", pep.Item{ID: "i", Payload: []byte("<item>secret four</item>"), Published: time.Now()}, 10)
 	rs.AddPending(ctx, u, "bob@x", []byte("<presence>secret five</presence>"))
+	mu := NewMUCStore(pool)
+	const room = "r@conference.example.com"
+	mu.Save(ctx, muc.Stored{JID: room, Config: muc.Config{Password: "secret seven"}, Subject: "secret eight", Secret: []byte("salt"), Created: time.Now()})
 
 	plaintext := func() []string {
 		var found []string
 		for _, q := range []string{`SELECT stanza FROM mam_messages`, `SELECT stanza FROM offline_messages`,
-			`SELECT convert_from(value, 'UTF8') FROM user_data`, `SELECT payload FROM pep_items`, `SELECT stanza FROM presence_pending`} {
+			`SELECT convert_from(value, 'UTF8') FROM user_data`, `SELECT payload FROM pep_items`, `SELECT stanza FROM presence_pending`,
+			`SELECT config->>'password' FROM muc_rooms`, `SELECT subject FROM muc_rooms`} {
 			var v string
 			if err := pool.QueryRow(ctx, q).Scan(&v); err != nil {
 				t.Fatal(q, err)
@@ -51,7 +56,7 @@ func TestSealData(t *testing.T) {
 		}
 		return found
 	}
-	if len(plaintext()) != 5 {
+	if len(plaintext()) != 7 {
 		t.Fatal("setup")
 	}
 	got, err := SealData(ctx, pool, co)
@@ -59,7 +64,7 @@ func TestSealData(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tb := range sealedTables {
-		if got[tb.name] != 1 {
+		if want := map[bool]int64{true: 2, false: 1}[tb.name == "muc_rooms"]; got[tb.name] != want {
 			t.Fatalf("sealed %v", got)
 		}
 	}
@@ -95,11 +100,40 @@ func TestSealData(t *testing.T) {
 	if p, err := rs.Pending(ctx, u); err != nil || len(p) != 1 || !strings.Contains(string(p[0].Stanza), "secret five") {
 		t.Fatalf("pending: %v %v", p, err)
 	}
+	mu.Cipher = cn
+	if rooms, err := mu.All(ctx); err != nil || len(rooms) != 1 || rooms[0].Config.Password != "secret seven" || rooms[0].Subject != "secret eight" {
+		t.Fatalf("muc: %+v %v", rooms, err)
+	}
 	// New writes through the stores are sealed too.
 	us.Put(ctx, u, "private", "ns y", []byte("<y>secret six</y>"))
 	var raw string
 	pool.QueryRow(ctx, `SELECT convert_from(value, 'UTF8') FROM user_data WHERE key = 'ns y'`).Scan(&raw)
 	if !strings.HasPrefix(raw, cipherPrefix) {
 		t.Fatalf("new write not sealed: %q", raw)
+	}
+}
+
+func TestAdminSessionIDTokenSealed(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	k := filepath.Join(t.TempDir(), "k")
+	os.WriteFile(k, []byte("0123456789abcdef0123456789abcdef"), 0o600)
+	sl, _ := config.LoadSealer(k)
+	c, _ := NewCipher(sl)
+	s := NewAdminSessionStore(pool)
+	s.Cipher = c
+	if err := s.Create(ctx, "tok", AdminSession{Subject: "a", Role: "viewer", IDToken: "eyJ.secret.sig", ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	var raw string
+	pool.QueryRow(ctx, `SELECT id_token FROM admin_sessions`).Scan(&raw)
+	if !strings.HasPrefix(raw, cipherPrefix) {
+		t.Fatalf("id_token stored in plaintext: %q", raw)
+	}
+	if a, err := s.Get(ctx, "tok", time.Hour, false); err != nil || a.IDToken != "eyJ.secret.sig" {
+		t.Fatalf("get: %+v %v", a, err)
+	}
+	if a, err := s.Delete(ctx, "tok"); err != nil || a.IDToken != "eyJ.secret.sig" {
+		t.Fatalf("delete: %+v %v", a, err)
 	}
 }

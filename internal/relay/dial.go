@@ -61,10 +61,28 @@ func nameListed(cfg config.RelayConfig, name string) bool {
 
 var cgnat = netip.MustParsePrefix("100.64.0.0/10")
 
+// tunnelled are IPv6 ranges that carry an IPv4 address (NAT64, 6to4,
+// Teredo), which a translator on the path could turn into a private one.
+var tunnelled = []netip.Prefix{
+	netip.MustParsePrefix("64:ff9b::/96"),
+	netip.MustParsePrefix("64:ff9b:1::/48"),
+	netip.MustParsePrefix("2002::/16"),
+	netip.MustParsePrefix("2001::/32"),
+}
+
 // public reports whether ip may be reached through a host name entry: not
-// loopback, link-local, private, shared (CGNAT), multicast or unspecified.
+// loopback, link-local, private, shared (CGNAT), multicast, unspecified or
+// an IPv6 form of an IPv4 address.
 func public(ip netip.Addr) bool {
-	return ip.IsGlobalUnicast() && !ip.IsPrivate() && !cgnat.Contains(ip)
+	if !ip.IsGlobalUnicast() || ip.IsPrivate() || cgnat.Contains(ip) {
+		return false
+	}
+	for _, p := range tunnelled {
+		if p.Contains(ip) {
+			return false
+		}
+	}
+	return true
 }
 
 // allowed decides whether to dial ip, reached through the given names (the

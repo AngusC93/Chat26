@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -10,7 +11,12 @@ import (
 )
 
 // MUCStore implements muc.Store on Postgres.
-type MUCStore struct{ pool *pgxpool.Pool }
+type MUCStore struct {
+	pool *pgxpool.Pool
+	// Cipher seals the room password and subject (ISM-1080); nil stores
+	// plaintext.
+	Cipher *Cipher
+}
 
 func NewMUCStore(pool *pgxpool.Pool) *MUCStore { return &MUCStore{pool: pool} }
 
@@ -32,6 +38,16 @@ func (s *MUCStore) All(ctx context.Context) ([]muc.Stored, error) {
 		if err := json.Unmarshal(cfg, &r.Config); err != nil {
 			return nil, err
 		}
+		subj, err := s.Cipher.open([]byte(r.Subject), "muc-subject", r.JID)
+		if err != nil {
+			return nil, fmt.Errorf("room %s subject: %w", r.JID, err)
+		}
+		r.Subject = string(subj)
+		pw, err := s.Cipher.open([]byte(r.Config.Password), "muc-password", r.JID)
+		if err != nil {
+			return nil, fmt.Errorf("room %s password: %w", r.JID, err)
+		}
+		r.Config.Password = string(pw)
 		if err := json.Unmarshal(affs, &r.Affiliations); err != nil {
 			return nil, err
 		}
@@ -41,6 +57,10 @@ func (s *MUCStore) All(ctx context.Context) ([]muc.Stored, error) {
 }
 
 func (s *MUCStore) Save(ctx context.Context, r muc.Stored) error {
+	if r.Config.Password != "" {
+		r.Config.Password = string(s.Cipher.Seal([]byte(r.Config.Password), "muc-password", r.JID))
+	}
+	r.Subject = string(s.Cipher.Seal([]byte(r.Subject), "muc-subject", r.JID))
 	cfg, err := json.Marshal(r.Config)
 	if err != nil {
 		return err

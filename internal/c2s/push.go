@@ -32,7 +32,11 @@ type pushState struct {
 	pending map[string][2]string // iq id -> user, key
 }
 
-func pushKey(service jid.JID, node string) string { return service.String() + "\x00" + node }
+func pushKey(service jid.JID, node string) string { return service.String() + pushSep + node }
+
+// pushSep joins service and node. XML cannot carry U+001F, so it cannot occur
+// in either; NUL would, but Postgres text refuses it.
+const pushSep = "\x1f"
 
 // pushIQ handles <enable/> and <disable/> from the account owner.
 func (srv *Server) pushIQ(st *stanza.Stanza, child *xmlstream.Element) {
@@ -80,7 +84,7 @@ func (srv *Server) pushIQ(st *stanza.Stanza, child *xmlstream.Element) {
 			return
 		}
 		for k := range regs {
-			if s, n, _ := strings.Cut(k, "\x00"); s == service.String() && (node == "" || n == node) {
+			if s, n, _ := strings.Cut(k, pushSep); s == service.String() && (node == "" || n == node) {
 				srv.removePush(ctx, user, k)
 			}
 		}
@@ -192,7 +196,7 @@ func (srv *Server) sendPush(user jid.JID, keys []string) {
 		if err != nil || !ok {
 			continue
 		}
-		service, node, _ := strings.Cut(k, "\x00")
+		service, node, _ := strings.Cut(k, pushSep)
 		form := xmlstream.NewElement(nsDataForms, "x", "type", "form").Add(
 			xmlstream.NewElement(nsDataForms, "field", "var", "FORM_TYPE").Add(
 				xmlstream.NewElement(nsDataForms, "value").AddText("urn:xmpp:push:summary")),

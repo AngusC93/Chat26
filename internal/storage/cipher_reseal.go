@@ -14,6 +14,9 @@ type sealedTable struct {
 	keys    []string // primary key columns, in order
 	content string
 	bytea   bool
+	set     string // the SET clause for $1, if not "content = $1"
+	match   string // the WHERE test against $2, if not "content = $2"
+	skip0   bool   // leave empty values alone
 	label   string
 	ad      func(k []string) []string // the associated data after label
 }
@@ -29,6 +32,11 @@ var sealedTables = []sealedTable{
 		ad: func(k []string) []string { return k }},
 	{name: "user_data", keys: []string{"owner", "kind", "key"}, content: "value", bytea: true, label: "user_data",
 		ad: func(k []string) []string { return k }},
+	{name: "muc_rooms", keys: []string{"jid"}, content: "subject", label: "muc-subject",
+		ad: func(k []string) []string { return k }},
+	{name: "muc_rooms", keys: []string{"jid"}, content: "config->>'password'", label: "muc-password",
+		set: "config = jsonb_set(config, '{password}', to_jsonb($1::text))", match: "config->>'password' = $2", skip0: true,
+		ad: func(k []string) []string { return k }},
 }
 
 // SealData seals every row of the user-data tables that is not yet sealed
@@ -40,7 +48,7 @@ func SealData(ctx context.Context, pool *pgxpool.Pool, c *Cipher) (map[string]in
 	out := map[string]int64{}
 	for _, t := range sealedTables {
 		n, err := t.seal(ctx, pool, c)
-		out[t.name] = n
+		out[t.name] += n
 		if err != nil {
 			return out, fmt.Errorf("%s: %w", t.name, err)
 		}
@@ -101,7 +109,7 @@ func (t sealedTable) seal(ctx context.Context, pool *pgxpool.Pool, c *Cipher) (i
 			if err != nil {
 				return changed, fmt.Errorf("row %v: %w", r.keys, err)
 			}
-			if current {
+			if current || (t.skip0 && len(pt) == 0) {
 				continue
 			}
 			var nv, ov any = string(c.Seal(pt, id...)), string(r.val)
@@ -114,8 +122,12 @@ func (t sealedTable) seal(ctx context.Context, pool *pgxpool.Pool, c *Cipher) (i
 				args = append(args, r.keys[i])
 				conds[i] = fmt.Sprintf("%s = $%d", k, i+3)
 			}
-			tag, err := pool.Exec(ctx, fmt.Sprintf("UPDATE %s SET %s = $1 WHERE %s = $2 AND %s",
-				t.name, t.content, t.content, strings.Join(conds, " AND ")), args...)
+			set, match := t.set, t.match
+			if set == "" {
+				set, match = t.content+" = $1", t.content+" = $2"
+			}
+			tag, err := pool.Exec(ctx, fmt.Sprintf("UPDATE %s SET %s WHERE %s AND %s",
+				t.name, set, match, strings.Join(conds, " AND ")), args...)
 			if err != nil {
 				return changed, err
 			}

@@ -83,7 +83,8 @@ type OIDCBootstrap struct {
 	APIAudience string `toml:"api_audience"`
 	// RequiredACR and RequiredAMR are what an admin's sign-in must show the
 	// provider required (ISM-1173): one of the acr values, all amr values.
-	// RequiredACR is also sent as acr_values. Not applied to API tokens.
+	// RequiredACR is also sent as acr_values. An API token without them
+	// is limited to the viewer role.
 	RequiredACR []string `toml:"required_acr"`
 	RequiredAMR []string `toml:"required_amr"`
 }

@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/netip"
@@ -28,7 +29,29 @@ type AdminSession struct {
 
 // AdminSessionStore keeps admin UI sessions. Tokens are stored hashed, so a
 // database leak does not hand out live sessions.
-type AdminSessionStore struct{ pool *pgxpool.Pool }
+type AdminSessionStore struct {
+	pool *pgxpool.Pool
+	// Cipher seals the stored ID token, which carries the user's name and
+	// email (ISM-1080); nil stores plaintext.
+	Cipher *Cipher
+}
+
+func (s *AdminSessionStore) sealID(token, idt string) string {
+	if idt == "" {
+		return ""
+	}
+	return string(s.Cipher.Seal([]byte(idt), "admin-id-token", hex.EncodeToString(hashToken(token))))
+}
+
+// openID returns the ID token, or "" if it cannot be opened: it is only
+// the logout hint.
+func (s *AdminSessionStore) openID(token, v string) string {
+	pt, err := s.Cipher.open([]byte(v), "admin-id-token", hex.EncodeToString(hashToken(token)))
+	if err != nil {
+		return ""
+	}
+	return string(pt)
+}
 
 func NewAdminSessionStore(pool *pgxpool.Pool) *AdminSessionStore {
 	return &AdminSessionStore{pool: pool}
@@ -49,7 +72,7 @@ func (s *AdminSessionStore) Create(ctx context.Context, token string, a AdminSes
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO admin_sessions (token_hash, subject, name, email, role, ip, user_agent, id_token, expires_at)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-			hashToken(token), a.Subject, a.Name, a.Email, a.Role, ip, a.UserAgent, a.IDToken, a.ExpiresAt); err != nil {
+			hashToken(token), a.Subject, a.Name, a.Email, a.Role, ip, a.UserAgent, s.sealID(token, a.IDToken), a.ExpiresAt); err != nil {
 			return err
 		}
 		details, _ := json.Marshal(map[string]string{"role": a.Role, "name": a.Name})
@@ -80,6 +103,7 @@ func (s *AdminSessionStore) Get(ctx context.Context, token string, idle time.Dur
 	if ip != nil {
 		a.IP = *ip
 	}
+	a.IDToken = s.openID(token, a.IDToken)
 	if touch && time.Since(a.LastSeenAt) > time.Minute {
 		_, _ = s.pool.Exec(ctx, `UPDATE admin_sessions SET last_seen_at = now() WHERE token_hash = $1`, hashToken(token))
 	}
@@ -104,6 +128,7 @@ func (s *AdminSessionStore) Delete(ctx context.Context, token string) (*AdminSes
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
+	a.IDToken = s.openID(token, a.IDToken)
 	return &a, err
 }
 

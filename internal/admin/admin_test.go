@@ -670,6 +670,29 @@ func TestAdminBearerTokens(t *testing.T) {
 	}
 }
 
+// With required_acr set, an API token without it may read but not change.
+func TestAdminBearerStrength(t *testing.T) {
+	h := newHarness(t)
+	h.srv.oidc.cfg.RequiredACR = []string{"phr"}
+	c := &http.Client{Transport: h.ts.Client().Transport}
+	weak := h.idp.sign(map[string]any{"sub": "ci-bot", "aud": "xmppd-api", "groups": []string{"admins"}})
+	if r := h.do(c, "GET", "/api/v1/me", "", "Authorization", "Bearer "+weak); r.Status != 200 || r.Body["role"] != "viewer" {
+		t.Fatalf("weak token me = %d %s", r.Status, r.Raw)
+	}
+	if r := h.do(c, "POST", "/api/v1/ldap/test", "", "Authorization", "Bearer "+weak); r.Status != 403 {
+		t.Fatalf("weak token post = %d %s", r.Status, r.Raw)
+	}
+	strong := h.idp.sign(map[string]any{"sub": "ci-bot", "aud": "xmppd-api", "acr": "phr", "groups": []string{"admins"}})
+	if r := h.do(c, "GET", "/api/v1/me", "", "Authorization", "Bearer "+strong); r.Body["role"] != "admin" {
+		t.Fatalf("strong token me = %d %s", r.Status, r.Raw)
+	}
+	// A stream opened with a token ends when the token does.
+	p := &Principal{Bearer: true, expiry: time.Now().Add(-time.Second)}
+	if h.srv.stillValid(context.Background(), p) {
+		t.Fatal("expired bearer still valid")
+	}
+}
+
 func TestAdminLoginCSRF(t *testing.T) {
 	h := newHarness(t)
 	jar, _ := cookiejar.New(nil)

@@ -82,7 +82,7 @@ func run(ctx context.Context, cfgPath, cmd string, args []string) error {
 	}
 
 	switch cmd {
-	case "serve", "migrate", "init", "config", "admin", "audit", "secrets":
+	case "serve", "migrate", "init", "config", "admin", "audit", "secrets", "data":
 	default:
 		return fmt.Errorf("unknown command %q", cmd)
 	}
@@ -172,7 +172,9 @@ func serve(ctx context.Context, boot *config.Bootstrap, pool *pgxpool.Pool, stor
 	srv := c2s.New(holder, cs, authn, roster.Merged{Store: rosterStore, Shared: dir}, slog.Default())
 	srv.UserData, srv.Directory, srv.OfflineStore = userData, dir, offlineStore
 	srv.PEP = pepStore
-	srv.MUC.Store = storage.NewMUCStore(pool)
+	mucStore := storage.NewMUCStore(pool)
+	mucStore.Cipher = dc
+	srv.MUC.Store = mucStore
 	srv.MAM.Store = mamStore
 	if srv.Chat, err = chat.New(holder, chatui.FS()); err != nil {
 		return fmt.Errorf("web chat client: %w", err)
@@ -263,9 +265,11 @@ func serve(ctx context.Context, boot *config.Bootstrap, pool *pgxpool.Pool, stor
 	}, holder, pool, admin.DefaultChecks(pool, authn, cs, holder))
 	go stats.Run(ctx)
 
+	adminSessions := storage.NewAdminSessionStore(pool)
+	adminSessions.Cipher = dc
 	adm, err := admin.New(ctx, admin.Options{
 		Boot: boot, Config: holder, Store: store, Audit: auditStore,
-		Sessions: storage.NewAdminSessionStore(pool), Sealer: sealer, Pool: pool, Certs: cs, LDAP: authn,
+		Sessions: adminSessions, Sealer: sealer, Pool: pool, Certs: cs, LDAP: authn,
 		Directory: syncer, DirectoryData: dir, Rooms: srv.MUC, XMPP: srv, Bans: srv.Bans, Reports: srv.Reports,
 		Federation: fed, Stats: stats, Log: slog.Default(), UI: ui.FS(),
 	})
