@@ -40,6 +40,8 @@ type Service struct {
 	Log    *slog.Logger
 	// BaseURL is the public https://host[:port] files are served from.
 	BaseURL string
+	// Keys encrypts files at rest (ISM-1080); nil writes plaintext.
+	Keys *FileKeys
 
 	key []byte // signs slot URLs; per process, so slots die with a restart (they last minutes)
 
@@ -218,7 +220,21 @@ func (s *Service) put(w http.ResponseWriter, r *http.Request, id, name string) {
 		s.fail(w, err)
 		return
 	}
-	n, err := io.Copy(tmp, io.LimitReader(r.Body, size+1))
+	var n int64
+	final := plainName
+	if s.Keys != nil {
+		final = encName
+		body := io.LimitReader(r.Body, size+1)
+		n, err = s.Keys.encrypt(tmp, body, id, size)
+		if err == nil {
+			// One byte more than the slot means the body was too long.
+			if m, _ := io.ReadFull(body, make([]byte, 1)); m > 0 {
+				n++
+			}
+		}
+	} else {
+		n, err = io.Copy(tmp, io.LimitReader(r.Body, size+1))
+	}
 	if cerr := tmp.Close(); err == nil {
 		err = cerr
 	}
@@ -231,7 +247,7 @@ func (s *Service) put(w http.ResponseWriter, r *http.Request, id, name string) {
 		s.fail(w, err)
 		return
 	}
-	if err := os.Rename(tmp.Name(), filepath.Join(dir, "data")); err != nil {
+	if err := os.Rename(tmp.Name(), filepath.Join(dir, final)); err != nil {
 		os.RemoveAll(dir)
 		s.fail(w, err)
 		return
@@ -258,8 +274,19 @@ func (s *Service) get(w http.ResponseWriter, r *http.Request, id, name string) {
 		http.NotFound(w, r)
 		return
 	}
-	file, err := os.Open(filepath.Join(s.dir(id), "data"))
+	var file io.ReadSeekCloser
+	if s.Keys != nil {
+		file, err = s.Keys.open(filepath.Join(s.dir(id), encName), id, f.Size)
+	} else {
+		err = os.ErrNotExist
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		file, err = os.Open(filepath.Join(s.dir(id), plainName)) // stored before encryption
+	}
 	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			s.Log.Error("upload: opening file", "id", id, "err", err)
+		}
 		http.NotFound(w, r)
 		return
 	}

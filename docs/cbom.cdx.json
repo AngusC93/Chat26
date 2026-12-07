@@ -83,10 +83,16 @@
           },
           {
             "location": "internal/config/types.go"
+          },
+          {
+            "location": "internal/storage/cipher.go"
+          },
+          {
+            "location": "internal/upload/crypt.go"
           }
         ]
       },
-      "description": "TLS 1.3 records; sealing of configuration secrets (NewGCMWithRandomNonce, JSON path as associated data). server (Go Cryptographic Module v1.0.0, CMVP #5247, fips140=on)"
+      "description": "TLS 1.3 records; sealing of configuration secrets (NewGCMWithRandomNonce, JSON path as associated data); users' data at rest: archive, offline messages, user_data, PEP items and pending requests (row identity as associated data), and uploaded files (a random per-file key wrapped under a derived key, 64 KiB chunks with index and last-chunk nonces). server (Go Cryptographic Module v1.0.0, CMVP #5247, fips140=on)"
     },
     {
       "type": "cryptographic-asset",

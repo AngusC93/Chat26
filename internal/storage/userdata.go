@@ -11,7 +11,11 @@ import (
 )
 
 // UserDataStore implements userdata.Store on Postgres.
-type UserDataStore struct{ pool *pgxpool.Pool }
+type UserDataStore struct {
+	pool *pgxpool.Pool
+	// Cipher seals stored content (ISM-1080); nil stores plaintext.
+	Cipher *Cipher
+}
 
 func NewUserDataStore(pool *pgxpool.Pool) *UserDataStore { return &UserDataStore{pool: pool} }
 
@@ -23,10 +27,15 @@ func (s *UserDataStore) Get(ctx context.Context, owner, kind, key string) ([]byt
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, false, nil
 	}
+	if err != nil {
+		return nil, false, err
+	}
+	v, err = s.Cipher.open(v, "user_data", owner, kind, key)
 	return v, err == nil, err
 }
 
 func (s *UserDataStore) Put(ctx context.Context, owner, kind, key string, value []byte) error {
+	value = s.Cipher.Seal(value, "user_data", owner, kind, key)
 	if value == nil {
 		value = []byte{} // bytea NOT NULL
 	}
@@ -54,7 +63,9 @@ func (s *UserDataStore) List(ctx context.Context, owner, kind string) (map[strin
 		if err := rows.Scan(&k, &v); err != nil {
 			return nil, err
 		}
-		out[k] = v
+		if out[k], err = s.Cipher.open(v, "user_data", owner, kind, k); err != nil {
+			return nil, err
+		}
 	}
 	return out, rows.Err()
 }

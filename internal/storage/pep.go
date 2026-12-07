@@ -10,7 +10,11 @@ import (
 )
 
 // PEPStore implements pep.Store on Postgres.
-type PEPStore struct{ pool *pgxpool.Pool }
+type PEPStore struct {
+	pool *pgxpool.Pool
+	// Cipher seals stored content (ISM-1080); nil stores plaintext.
+	Cipher *Cipher
+}
 
 func NewPEPStore(pool *pgxpool.Pool) *PEPStore { return &PEPStore{pool: pool} }
 
@@ -47,7 +51,9 @@ func (s *PEPStore) Load(ctx context.Context, owner string) ([]pep.NodeItems, err
 		if err := rows.Scan(&node, &it.ID, &payload, &it.Published); err != nil {
 			return nil, err
 		}
-		it.Payload = []byte(payload)
+		if it.Payload, err = s.Cipher.open([]byte(payload), "pep", owner, node, it.ID); err != nil {
+			return nil, err
+		}
 		if i, ok := idx[node]; ok {
 			out[i].Items = append(out[i].Items, it)
 		}
@@ -74,7 +80,7 @@ func (s *PEPStore) PutItem(ctx context.Context, owner, node string, it pep.Item,
 			INSERT INTO pep_items (owner, node, id, payload, published) VALUES ($1, $2, $3, $4, $5)
 			ON CONFLICT (owner, node, id) DO UPDATE
 			SET payload = EXCLUDED.payload, published = EXCLUDED.published, seq = nextval(pg_get_serial_sequence('pep_items', 'seq'))`,
-			owner, node, it.ID, string(it.Payload), it.Published)
+			owner, node, it.ID, string(s.Cipher.Seal(it.Payload, "pep", owner, node, it.ID)), it.Published)
 		if err != nil {
 			return err
 		}

@@ -13,7 +13,11 @@ import (
 )
 
 // MAMStore implements mam.Store on Postgres.
-type MAMStore struct{ pool *pgxpool.Pool }
+type MAMStore struct {
+	pool *pgxpool.Pool
+	// Cipher seals stored content (ISM-1080); nil stores plaintext.
+	Cipher *Cipher
+}
 
 func NewMAMStore(pool *pgxpool.Pool) *MAMStore { return &MAMStore{pool: pool} }
 
@@ -27,7 +31,7 @@ func (s *MAMStore) Add(ctx context.Context, es []mam.Entry) error {
 	for _, e := range es {
 		b.Queue(`INSERT INTO mam_messages (archive, id, with_bare, with_full, created_at, stanza)
 			VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING`,
-			e.Archive, e.ID, e.WithBare, e.WithFull, e.At, string(e.Stanza))
+			e.Archive, e.ID, e.WithBare, e.WithFull, e.At, string(s.Cipher.Seal(e.Stanza, "mam", e.Archive, e.ID)))
 	}
 	return s.pool.SendBatch(ctx, b).Close()
 }
@@ -84,7 +88,10 @@ func (s *MAMStore) Query(ctx context.Context, q mam.Query) ([]mam.Entry, bool, e
 		if err := rows.Scan(&e.ID, &e.WithBare, &e.WithFull, &at, &st); err != nil {
 			return nil, false, err
 		}
-		e.At, e.Stanza = at, []byte(st)
+		e.At = at
+		if e.Stanza, err = s.Cipher.open([]byte(st), "mam", e.Archive, e.ID); err != nil {
+			return nil, false, err
+		}
 		out = append(out, e)
 	}
 	if err := rows.Err(); err != nil {
@@ -111,7 +118,10 @@ func (s *MAMStore) Bounds(ctx context.Context, archive string) (*mam.Entry, *mam
 		if err == pgx.ErrNoRows {
 			return nil, nil
 		}
-		e.Stanza = []byte(st)
+		if err != nil {
+			return nil, err
+		}
+		e.Stanza, err = s.Cipher.open([]byte(st), "mam", archive, e.ID)
 		return &e, err
 	}
 	first, err := one("ASC")

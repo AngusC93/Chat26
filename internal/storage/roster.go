@@ -11,7 +11,11 @@ import (
 )
 
 // RosterStore implements roster.Store on Postgres.
-type RosterStore struct{ pool *pgxpool.Pool }
+type RosterStore struct {
+	pool *pgxpool.Pool
+	// Cipher seals stored content (ISM-1080); nil stores plaintext.
+	Cipher *Cipher
+}
 
 func NewRosterStore(pool *pgxpool.Pool) *RosterStore { return &RosterStore{pool: pool} }
 
@@ -70,7 +74,7 @@ func (s *RosterStore) Put(ctx context.Context, owner string, it roster.Item) err
 func (s *RosterStore) AddPending(ctx context.Context, owner, contact string, stanza []byte) error {
 	_, err := s.pool.Exec(ctx, `
 		INSERT INTO presence_pending (owner, contact, stanza) VALUES ($1, $2, $3)
-		ON CONFLICT (owner, contact) DO UPDATE SET stanza = EXCLUDED.stanza, created_at = now()`, owner, contact, string(stanza))
+		ON CONFLICT (owner, contact) DO UPDATE SET stanza = EXCLUDED.stanza, created_at = now()`, owner, contact, string(s.Cipher.Seal(stanza, "pending", owner, contact)))
 	return err
 }
 
@@ -87,8 +91,11 @@ func (s *RosterStore) Pending(ctx context.Context, owner string) ([]roster.Pendi
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (roster.Pending, error) {
 		var p roster.Pending
 		var st string
-		err := r.Scan(&p.Contact, &st)
-		p.Stanza = []byte(st)
+		if err := r.Scan(&p.Contact, &st); err != nil {
+			return p, err
+		}
+		var err error
+		p.Stanza, err = s.Cipher.open([]byte(st), "pending", owner, p.Contact)
 		return p, err
 	})
 }

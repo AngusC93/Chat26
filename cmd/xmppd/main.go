@@ -53,7 +53,7 @@ import (
 func main() {
 	cfgPath := flag.String("config", "/etc/xmppd/xmppd.toml", "bootstrap configuration file")
 	flag.Usage = func() {
-		fmt.Fprintf(os.Stderr, "usage: xmppd [-config FILE] [serve | migrate | init -domain D | config import -f FILE | config export [-redact] |\n\tadmin login -reason TEXT [-role R] | admin versions | admin rollback -to N | audit verify | secrets rotate]\n")
+		fmt.Fprintf(os.Stderr, "usage: xmppd [-config FILE] [serve | migrate | init -domain D | config import -f FILE | config export [-redact] |\n\tadmin login -reason TEXT [-role R] | admin versions | admin rollback -to N | audit verify | secrets rotate | data seal]\n")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
@@ -114,7 +114,9 @@ func run(ctx context.Context, cfgPath, cmd string, args []string) error {
 	case "audit":
 		return auditCmd(ctx, storage.NewAuditStore(pool), args)
 	case "secrets":
-		return secretsCmd(ctx, boot, store, args)
+		return secretsCmd(ctx, boot, pool, store, args)
+	case "data":
+		return dataCmd(ctx, boot, pool, store, args)
 	}
 	return serve(ctx, boot, pool, store)
 }
@@ -151,13 +153,27 @@ func serve(ctx context.Context, boot *config.Bootstrap, pool *pgxpool.Pool, stor
 		}
 	}
 
+	// Users' data is sealed at rest (ISM-1080) under keys derived from the
+	// secrets key; rows and files written before that are still read.
+	dc, err := storage.NewCipher(sealer)
+	if err != nil {
+		return err
+	}
+	fileKeys, err := upload.NewFileKeys(sealer)
+	if err != nil {
+		return err
+	}
+	rosterStore, userData, offlineStore := storage.NewRosterStore(pool), storage.NewUserDataStore(pool), storage.NewOfflineStore(pool)
+	pepStore, mamStore := storage.NewPEPStore(pool), storage.NewMAMStore(pool)
+	rosterStore.Cipher, userData.Cipher, offlineStore.Cipher, pepStore.Cipher, mamStore.Cipher = dc, dc, dc, dc, dc
+
 	authn := &auth.LDAP{Config: holder, Secrets: sealer}
 	dir := &directory.Directory{}
-	srv := c2s.New(holder, cs, authn, roster.Merged{Store: storage.NewRosterStore(pool), Shared: dir}, slog.Default())
-	srv.UserData, srv.Directory, srv.OfflineStore = storage.NewUserDataStore(pool), dir, storage.NewOfflineStore(pool)
-	srv.PEP = storage.NewPEPStore(pool)
+	srv := c2s.New(holder, cs, authn, roster.Merged{Store: rosterStore, Shared: dir}, slog.Default())
+	srv.UserData, srv.Directory, srv.OfflineStore = userData, dir, offlineStore
+	srv.PEP = pepStore
 	srv.MUC.Store = storage.NewMUCStore(pool)
-	srv.MAM.Store = storage.NewMAMStore(pool)
+	srv.MAM.Store = mamStore
 	if srv.Chat, err = chat.New(holder, chatui.FS()); err != nil {
 		return fmt.Errorf("web chat client: %w", err)
 	}
@@ -184,6 +200,7 @@ func serve(ctx context.Context, boot *config.Bootstrap, pool *pgxpool.Pool, stor
 		return fmt.Errorf("loading rooms: %w", err)
 	}
 	srv.Upload = upload.New(holder, storage.NewUploadStore(pool), uploadBaseURL(holder), slog.Default().With("component", "upload"))
+	srv.Upload.Keys = fileKeys
 	syncer := &directory.Syncer{Dir: dir, Source: authn, Config: holder, Log: slog.Default().With("component", "directory"),
 		OnChange: func(ch directory.Changes) {
 			for _, l := range ch.Removed {

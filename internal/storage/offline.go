@@ -10,7 +10,11 @@ import (
 )
 
 // OfflineStore implements offline.Store on Postgres.
-type OfflineStore struct{ pool *pgxpool.Pool }
+type OfflineStore struct {
+	pool *pgxpool.Pool
+	// Cipher seals stored content (ISM-1080); nil stores plaintext.
+	Cipher *Cipher
+}
 
 func NewOfflineStore(pool *pgxpool.Pool) *OfflineStore { return &OfflineStore{pool: pool} }
 
@@ -21,7 +25,7 @@ func (s *OfflineStore) Add(ctx context.Context, owner string, stanza []byte, max
 	// the limit by a message or two, which is harmless.
 	tag, err := s.pool.Exec(ctx, `
 		INSERT INTO offline_messages (owner, stanza)
-		SELECT $1, $2 WHERE (SELECT count(*) FROM offline_messages WHERE owner = $1) < $3`, owner, string(stanza), max)
+		SELECT $1, $2 WHERE (SELECT count(*) FROM offline_messages WHERE owner = $1) < $3`, owner, string(s.Cipher.Seal(stanza, "offline", owner)), max)
 	if err != nil {
 		return false, err
 	}
@@ -41,7 +45,9 @@ func (s *OfflineStore) List(ctx context.Context, owner string) ([]offline.Messag
 		if err := rows.Scan(&m.ID, &st); err != nil {
 			return nil, err
 		}
-		m.Stanza = []byte(st)
+		if m.Stanza, err = s.Cipher.open([]byte(st), "offline", owner); err != nil {
+			return nil, err
+		}
 		out = append(out, m)
 	}
 	return out, rows.Err()
