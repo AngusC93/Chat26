@@ -78,6 +78,9 @@ const ACTIONS: Record<string, { label: string; icon: string }> = {
                 on <code>{{ e.target }}</code>
               }
               · subject <code>{{ e.actor }}</code>
+              @if (e.host) {
+                · recorded by <code>{{ e.host }}</code>
+              }
             </p>
             @if (e.changes) {
               <adm-changes-table [changes]="e.changes" [schema]="schema()" />

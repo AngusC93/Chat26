@@ -51,3 +51,4 @@ enabled = false
 [log]
 level  = "info"   # debug | info | warn | error
 format = "json"   # json | text
+# host = ""       # this server's name in log lines and audit entries; default: the host name

@@ -826,6 +826,7 @@ components:
         actor: { type: string }
         actor_name: { type: string }
         ip: { type: string }
+        host: { type: string, description: "The xmppd host that wrote the entry. Absent for entries from before version 0016 of the schema." }
         action: { type: string, description: "e.g. config.update, config.rollback, admin.login, admin.login_denied, certificates.reload" }
         target: { type: string }
         changes:

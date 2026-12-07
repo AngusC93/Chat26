@@ -64,6 +64,8 @@ export interface AuditEntry {
   actor: string;
   actor_name: string;
   ip?: string;
+  /** The xmppd host that wrote the entry. */
+  host?: string;
   action: string;
   target: string;
   changes?: Change[];

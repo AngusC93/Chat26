@@ -266,6 +266,7 @@ type auditEntry struct {
 	Actor     string          `json:"actor"`
 	ActorName string          `json:"actor_name"`
 	IP        string          `json:"ip,omitempty"`
+	Host      string          `json:"host,omitempty"` // the xmppd host that wrote it
 	Action    string          `json:"action"`
 	Target    string          `json:"target"`
 	Changes   []config.Change `json:"changes,omitempty"` // configuration actions
@@ -286,7 +287,7 @@ func (s *Server) listAudit(w http.ResponseWriter, r *http.Request, p *Principal)
 		Entries []auditEntry `json:"entries"`
 	}{Entries: []auditEntry{}}
 	for _, e := range es {
-		ae := auditEntry{ID: e.ID, At: e.At, Actor: e.Actor, ActorName: cmpOr(e.ActorName, e.Actor), Action: e.Action, Target: e.Target}
+		ae := auditEntry{ID: e.ID, At: e.At, Actor: e.Actor, ActorName: cmpOr(e.ActorName, e.Actor), Action: e.Action, Target: e.Target, Host: e.Host}
 		if e.IP.IsValid() {
 			ae.IP = e.IP.String()
 		}
