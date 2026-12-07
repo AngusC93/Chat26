@@ -287,7 +287,12 @@ func (m *htMech) next(in []byte) ([]byte, bool, error) {
 		}
 		value := fast.Value(ss.srv.FASTKey, t)
 		if !hmac.Equal(proof, htHash(value, "Initiator", cb)) {
-			continue
+			if ss.srv.FASTPrevKey == nil {
+				continue
+			}
+			if value = fast.Value(ss.srv.FASTPrevKey, t); !hmac.Equal(proof, htHash(value, "Initiator", cb)) {
+				continue
+			}
 		}
 		// Replay protection: counts must increase (XEP-0484 §4.2).
 		if r := ss.sasl2; r != nil && r.fastCount != nil {

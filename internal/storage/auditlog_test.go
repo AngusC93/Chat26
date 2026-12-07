@@ -217,3 +217,45 @@ func TestAuditHost(t *testing.T) {
 		t.Fatalf("after clearing the host: first bad = %d, want %d", bad, es[0].ID)
 	}
 }
+
+// Migration 0016 run by xmppd (whose connections set xmppd.host) leaves
+// earlier entries without a host, so the chain they were hashed in holds.
+func TestAuditHostMigration(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	// testPool migrated everything: start this schema again from scratch.
+	schema := pool.Config().ConnConfig.RuntimeParams["search_path"]
+	if _, err := pool.Exec(ctx, `DROP SCHEMA `+schema+` CASCADE; CREATE SCHEMA `+schema); err != nil {
+		t.Fatal(err)
+	}
+	cfg := pool.Config().Copy()
+	cfg.ConnConfig.RuntimeParams["xmppd.host"] = "xmppd-1"
+	named, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(named.Close)
+	if _, err := migrateUpTo(ctx, named, 15); err != nil {
+		t.Fatal(err)
+	}
+	// As the code of the time wrote them (no host column yet).
+	for i := range 3 {
+		if _, err := named.Exec(ctx, `INSERT INTO audit_log (actor, action) VALUES ($1, 'test.write')`, fmt.Sprint("before-", i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	audit := NewAuditStore(named)
+	if _, err := Migrate(ctx, named); err != nil {
+		t.Fatal(err)
+	}
+	if err := audit.Record(ctx, Actor{Subject: "after"}, "test.write", "", nil); err != nil {
+		t.Fatal(err)
+	}
+	if n, bad, err := audit.Verify(ctx); err != nil || n != 4 || bad != 0 {
+		t.Fatalf("verify = %d %d %v", n, bad, err)
+	}
+	es, _ := audit.List(ctx, AuditFilter{})
+	if len(es) != 4 || es[0].Host != "xmppd-1" || es[3].Host != "" {
+		t.Fatalf("hosts: %+v", es)
+	}
+}

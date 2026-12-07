@@ -247,3 +247,37 @@ func TestRefuseOMEMO(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// With refuse_omemo, OMEMO-encrypted messages are refused with
+// policy-violation and not delivered, so a client holding keys fetched
+// earlier cannot use them; other messages are unaffected.
+func TestRefuseOMEMOMessages(t *testing.T) {
+	e := newEnv(t)
+	alice := e.connect(t, e.opts("alice", "alice-pw", "a"))
+	bob := e.connect(t, e.opts("bob", "bob-pw", "b"))
+	if err := bob.Online(); err != nil {
+		t.Fatal(err)
+	}
+	encrypted := func(id, ns string) string {
+		return `<message type='chat' id='` + id + `' to='bob@example.com'><encrypted xmlns='` + ns + `'><header sid='1'/><payload>AAAA</payload></encrypted><body>marker-` + id + `</body></message>`
+	}
+	// Off: delivered.
+	alice.Send(encrypted("e0", "eu.siacs.conversations.axolotl"))
+	expect(t, bob, "encrypted message while allowed", bodyIs("marker-e0"))
+
+	setConfig(t, e, func(r *config.Runtime) { r.ChatClient.RefuseOMEMO = true })
+	for id, ns := range map[string]string{"e1": "eu.siacs.conversations.axolotl", "e2": "urn:xmpp:omemo:2"} {
+		alice.Send(encrypted(id, ns))
+		r := expect(t, alice, "refusal of "+id, func(e *xmlstream.Element) bool { return e.Local == "message" && e.Attr("id") == id })
+		if r.Attr("type") != "error" || !strings.Contains(r.String(), "policy-violation") {
+			t.Fatalf("%s: %v", id, r)
+		}
+	}
+	// A plain message naming the namespace in its text still goes through,
+	// and nothing refused reached bob before it.
+	say(t, alice, "bob@example.com", "about eu.siacs.conversations.axolotl")
+	m := expect(t, bob, "plain message", func(e *xmlstream.Element) bool { return e.Local == "message" })
+	if b := m.Child(xmlstream.NSClient, "body"); b == nil || b.Text() != "about eu.siacs.conversations.axolotl" {
+		t.Fatalf("bob got %v", m)
+	}
+}

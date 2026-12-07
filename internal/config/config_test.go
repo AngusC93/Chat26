@@ -473,3 +473,51 @@ func TestSealerOpensEarlierFormat(t *testing.T) {
 		t.Fatal("opened for another field")
 	}
 }
+
+// During a key rotation values sealed under either key open, new values use
+// the current key, and ResealSecrets moves the rest to it.
+func TestSealerRotation(t *testing.T) {
+	dir := t.TempDir()
+	oldKey, newKey := filepath.Join(dir, "old"), filepath.Join(dir, "new")
+	os.WriteFile(oldKey, []byte("0123456789abcdef0123456789abcdef"), 0o600)
+	os.WriteFile(newKey, []byte("fedcba9876543210fedcba9876543210"), 0o600)
+	old, err := LoadSealer(oldKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := Defaults("example.com")
+	if r.LDAP.BindPassword, err = old.Seal("bind-pw", "ldap.bind_password"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadSealers(SecretsBootstrap{KeyFile: oldKey, PreviousKeyFile: oldKey}); err == nil {
+		t.Fatal("same key accepted as previous")
+	}
+	both, err := LoadSealers(SecretsBootstrap{KeyFile: newKey, PreviousKeyFile: oldKey})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pt, err := both.Open(r.LDAP.BindPassword, "ldap.bind_password"); err != nil || pt != "bind-pw" {
+		t.Fatalf("open under the previous key = %q, %v", pt, err)
+	}
+	before := r.LDAP.BindPassword.Enc
+	changed, err := r.ResealSecrets(both)
+	if err != nil || len(changed) != 1 || changed[before] != r.LDAP.BindPassword.Enc {
+		t.Fatalf("reseal = %v, %v", changed, err)
+	}
+	only, _ := LoadSealers(SecretsBootstrap{KeyFile: newKey})
+	if pt, err := only.Open(r.LDAP.BindPassword, "ldap.bind_password"); err != nil || pt != "bind-pw" {
+		t.Fatalf("open under the new key alone = %q, %v", pt, err)
+	}
+	if _, err := old.Open(r.LDAP.BindPassword, "ldap.bind_password"); err == nil {
+		t.Fatal("re-sealed value still opens with the old key")
+	}
+	if changed, err := r.ResealSecrets(both); err != nil || len(changed) != 0 {
+		t.Fatalf("second reseal = %v, %v", changed, err)
+	}
+	// A value neither key opens is reported, not skipped.
+	other, _ := NewSealer([]byte("ffffffffffffffffffffffffffffffff"))
+	r.LDAP.BindPassword, _ = other.Seal("x", "ldap.bind_password")
+	if _, err := r.ResealSecrets(both); err == nil {
+		t.Fatal("unopenable secret not reported")
+	}
+}

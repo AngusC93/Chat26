@@ -78,7 +78,7 @@ func configCmd(ctx context.Context, boot *config.Bootstrap, store *storage.Confi
 		if err := dec.Decode(&rt); err != nil {
 			return fmt.Errorf("%s: %w", *file, err)
 		}
-		sealer, err := config.LoadSealer(boot.Secrets.KeyFile)
+		sealer, err := config.LoadSealers(boot.Secrets)
 		if err != nil {
 			return err
 		}

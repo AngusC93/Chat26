@@ -1,6 +1,7 @@
 package c2s_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/pbkdf2"
@@ -353,5 +354,31 @@ func TestSCRAMCache(t *testing.T) {
 	e.srv.Removed("alice")
 	if scramSASL2(t, open(t, e, "alice"), "SCRAM-SHA-256", newClient("alice-pw")) {
 		t.Fatal("SCRAM keys survived removal")
+	}
+}
+
+// After a secrets key rotation, tokens made with the previous key still
+// sign in while it is kept (FASTPrevKey), and stop once it is removed.
+func TestFASTKeyRotation(t *testing.T) {
+	e := newEnv(t)
+	r, _ := open(t, e, "alice").Authenticate2("PLAIN", plainIR("alice", "alice-pw"), agent+"<request-token xmlns='urn:xmpp:fast:0' mechanism='HT-SHA-256-NONE'/>")
+	token := r.Child(nsFAST, "token").Attr("token")
+	count := 0
+	login := func() string {
+		count++
+		r, err := open(t, e, "alice").Authenticate2("HT-SHA-256-NONE", append([]byte("alice\x00"), htProof(token, "Initiator", nil)...),
+			agent+fmt.Sprintf("<fast xmlns='urn:xmpp:fast:0' count='%d'/>", count))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r.Local
+	}
+	e.srv.FASTPrevKey, e.srv.FASTKey = e.srv.FASTKey, bytes.Repeat([]byte{7}, 32)
+	if got := login(); got != "success" {
+		t.Fatalf("token from the previous key during rotation: %s", got)
+	}
+	e.srv.FASTPrevKey = nil
+	if got := login(); got != "failure" {
+		t.Fatalf("token from the removed key: %s", got)
 	}
 }

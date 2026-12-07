@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/netip"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -258,4 +259,74 @@ func nullJSON(b []byte) any {
 		return nil
 	}
 	return b
+}
+
+// ResealResult says what Reseal changed.
+type ResealResult struct {
+	Versions int `json:"versions"` // versions checked
+	Changed  int `json:"changed"`  // versions with a secret sealed again
+	Secrets  int `json:"secrets"`  // secrets sealed again
+}
+
+// Reseal seals every secret in every stored version under the sealer's
+// current key, after a key rotation (ISM-0507). Only the ciphertext strings
+// in each stored document change, so history is otherwise kept as written.
+// It runs in one transaction, holding the lock configuration writes take,
+// with an audit entry; running it again changes nothing. Audit entries keep
+// the ciphertext they recorded, which the old key alone opens.
+func (s *ConfigStore) Reseal(ctx context.Context, sealer *config.Sealer, by Actor) (ResealResult, error) {
+	var res ResealResult
+	err := auditedTx(ctx, s.pool, func(tx pgx.Tx, au *auditor) error {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, migrationLock+1); err != nil {
+			return err
+		}
+		rows, err := tx.Query(ctx, `SELECT id, doc::text FROM config_versions ORDER BY id FOR UPDATE`)
+		if err != nil {
+			return err
+		}
+		type version struct {
+			id  int64
+			doc string
+		}
+		vs, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (version, error) {
+			var v version
+			return v, row.Scan(&v.id, &v.doc)
+		})
+		if err != nil {
+			return err
+		}
+		res.Versions = len(vs)
+		for _, v := range vs {
+			r, err := decode([]byte(v.doc))
+			if err != nil {
+				return fmt.Errorf("version %d: %w", v.id, err)
+			}
+			changed, err := r.ResealSecrets(sealer)
+			if err != nil {
+				return fmt.Errorf("version %d: %w", v.id, err)
+			}
+			if len(changed) == 0 {
+				continue
+			}
+			doc := v.doc
+			for old, enc := range changed {
+				q := `"` + old + `"`
+				if strings.Count(doc, q) != 1 {
+					return fmt.Errorf("version %d: a sealed value is not unique in the stored document", v.id)
+				}
+				doc = strings.Replace(doc, q, `"`+enc+`"`, 1)
+			}
+			if _, err := tx.Exec(ctx, `UPDATE config_versions SET doc = $2::jsonb WHERE id = $1`, v.id, doc); err != nil {
+				return err
+			}
+			res.Changed++
+			res.Secrets += len(changed)
+		}
+		after, err := json.Marshal(res)
+		if err != nil {
+			return err
+		}
+		return au.record(ctx, by, "secrets.rotate", "config", nil, after)
+	})
+	return res, err
 }

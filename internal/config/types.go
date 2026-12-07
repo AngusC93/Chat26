@@ -55,11 +55,17 @@ type Secret struct {
 // IsSet reports whether a value is stored.
 func (s Secret) IsSet() bool { return s.Enc != "" }
 
-// Sealer encrypts and decrypts Secrets with the bootstrap key.
+// Sealer encrypts and decrypts Secrets with the bootstrap key. During a key
+// rotation it also holds the previous key: values sealed under it still
+// open, and new values are sealed under the current key (ISM-0507).
 type Sealer struct {
 	aead   cipher.AEAD
 	derive []byte
+	prev   *Sealer
 }
+
+// Previous is the key being rotated out, or nil.
+func (s *Sealer) Previous() *Sealer { return s.prev }
 
 // Derive returns a 32-byte key for one purpose (label), derived from the
 // bootstrap key, so other features need no key files of their own.
@@ -89,6 +95,23 @@ func NewSealer(key []byte) (*Sealer, error) {
 	return &Sealer{aead: aead, derive: d[:]}, nil
 }
 
+// LoadSealers reads the secrets key and, during a rotation, the previous key.
+func LoadSealers(b SecretsBootstrap) (*Sealer, error) {
+	s, err := LoadSealer(b.KeyFile)
+	if err != nil {
+		return nil, err
+	}
+	if b.PreviousKeyFile != "" {
+		if s.prev, err = LoadSealer(b.PreviousKeyFile); err != nil {
+			return nil, fmt.Errorf("previous key: %w", err)
+		}
+		if hmac.Equal(s.derive, s.prev.derive) {
+			return nil, errors.New("secrets.previous_key_file holds the same key as key_file")
+		}
+	}
+	return s, nil
+}
+
 // LoadSealer reads the key file: either 32 raw bytes or their base64 encoding.
 func LoadSealer(path string) (*Sealer, error) {
 	s, err := ReadSecretFile(path)
@@ -115,20 +138,56 @@ func (s *Sealer) Seal(plaintext, field string) (Secret, error) {
 // ErrSecretUnset is returned by Open for an empty Secret.
 var ErrSecretUnset = errors.New("secret not set")
 
-// Open decrypts a Secret sealed for field.
+// Open decrypts a Secret sealed for field, under the current key or, during
+// a rotation, the previous one.
 func (s *Sealer) Open(sec Secret, field string) (string, error) {
+	pt, _, err := s.open(sec, field)
+	return pt, err
+}
+
+// open also reports whether the value was sealed under the current key.
+func (s *Sealer) open(sec Secret, field string) (string, bool, error) {
 	if !sec.IsSet() {
-		return "", ErrSecretUnset
+		return "", false, ErrSecretUnset
 	}
 	raw, err := base64.StdEncoding.DecodeString(sec.Enc)
 	if err != nil {
-		return "", fmt.Errorf("secret %s: %w", field, err)
+		return "", false, fmt.Errorf("secret %s: %w", field, err)
 	}
-	pt, err := s.aead.Open(nil, nil, raw, []byte(field))
-	if err != nil {
-		return "", fmt.Errorf("secret %s: decryption failed (wrong key or tampered)", field)
+	if pt, err := s.aead.Open(nil, nil, raw, []byte(field)); err == nil {
+		return string(pt), true, nil
 	}
-	return string(pt), nil
+	if s.prev != nil {
+		if pt, err := s.prev.aead.Open(nil, nil, raw, []byte(field)); err == nil {
+			return string(pt), false, nil
+		}
+	}
+	return "", false, fmt.Errorf("secret %s: decryption failed (wrong key or tampered)", field)
+}
+
+// ResealSecrets seals every secret in r that is not yet under the current
+// key again under it. It returns each changed ciphertext (Secret.Enc), old
+// to new, so a stored document can be updated without re-encoding it. A
+// secret neither key opens is an error, and r is then left partly changed.
+func (r *Runtime) ResealSecrets(s *Sealer) (map[string]string, error) {
+	changed := map[string]string{}
+	var err error
+	walkSecrets(reflect.ValueOf(r).Elem(), "", func(path string, sec *Secret) {
+		if err != nil || !sec.IsSet() {
+			return
+		}
+		pt, current, oerr := s.open(*sec, path)
+		switch {
+		case oerr != nil:
+			err = oerr
+		case !current:
+			old := sec.Enc
+			if *sec, err = s.Seal(pt, path); err == nil {
+				changed[old] = sec.Enc
+			}
+		}
+	})
+	return changed, err
 }
 
 // ResolveSecrets turns API input forms into stored values: {"plain"} is
