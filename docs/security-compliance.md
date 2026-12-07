@@ -26,11 +26,11 @@ This is a technical assessment of the code and its default configuration. It is 
 | Area | Status |
 |---|---|
 | TLS on the server | **Met.** TLS 1.3 only, AES-GCM only, NIST curves only (FIPS mode, §4.1). |
-| Approved algorithms (AACA) | **Server: mostly met.** SHA-1 remains only as an XMPP protocol identifier (caps, avatars) and in the XEP-0114 component handshake. **OMEMO: not met.** |
+| Approved algorithms (AACA) | **Server: mostly met.** SHA-1 remains only as an XMPP protocol identifier (caps, avatars) and in the XEP-0114 component handshake. **OMEMO: not met, and refused when `chat_client.refuse_omemo` is on.** |
 | FIPS 140-3 | **Enabled.** Builds use the validated module (v1.0.0, CMVP #5247) and run with `fips140=on` (§3). |
 | Multi-factor authentication | **Met when configured.** `chat_client.refuse_passwords` closes the password bypass; `required_acr` / `required_amr` check the IdP's MFA (§4.2). |
-| Session and account controls | **Partial.** No account lockout, no idle lock in the clients, no pre-logon banner. Token lifetime is configurable. |
-| Event logging | **Mostly met.** Failed logins and audit entries logged, UTC times, forwarded to Elasticsearch by Fluent Bit. The `audit_log` table has no integrity protection of its own. |
+| Session and account controls | **Met when configured.** Account lockout (ISM-1403), idle sign-out in the web client and widget (ISM-0428), a sign-in banner (ISM-0408), and a configurable token lifetime. |
+| Event logging | **Mostly met.** Failed logins and audit entries logged, UTC times, forwarded to Elasticsearch by Fluent Bit. The `audit_log` table is append-only and hash-chained (ISM-1815). |
 | Web application controls | **Met.** Cookies, CSP, HSTS and `X-Frame-Options`. |
 | Software development and supply chain | **Mostly met in the pipeline.** CI with SCA, SAST, DAST, secret scanning, SBOM and CBOM, and signed images; base images pinned by digest. Needs the pipeline to run and a disclosure policy (§4.5). |
 | Data at rest | **Mostly not met.** Only two config fields are encrypted by the application. Everything else relies on the platform. |
@@ -38,7 +38,7 @@ This is a technical assessment of the code and its default configuration. It is 
 **Three findings that decide whether this can run at SECRET**
 
 1. **Federation, relay and external push cross the security domain.** At SECRET they must be off or behind an approved cross-domain solution. The same goes for the widget on third-party origins. See §5.
-2. **OMEMO is not ASD-compliant.** It is built on X25519, XEdDSA, AES-CBC with a truncated HMAC, in JavaScript that is not FIPS-validated. ISM-0471 and ISM-0481 allow only approved algorithms and protocols. OMEMO should be disabled at SECRET, or replaced with a profile built on approved algorithms. Transport protection (TLS 1.3 with approved settings, plus HACE between sites) is what the ISM actually asks for.
+2. **OMEMO is not ASD-compliant.** It is built on X25519, XEdDSA, AES-CBC with a truncated HMAC, in JavaScript that is not FIPS-validated. ISM-0471 and ISM-0481 allow only approved algorithms and protocols. OMEMO should be disabled at SECRET, or replaced with a profile built on approved algorithms. `chat_client.refuse_omemo` disables it in the server for every client: OMEMO key nodes cannot be published or fetched, are left out of disco and are not sent as last items (`c2s/pep.go`, `TestRefuseOMEMO`), so no session can start. The web client and widget then hide encryption. Transport protection (TLS 1.3 with approved settings, plus HACE between sites) is what the ISM actually asks for.
 3. **FIPS mode is on.** The server builds on the validated module and runs in `fips140=on` mode (§3). The client side (OMEMO, browser crypto) is unchanged.
 
 ## 3. FIPS 140-3
@@ -107,7 +107,7 @@ This is a technical assessment of the code and its default configuration. It is 
 
 In order. Items 1 to 3 give a server that runs in `fips140=on` mode on the validated module.
 
-Items 1, 2, 3 and 6 are done (6 December 2026); 4 and 5 are deployment and documentation; 7 is open.
+Items 1, 2, 3 and 6 are done (6 December 2026), and 7 on 7 December 2026; 4 and 5 are deployment and documentation.
 
 1. **Build on the validated module.** Set `GOFIPS140=v1.26.0` (or the version you are certified for) in the `Dockerfile` and the `Makefile`, and add `//go:debug fips140=on` to `cmd/xmppd`. Record the module and certificate number in the release notes.
 2. **Secrets sealing.** `config/types.go:82`: switch to `cipher.NewGCMWithRandomNonce` and derive keys with `crypto/hkdf` using SHA-384. This changes the stored format, so re-seal existing values on the next config write.
@@ -115,7 +115,7 @@ Items 1, 2, 3 and 6 are done (6 December 2026); 4 and 5 are deployment and docum
 4. **Component handshake.** XEP-0114 requires SHA-1. At SECRET, disable the `components` listener.
 5. **Protocol-identifier SHA-1** (caps, avatar, PEP). Not a security use, so it stays. Run in `on` mode, not `only`, and say so in this document. Moving to `only` would need the protocol to change.
 6. **Database.** Use `sslmode=verify-full` and set a TLS 1.3 minimum in code (`helpers.go:45-55`). Today pgx's own defaults apply.
-7. **Clients.** Seal the `xmppd-chat` secrets store (FAST tokens and secondary-account passwords are unencrypted in IndexedDB, `secrets.ts`) the same way the OMEMO store is sealed. Disable OMEMO at SECRET (§4.1). Browser FIPS status can only be claimed for browsers run in a validated mode.
+7. **Clients.** Done: the `xmppd-chat` secrets store (FAST tokens, secondary-account passwords) is sealed like the OMEMO store, with AES-256-GCM under a non-extractable WebCrypto key and the record name as associated data (`secrets.ts`). Values stored unsealed by earlier versions are re-sealed when first read. OMEMO is refused at SECRET with `chat_client.refuse_omemo` (§4.1). Browser FIPS status can only be claimed for browsers run in a validated mode.
 
 Not done and not planned here: validating the Go build in a particular environment (operational environment testing is a CMVP matter for the module vendor), and the browser crypto.
 
@@ -127,7 +127,7 @@ Status: **Met**, **Partial**, **Not met**, **Deployment** (depends on how it is 
 
 | ISM | Requirement (short) | Status | Evidence and remediation |
 |---|---|---|---|
-| 0471, 0481, 0469 | Only AACAs and AACPs are used by applications and libraries, and for data in transit | **Server: Partial. Client: Not met** | Server: TLS and SCRAM are approved-only now. SHA-1 remains as a protocol identifier and in XEP-0114 (do not configure components). Client: OMEMO's X25519, XEdDSA and AES-CBC. |
+| 0471, 0481, 0469 | Only AACAs and AACPs are used by applications and libraries, and for data in transit | **Server: Partial. Client: Not met** | Server: TLS and SCRAM are approved-only now. SHA-1 remains as a protocol identifier and in XEP-0114 (do not configure components). Client: OMEMO's X25519, XEdDSA and AES-CBC. Met at SECRET when `chat_client.refuse_omemo` is on. |
 | 1139 | Latest TLS version only | **Met** | TLS 1.3 min and max (`certs/store.go:144-145`). A TLS 1.2 client is refused (alert 70, probed). |
 | 1369 | AES-GCM for TLS | **Met** | FIPS mode removes ChaCha20-Poly1305. Probed: a ChaCha20-only client is refused. |
 | 1370, 1373, 1553 | Server-initiated renegotiation only, no anonymous DH, no compression | **Met** | TLS 1.3 has none of these. |
@@ -224,7 +224,7 @@ Done on 6 December 2026: FIPS build and mode, approved TLS curves, sealing, SCRA
 
 **P1: blocks use at SECRET**
 - Turn off federation, relay, push, components and third-party widget origins (§5).
-- Disable OMEMO, or specify an approved profile (§2, finding 2).
+- ~~Disable OMEMO~~ (`chat_client.refuse_omemo`), or specify an approved profile (§2, finding 2).
 - ~~Enable FIPS mode and the validated module (§3.5, items 1 to 3), which also fixes the cipher and curve findings (ISM-1369, 1761, 1763).~~
 - ~~Enforce MFA: a server-side `sso_only` and an `amr` or `acr` check (ISM-0974, 1173).~~
 - ~~Session lock in the clients, a logon banner (ISM-0428, 0408). A shorter FAST lifetime~~ (configurable).
@@ -236,7 +236,7 @@ Done on 6 December 2026: FIPS build and mode, approved TLS curves, sealing, SCRA
 - ~~Per-account lockout (ISM-1403). End FAST tokens on password change (ISM-2049). IdP logout from chat (ISM-2067).~~ ~~Audit reads (ISM-1910, 2015).~~
 - ~~`X-Frame-Options` (ISM-1424).~~
 - ~~A CI pipeline with `govulncheck`, `npm audit`, SAST, DAST, secret scanning, an SBOM and CBOM, digest-pinned base images, and signed images (ISM-0402, 1797, 2027, 2030, 1730, 2083).~~
-- Seal the browser secrets store (§3.5, item 7).
+- ~~Seal the browser secrets store (§3.5, item 7).~~
 
 **P3**
 - Post-quantum transition plan (ISM-2073, 1917).

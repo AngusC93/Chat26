@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"xmppd/internal/config"
 	"xmppd/internal/directory"
 	"xmppd/internal/roster"
 	"xmppd/internal/xmlstream"
@@ -187,5 +188,62 @@ func TestDirectoryAvatar(t *testing.T) {
 	r = publish(t, alice, "p", "urn:xmpp:avatar:data", `<item id='x'><data xmlns='urn:xmpp:avatar:data'>AAAA</data></item>`, "")
 	if !hasChild(r, "not-allowed") {
 		t.Fatalf("publishing over the directory avatar: %s", r)
+	}
+}
+
+// With refuse_omemo, OMEMO key nodes can be neither published nor read, are
+// left out of disco and are not sent as last items, so OMEMO cannot start;
+// other PEP nodes are unaffected.
+func TestRefuseOMEMO(t *testing.T) {
+	e := newEnv(t)
+	e.srv.Roster = roster.Merged{Store: roster.NewMemory(), Shared: &switchShared{on: true}}
+	const node = "eu.siacs.conversations.axolotl.devicelist"
+	const item = `<item id='current'><list xmlns='eu.siacs.conversations.axolotl'><device id='1'/></list></item>`
+	alice := e.connect(t, e.opts("alice", "alice-pw", "a"))
+	withCaps(t, alice)
+	// Stored while OMEMO was allowed.
+	if r := publish(t, alice, "p1", node, item, ""); r.Attr("type") != "result" {
+		t.Fatalf("publish before: %v", r)
+	}
+
+	setConfig(t, e, func(r *config.Runtime) { r.ChatClient.RefuseOMEMO = true })
+
+	if r := publish(t, alice, "p2", node, item, ""); r.Attr("type") != "error" || !strings.Contains(r.String(), "forbidden") {
+		t.Fatalf("publish after: %v", r)
+	}
+	if r := publish(t, alice, "p3", "urn:xmpp:omemo:2:devices", `<item id='current'/>`, ""); r.Attr("type") != "error" {
+		t.Fatalf("omemo 2 publish: %v", r)
+	}
+	if r := publish(t, alice, "p4", nsNick, `<item><nick xmlns='`+nsNick+`'>Al</nick></item>`, ""); r.Attr("type") != "result" {
+		t.Fatalf("nick publish: %v", r)
+	}
+
+	bob := e.connect(t, e.opts("bob", "bob-pw", "b"))
+	r, err := bob.IQ("get", "alice@example.com", "g", `<pubsub xmlns='http://jabber.org/protocol/pubsub'><items node='`+node+`'/></pubsub>`)
+	if err != nil || r.Attr("type") != "error" {
+		t.Fatalf("fetch: %v %v", r, err)
+	}
+	r, err = bob.IQ("get", "alice@example.com", "d", `<query xmlns='http://jabber.org/protocol/disco#items'/>`)
+	if err != nil || strings.Contains(r.String(), node) || !strings.Contains(r.String(), nsNick) {
+		t.Fatalf("disco items: %v %v", r, err)
+	}
+	// bob asks for device-list notifications: the stored list is not sent.
+	// The nickname is sent in the same pass, and a round trip after it
+	// collects anything still queued.
+	bob.Features = []string{node + "+notify", nsNick + "+notify"}
+	bob.Send(`<presence>` + bob.Caps() + `</presence>`)
+	seen := func(e *xmlstream.Element) {
+		if strings.Contains(e.String(), node) {
+			t.Fatalf("device list sent: %v", e)
+		}
+	}
+	if _, err := bob.Expect(func(e *xmlstream.Element) bool { seen(e); return strings.Contains(e.String(), nsNick) }); err != nil {
+		t.Fatalf("nick last item: %v", err)
+	}
+	if err := bob.Send(`<iq type='get' id='sync'><ping xmlns='urn:xmpp:ping'/></iq>`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bob.Expect(func(e *xmlstream.Element) bool { seen(e); return e.Attr("id") == "sync" }); err != nil {
+		t.Fatal(err)
 	}
 }

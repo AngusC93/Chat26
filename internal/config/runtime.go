@@ -242,6 +242,11 @@ type ChatClientConfig struct {
 	// RefusePasswords turns password sign-in off in the server, for every
 	// client, so the identity provider's MFA cannot be bypassed (ISM-0974).
 	RefusePasswords bool `json:"refuse_passwords" label:"Refuse password sign-in" help:"All clients must sign in through single sign-on (or with a fast reconnect token it issued). Native apps that only know passwords can no longer sign in."`
+	// RefuseOMEMO stops every client publishing or fetching OMEMO keys
+	// through this server, so end-to-end encryption that uses algorithms
+	// outside ASD's approved list cannot start (ISM-0471, 0481). The zero
+	// value keeps OMEMO, so stored configurations behave as before.
+	RefuseOMEMO bool `json:"refuse_omemo" label:"Refuse OMEMO encryption" help:"Clients cannot publish or fetch OMEMO keys on this server, so OMEMO end-to-end encryption cannot start. OMEMO uses algorithms outside ASD's approved list: turn this on at SECRET. Messages stay protected in transit by TLS."`
 	// IdleLock signs the web client and widget out after this long without
 	// input (ISM-0428). Their encryption keys stay on the device.
 	IdleLock Duration    `json:"idle_lock" label:"Idle sign-out" help:"Sign the web client and widget out after this long without keyboard, mouse or touch input; signing in again is needed to continue. The ISM asks for 15m or less. 0s turns it off."`
