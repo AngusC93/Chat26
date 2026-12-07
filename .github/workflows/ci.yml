@@ -114,6 +114,7 @@ jobs:
     permissions:
       contents: read
       security-events: write
+      actions: read # CodeQL reads the workflow run when uploading
     strategy:
       matrix:
         language: [go, javascript-typescript]
