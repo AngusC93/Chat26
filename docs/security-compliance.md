@@ -138,7 +138,7 @@ Status: **Met**, **Partial**, **Not met**, **Deployment** (depends on how it is 
 | 1769 | AES-128, 192 or 256 at SECRET | **Met** (server) / **Partial** (client OMEMO uses AES-128-GCM for payloads, `payload.ts:17-18`) | |
 | 0479 | No ECB | **Met** | None found. |
 | 1990, 1995, 1991, 1996 | ML-KEM and ML-DSA: use FIPS 203/204, FIPS 140-3 validated, ML-KEM-768 or 1024, hybrid allowed if one part is an AACA | **Partial** | Go offers X25519MLKEM768 by default. X25519 is not an AACA, so ML-KEM-768 would have to be the AACA half (ISM-1996). ASD prefers ML-KEM-1024. |
-| 1917, 2073 | Support ML-DSA-87, ML-KEM-1024, SHA-384/512 and AES-256 by 2030, with a transition plan | **Not met** | No transition plan. Go module v1.26.0 adds ML-KEM and ML-DSA. |
+| 1917, 2073 | Support ML-DSA-87, ML-KEM-1024, SHA-384/512 and AES-256 by 2030, with a transition plan | **Partial** | Plan in `docs/pqc-transition.md`. ML-KEM-1024 (hybrid with P-384), SHA-384/512 and AES-256 are supported now. ML-DSA-87 waits on Go's crypto/tls and the organisation's CA. |
 | 0507 | Key management processes and procedures | **Met for the secrets key** | `docs/key-rotation.md`: a new key with the old one as `secrets.previous_key_file` (both open, new values and FAST tokens use the new key, old FAST tokens keep working), `xmppd secrets rotate` re-seals every stored configuration version in one audited transaction (`TestConfigReseal`, `TestSealerRotation`, `TestFASTKeyRotation`), then the old key is removed and destroyed. Audit-log copies and older backups stay under the old key. The schedule, custody and destruction of keys, and TLS keys and certificates, are the organisation's process. |
 | 1080, 1059, 0460 | Approved crypto and HACE for data at rest, SECRET media with HACE | **Mostly Deployment** | The application encrypts only two config fields (`ldap.bind_password`, component secrets). Uploads (`upload.go:216-221`), the archive, offline messages and the SCRAM cache are plaintext in Postgres or on disk. Fix: HACE-protected storage, or application-level encryption. |
 | 1781 | All data on network infrastructure is encrypted with approved crypto | **Partial** (*deployment*) | Postgres: TLS 1.3 with approved curves when the DSN uses TLS (`deploy/secret/xmppd.toml` does); a warning otherwise. The component protocol (XEP-0114) is unencrypted by design: do not use it. |
@@ -200,16 +200,16 @@ Status: **Met**, **Partial**, **Not met**, **Deployment** (depends on how it is 
 | 1616, 1755, 1756, 1717 | Vulnerability disclosure programme, policy, and `security.txt` | **Partial** | `/.well-known/security.txt` (RFC 9116) is served once `web.security_contacts` is set (`chat/chat.go`). The programme and policy are organisational. |
 | 1754, 1908, 1909 | Vulnerabilities fixed in a timely way, disclosed, root-caused | **Deployment** | |
 | 2044 | No default credentials | **Met** | There are none. Dev credentials are in `deploy/dev` only. |
-| 2210, 2211 | Pipeline definitions are version-controlled, reviewed like code, and protected from change before and during a run | **Partial** | `.github/workflows/ci.yml` is in the repo. Review of changes to it needs branch protection on `main` (2222), and a `CODEOWNERS` entry for `.github/` would require a second reviewer for them. |
+| 2210, 2211 | Pipeline definitions are version-controlled, reviewed like code, and protected from change before and during a run | **Partial** | `.github/workflows/ci.yml` is in the repo. Review of changes to it needs branch protection on `main` (2222), and `.github/CODEOWNERS` covers `.github/`, the Dockerfile and the Makefile, so a code owner's review is needed once that is on. |
 | 2212, 2213 | Runs start only from authorised identities or events; pipelines with secrets, signing keys or deployment access run only on reviewed code | **Partial** | Pull requests run with a read-only token and no secrets (`pull_request`, not `pull_request_target`). Signing and pushing run only on `v*` tags (`release` job). Who may push tags is a repository setting: add a tag ruleset. |
 | 2214, 2215 | Enforced stage order, no unauthorised bypass; emergency bypass authorised, time-limited, logged | **Partial** | `release` needs every check job (`needs:`). Bypass is possible for repository admins and is not logged by the pipeline. Rulesets with required checks and no bypass list close this. |
 | 2216, 2217 | Ephemeral, isolated build environments | **Met** | GitHub-hosted runners: a fresh VM per job, destroyed afterwards. |
-| 2218 | Build environments restricted to the network access each step needs | **Not met** | Jobs have unrestricted egress. An egress allow-list (a hardened runner action or self-hosted runners behind a proxy) is needed. |
+| 2218 | Build environments restricted to the network access each step needs | **Met in the pipeline** | Every job runs `step-security/harden-runner` with `egress-policy: block` and its own allow-list (`.github/workflows/ci.yml`). Check the first run after a change: a blocked host fails the job. |
 | 2219 | Boundaries between activities at different trust levels | **Met** | Only the `release` job has `packages: write` and `id-token: write`. Other jobs have `contents: read`. |
 | 2220, 2221 | Third-party actions authorised, pinned so content cannot change, re-verified regularly | **Partial** | Every action is pinned to a commit SHA with its tag in a comment, and `govulncheck` to a version. Dependabot raises action updates for review (`.github/dependabot.yml`). Regular re-verification is a process. |
 | 2222 | Changes merged into release or integration branches are reviewed by someone other than the author | **Not met** | Nothing requires review on `main`: a direct push to it was accepted on 7 December 2026. The repository settings were not inspected. Turn on a ruleset requiring a pull request with one approval from someone other than the author. |
 | 2223 | Release signing operations centrally logged and monitored for anomalies | **Partial** | Keyless cosign signing is recorded in the Rekor transparency log. Monitoring it (e.g. a Rekor monitor for this repository's identity) is not in place. |
-| 2224 | A production deployment cannot be authorised only by its initiator or an author of the changes | **Not met** | A tag push releases with no other approval. Put the `release` job in a GitHub environment with required reviewers and "prevent self-review". Deployment itself is outside this repository. |
+| 2224 | A production deployment cannot be authorised only by its initiator or an author of the changes | **Partial** | The `release` job runs in the `release` environment. Add required reviewers and "prevent self-review" to it in the repository settings. Deployment itself is outside this repository. |
 | 2225, 2226, 2227 | Least-privilege, short-lived pipeline credentials, given only to the tasks that need them, constrained to approved environments | **Met** | Only the automatic `GITHUB_TOKEN` (per job, expires with it) and the OIDC token for keyless signing. Both are scoped per job by `permissions:`. |
 | 2228 | Stored pipeline secrets rotated every 90 days | **N/A** | No stored secrets. |
 | 2229 | Pipeline logs and artefacts do not disclose secrets | **Met** | GitHub masks the tokens. No step prints credentials. gitleaks scans the source. |
@@ -274,12 +274,12 @@ Done on 6 December 2026: FIPS build and mode, approved TLS curves, sealing, SCRA
 - ~~Seal the browser secrets store (§3.5, item 7).~~
 
 **P3**
-- Post-quantum transition plan (ISM-2073, 1917).
+- ~~Post-quantum transition plan (ISM-2073, 1917)~~ (`docs/pqc-transition.md`).
 - An ASVS review (ISM-0971).
 - ~~Key management and rotation procedures (ISM-0507).~~ Secrets key: `docs/key-rotation.md`.
 - ~~`security.txt`~~ (ISM-1717) and a disclosure policy (ISM-1755).
 - ~~UTC timestamps, data retention settings (ISM-0988).~~
-- ~~Check the December 2026 controls~~ (§4.5, §4.6). Repository settings: branch protection with independent review on `main` (ISM-2222, 2210; deferred, to be set up later), a tag ruleset and a release environment with required reviewers (2212, 2224), no bypass (2214). Pipeline: ~~a 24-hour dependency cooldown and a pinned `govulncheck` (2230, 2220), a daily scheduled scan (2202)~~, an egress allow-list (2218), Rekor monitoring (2223).
+- ~~Check the December 2026 controls~~ (§4.5, §4.6). Repository settings: branch protection with independent review on `main` (ISM-2222, 2210; deferred, to be set up later), a tag ruleset and a release environment with required reviewers (2212, 2224), no bypass (2214). Pipeline: ~~a 24-hour dependency cooldown and a pinned `govulncheck` (2230, 2220), a daily scheduled scan (2202)~~, ~~an egress allow-list (2218)~~, Rekor monitoring (2223).
 
 ## 7. Unverified
 

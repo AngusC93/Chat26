@@ -1,0 +1,5 @@
+# Changes to the pipeline need a code owner's review once branch protection
+# requires it (ISM-2210, 2211). Add a second maintainer here.
+/.github/ @AngusC93
+/Dockerfile @AngusC93
+/Makefile @AngusC93
