@@ -114,6 +114,11 @@ func (ss *session) onOutboundSubscription(st *stanza.Stanza) {
 		it.Subscription = roster.Sub(it.HasTo(), false)
 	}
 	changed := it.Subscription != before.Subscription || it.Ask != before.Ask || !exists && st.Type == "subscribe"
+	if changed && !exists && srv.rosterFull(ctx, user.String()) {
+		unlock()
+		srv.replyError(st, stanza.ResourceConstraint)
+		return
+	}
 	if changed {
 		if err := srv.Roster.Put(ctx, user.String(), it); err != nil {
 			unlock()
@@ -186,7 +191,10 @@ func (srv *Server) inboundPresence(st *stanza.Stanza) {
 			srv.Router.Route(presence("subscribed", user, contact))
 			return
 		}
-		if err := srv.Roster.AddPending(ctx, user.String(), contact.String(), restamp(st, contact, user).Raw); err != nil {
+		if pend, err := srv.Roster.Pending(ctx, user.String()); err == nil && len(pend) >= maxPending {
+			// Full (ASVS D1): deliver it live but do not keep it.
+			srv.Log.Warn("pending subscription requests full", "user", user.String(), "from", contact.String())
+		} else if err := srv.Roster.AddPending(ctx, user.String(), contact.String(), restamp(st, contact, user).Raw); err != nil {
 			srv.Log.Error("pending add", "err", err)
 		}
 		deliver = true
@@ -342,4 +350,18 @@ func (ss *session) unavailableToDirected() {
 // withToKeep is withTo for a stanza that already has a 'to': it rebuilds it.
 func withToKeep(st *stanza.Stanza, to jid.JID) *stanza.Stanza {
 	return restamp(st, st.From, to)
+}
+
+// Per-user storage caps (ASVS D1). Without them one account, or a remote
+// server sending subscription requests, could fill the database.
+const (
+	maxRosterItems = 5000
+	maxPending     = 1000
+	maxPrivateKeys = 256
+)
+
+// rosterFull reports whether owner's roster can take no new contact.
+func (srv *Server) rosterFull(ctx context.Context, owner string) bool {
+	items, err := srv.Roster.Get(ctx, owner)
+	return err == nil && len(items) >= maxRosterItems
 }

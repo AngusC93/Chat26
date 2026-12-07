@@ -331,6 +331,10 @@ func (srv *Server) rosterIQ(st *stanza.Stanza, q *xmlstream.Element) {
 				seen[name] = true
 				groups = append(groups, name)
 			}
+			if _, ok, err := srv.Roster.Item(ctx, owner, contactStr); err == nil && !ok && srv.rosterFull(ctx, owner) {
+				srv.replyError(st, stanza.ResourceConstraint)
+				return
+			}
 			pushed, err = srv.Roster.SetNameGroups(ctx, owner, contactStr, it.Attr("name"), groups)
 			if err != nil {
 				srv.Log.Error("roster set", "err", err)

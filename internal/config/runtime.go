@@ -327,7 +327,7 @@ func Defaults(domain string) *Runtime {
 		},
 		Federation: FederationConfig{Enabled: true, DialbackFallback: true, IdleTimeout: Duration(10 * time.Minute)},
 		FileTransfer: FileTransferConfig{
-			Enabled: true, MaxFileBytes: 100 << 20, SlotTTL: Duration(5 * time.Minute),
+			Enabled: true, MaxFileBytes: 100 << 20, QuotaBytes: 1 << 30, SlotTTL: Duration(5 * time.Minute),
 			StoragePath: "/var/lib/xmppd/upload",
 		},
 		MUC: MUCConfig{Enabled: true, Subdomain: "conference", RoomCreation: "local", MaxOccupants: 500,

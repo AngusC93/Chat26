@@ -190,6 +190,10 @@ func (s *Service) Handle(st *stanza.Stanza) {
 				s.reply(st, "not-allowed", "Room creation is restricted")
 				return
 			}
+			if s.ownedRooms(st.From.Bare().String()) >= maxOwnedRooms {
+				s.reply(st, "resource-constraint", "You own too many rooms")
+				return
+			}
 			var created bool
 			r, created = s.create(roomJID)
 			r.presence(st, created)
@@ -221,6 +225,29 @@ func (s *Service) Handle(st *stanza.Stanza) {
 			r.occupantIQ(st)
 		}
 	}
+}
+
+// maxOwnedRooms is how many rooms one user may own before creating more is
+// refused (ASVS D1). Admins create rooms in the console without this limit.
+const maxOwnedRooms = 100
+
+// ownedRooms counts the rooms who owns.
+func (s *Service) ownedRooms(who string) int {
+	s.mu.Lock()
+	rooms := make([]*Room, 0, len(s.rooms))
+	for _, r := range s.rooms {
+		rooms = append(rooms, r)
+	}
+	s.mu.Unlock()
+	n := 0
+	for _, r := range rooms {
+		r.mu.Lock()
+		if r.affs[who] == AffOwner && !r.destroyed {
+			n++
+		}
+		r.mu.Unlock()
+	}
+	return n
 }
 
 func (s *Service) mayCreate(who jid.JID) bool {

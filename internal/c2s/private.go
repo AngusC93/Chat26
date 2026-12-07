@@ -70,6 +70,12 @@ func (srv *Server) privateIQ(st *stanza.Stanza, q *xmlstream.Element) {
 				srv.replyError(st, stanza.NotAcceptable)
 				return
 			}
+			if _, ok, err := srv.UserData.Get(ctx, owner, "private", privateKey(k)); err == nil && !ok {
+				if all, err := srv.UserData.List(ctx, owner, "private"); err == nil && len(all) >= maxPrivateKeys {
+					srv.replyError(st, stanza.ResourceConstraint)
+					return
+				}
+			}
 			if err := srv.UserData.Put(ctx, owner, "private", privateKey(k), b); err != nil {
 				srv.Log.Error("private write", "err", err)
 				srv.replyError(st, stanza.InternalServerError)

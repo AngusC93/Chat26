@@ -1,6 +1,6 @@
 # OWASP ASVS 5.0 review (ISM-0971, 1849, 1850)
 
-Target: **Level 2**. Started 7 December 2026. This is the first pass: the HTTP
+Target: **Level 2**. Completed 7 December 2026 in four passes. The first pass covered the HTTP
 surfaces a browser or API client reaches. Findings cite `file:line` at commit
 time. Status: **Pass**, **Finding**, **Note** (acceptable, with a reason),
 **Not reviewed**.
@@ -210,12 +210,40 @@ time. Status: **Pass**, **Finding**, **Note** (acceptable, with a reason),
   because the key is usable by script on the page. The strict CSP is what
   stops that.
 
-### Not reviewed yet
+## Fourth pass (7 December 2026)
 
-V2 business logic in depth (offline and archive quotas are configurable
-limits; not tested for abuse), V11 (cryptography: covered in
-`security-compliance.md` §3), and the OMEMO library (refused at SECRET).
-Level 2 coverage is otherwise complete for the server and web apps.
+### V2 Business logic: per-user resources
+
+Each store was checked for a bound on what one account, or a remote server
+acting towards it, can make the server keep.
+
+| Resource | Bound |
+|---|---|
+| Offline messages | `limits.offline_max_messages` (1000) |
+| PEP nodes and items | 100 nodes (`maxPEPNodes`), 1000 items a node (`pep.MaxItemsCap`) |
+| Private XML storage | 64 KiB a key; **256 keys (new)** |
+| Roster | **5000 contacts (new)** |
+| Pending subscription requests | **1000 kept (new)**; more are delivered live but not stored |
+| Rooms | **100 owned per user (new)**; 500 occupants a room |
+| Uploads | 100 MiB a file; quota **1 GiB by default (new**, was unlimited) |
+| Message archive | `mam.retention`; size grows with real traffic, which the stanza rate bounds |
+| FAST tokens | 2 per client (`fast.PerAgent`) |
+| Stanzas | size, rate, burst and queue limits (`limits.*`) |
+
+- **Fixed D1 (Medium).** Private storage keys, roster contacts, pending
+  subscription requests, owned rooms and uploads had no bound. One account,
+  or a remote server sending subscription requests, could fill the
+  database or disk. The caps above now refuse more with
+  `resource-constraint` (`TestStorageCaps`). Existing deployments that set
+  `quota_bytes: 0` keep unlimited uploads; set it.
+
+### Out of scope
+
+V11 (cryptography) is covered control by control in
+`security-compliance.md` §3 and the CBOM. The OMEMO library is not reviewed:
+it uses algorithms ASD does not approve and is refused at SECRET
+(`chat_client.refuse_omemo`). Repeat the review at each major release and
+after changes to authentication, sessions or storage.
 
 ## Findings
 
@@ -237,3 +265,4 @@ A1-A5 were fixed on 7 December 2026:
 | A5 | V13 | Medium | `/metrics` without authentication |
 | B1 | V6 | High | FAST token proofs could be replayed |
 | C1 | V8 | Medium | Room passwords could be guessed quickly |
+| D1 | V2 | Medium | Unbounded per-user storage |
