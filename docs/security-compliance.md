@@ -232,7 +232,7 @@ From the "December 2026 changes" list (published 3 December 2026), apart from th
 | 1690–1904 (17 controls), 1698–1921 (9 controls) | Earlier patching and scanning controls: rescinded | **N/A** | Replaced by 2172–2203. Not cited in this document. |
 | 2201, 2202, 2203, 2204 | Vulnerability scanning from inside and outside, daily for online services, weekly otherwise, faster when needed | **Deployment** | Scanning running systems is the operator's job. The daily dependency scan above covers the code. |
 | 2205–2208 | Daily automated attack-path analysis | **Deployment** | |
-| 2118, 2209 | Vulnerability assessments and penetration tests before deployment and every six months (now two controls) | **Deployment** | No assessment or test has been done (the ASVS review, ISM-0971, is part of one). |
+| 2118, 2209 | Vulnerability assessments and penetration tests before deployment and every six months (now two controls) | **Deployment** | No test has been done yet. Plan: `docs/pentest-plan.md` (scope, rules of engagement, test areas tied to the ASVS findings, severity, reporting, six-monthly schedule). |
 | 2231 | DNSSEC-signed authoritative zones | **Deployment** | The XMPP domain's zone, including its SRV records. |
 | 2232, 2233 | Recursive resolvers validate DNSSEC and fail when validation fails | **Deployment** | xmppd uses the system resolver (`s2s/dns.go`, `net.DefaultResolver`) and does not validate DNSSEC itself. Point the host at a validating resolver. At SECRET federation and the relay are off, so xmppd does few external lookups. |
 | Grammatical edits (24 controls) | No change of intent | **N/A** | |
