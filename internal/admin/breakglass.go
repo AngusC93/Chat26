@@ -4,16 +4,20 @@ import (
 	"errors"
 	"html/template"
 	"net/http"
+	"net/netip"
+	"strings"
+	"sync"
 	"time"
 
 	"xmppd/internal/storage"
 )
 
 // Break-glass sign-in: `xmppd admin login` stores a one-time code and prints
-// a link to /auth/break-glass. Opening the link shows a confirmation page
-// (so link previews and scanners cannot use the code up); confirming
-// redeems the code and starts a normal console session with the role and
-// lifetime the command chose. Issuing and redeeming are both audited.
+// it with the address of /auth/break-glass. That page asks for the code, so
+// it never appears in a URL, browser history or proxy log (ASVS finding A3);
+// submitting it redeems the code and starts a normal console session with
+// the role and lifetime the command chose. Failed attempts are limited per
+// address (A4). Issuing and redeeming are both audited.
 
 // maxBreakGlassSession caps the session a code can start.
 const maxBreakGlassSession = 4 * time.Hour
@@ -30,27 +34,28 @@ button{font:inherit;padding:.5rem 1.25rem;border:0;border-radius:999px;backgroun
 </style>
 <main><h1>Emergency sign-in</h1>
 <p>This link was made with <code>xmppd admin login</code> on the server. It signs you in without the identity provider, once. Everything you do is recorded in the audit log.</p>
-<form method="post" action="/auth/break-glass"><input type="hidden" name="code" value="{{.Code}}"><button type="submit">Sign in</button></form>
+<form method="post" action="/auth/break-glass"><p><label for="code">Code printed by the command</label><br><input id="code" name="code" required autocomplete="off" spellcheck="false" maxlength="128" size="44"></p><button type="submit">Sign in</button></form>
 </main></html>`))
 
 func (s *Server) handleBreakGlassPage(w http.ResponseWriter, r *http.Request) {
-	code := r.URL.Query().Get("code")
-	if code == "" || len(code) > 128 {
-		s.authPage(w, http.StatusBadRequest, "Invalid link", "Run xmppd admin login on the server to get a sign-in link.")
-		return
-	}
 	nonce := randomToken()[:22]
 	setSecurityHeaders(w, nonce)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	_ = breakGlassTmpl.Execute(w, map[string]string{"Nonce": nonce, "Code": code})
+	_ = breakGlassTmpl.Execute(w, map[string]string{"Nonce": nonce})
 }
 
 func (s *Server) handleBreakGlass(w http.ResponseWriter, r *http.Request) {
-	code := r.PostFormValue("code")
 	ip := clientIP(r)
+	if !s.breakGlassFails.allow(ip, time.Now()) {
+		s.log.Warn("break-glass sign-in refused: too many failures", "ip", ip)
+		s.authPage(w, http.StatusTooManyRequests, "Too many attempts", "Wait a few minutes before trying again.")
+		return
+	}
+	code := strings.TrimSpace(r.PostFormValue("code"))
 	c, err := s.sessions.RedeemBreakGlass(r.Context(), code)
 	if errors.Is(err, storage.ErrNotFound) || code == "" {
+		s.breakGlassFails.fail(ip, time.Now())
 		s.log.Warn("break-glass sign-in with an unknown, used or expired code", "ip", ip)
 		_ = s.audit.Record(r.Context(), storage.Actor{Subject: "break-glass", IP: ip}, "admin.login_denied", "", map[string]any{"break_glass": true})
 		s.authPage(w, http.StatusUnauthorized, "Link not valid", "This sign-in link has been used or has expired. Run xmppd admin login again for a new one.")
@@ -78,4 +83,53 @@ func (s *Server) handleBreakGlass(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_ = continueTmpl.Execute(w, "/")
+}
+
+// Failed break-glass attempts allowed per address in failWindow.
+const (
+	maxBreakGlassFails = 5
+	failWindow         = 15 * time.Minute
+	maxFailAddrs       = 10000
+)
+
+// failLimiter counts failed attempts per address in a fixed window.
+type failLimiter struct {
+	mu sync.Mutex
+	m  map[netip.Addr]failWin
+}
+
+type failWin struct {
+	start time.Time
+	n     int
+}
+
+func (l *failLimiter) allow(ip netip.Addr, now time.Time) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	f, ok := l.m[ip]
+	return !ok || now.Sub(f.start) >= failWindow || f.n < maxBreakGlassFails
+}
+
+func (l *failLimiter) fail(ip netip.Addr, now time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.m == nil {
+		l.m = map[netip.Addr]failWin{}
+	}
+	if len(l.m) >= maxFailAddrs {
+		for k, f := range l.m {
+			if now.Sub(f.start) >= failWindow {
+				delete(l.m, k)
+			}
+		}
+		if len(l.m) >= maxFailAddrs {
+			clear(l.m) // a flood from many addresses: start again
+		}
+	}
+	f := l.m[ip]
+	if now.Sub(f.start) >= failWindow {
+		f = failWin{start: now}
+	}
+	f.n++
+	l.m[ip] = f
 }

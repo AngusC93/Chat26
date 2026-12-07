@@ -56,7 +56,9 @@ func (s *Server) syncDirectory(w http.ResponseWriter, r *http.Request, p *Princi
 	var body struct {
 		Full bool `json:"full"`
 	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<10)).Decode(&body); err != nil && err != io.EOF {
+	dec := json.NewDecoder(io.LimitReader(r.Body, 1<<10))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&body); err != nil && err != io.EOF {
 		return &apiError{Status: http.StatusBadRequest, Title: "Invalid request body", Detail: err.Error()}
 	}
 	if s.Directory == nil || len(s.Config.Load().LDAP.URLs) == 0 {

@@ -271,7 +271,7 @@ func (s *Service) get(w http.ResponseWriter, r *http.Request, id, name string) {
 	h.Set("Content-Security-Policy", "default-src 'none'; sandbox")
 	h.Set("X-Frame-Options", "DENY")
 	h.Set("Cache-Control", "private, max-age=31536000, immutable")
-	if !strings.HasPrefix(f.ContentType, "image/") && !strings.HasPrefix(f.ContentType, "video/") && !strings.HasPrefix(f.ContentType, "audio/") {
+	if !inline(f.ContentType) {
 		h.Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": f.Name}))
 	}
 	s.Downloads.Inc()
@@ -306,4 +306,16 @@ func (s *Service) Purge(ctx context.Context, cutoff time.Time) (int, error) {
 			n++
 		}
 	}
+}
+
+// inline reports whether a download may be shown in the browser rather than
+// saved: raster images, audio and video only. SVG and other active formats
+// are always attachments (ASVS finding A2).
+func inline(ctype string) bool {
+	t, _, _ := mime.ParseMediaType(ctype)
+	switch t {
+	case "image/png", "image/jpeg", "image/gif", "image/webp", "image/avif":
+		return true
+	}
+	return strings.HasPrefix(t, "video/") || strings.HasPrefix(t, "audio/")
 }

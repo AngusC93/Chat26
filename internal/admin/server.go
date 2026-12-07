@@ -71,6 +71,9 @@ type Server struct {
 	reads    readSeen
 	sessions *storage.AdminSessionStore
 	ui       *uiHandler
+
+	breakGlassFails failLimiter
+	metricsToken    string // from admin.metrics_token_file; empty: sign-in needed
 }
 
 // New builds the admin server. ctx bounds background work such as fetching
@@ -83,6 +86,11 @@ func New(ctx context.Context, o Options) (*Server, error) {
 	}
 	if s.ui, err = newUIHandler(o.UI); err != nil {
 		return nil, err
+	}
+	if f := o.Boot.Admin.MetricsTokenFile; f != "" {
+		if s.metricsToken, err = config.ReadSecretFile(f); err != nil {
+			return nil, fmt.Errorf("admin.metrics_token_file: %w", err)
+		}
 	}
 	return s, nil
 }
@@ -102,7 +110,7 @@ func (s *Server) Handler() http.Handler {
 
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok\n")) })
 	mux.HandleFunc("GET /readyz", s.handleReady)
-	mux.HandleFunc("GET /metrics", s.handleMetrics)
+	mux.Handle("GET /metrics", s.metricsGuard(http.HandlerFunc(s.handleMetrics)))
 
 	for _, rt := range s.routes() {
 		mux.Handle(rt.method+" "+rt.path, s.guard(rt.min, rt.h))

@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"crypto/subtle"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -457,8 +458,29 @@ func (s *Server) handleReady(w http.ResponseWriter, r *http.Request) {
 	w.Write([]byte("ok\n"))
 }
 
-// handleMetrics writes Prometheus text exposition. It holds no personal
-// data, so it needs no sign-in; keep the admin listener private.
+// handleMetrics writes Prometheus text exposition. metricsGuard protects it:
+// it holds no personal data but does describe the deployment (ASVS A5).
+func (s *Server) metricsGuard(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		if tok, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok && s.metricsToken != "" &&
+			subtle.ConstantTimeCompare([]byte(tok), []byte(s.metricsToken)) == 1 {
+			h.ServeHTTP(w, r)
+			return
+		}
+		p, err := s.authenticate(r)
+		if err != nil {
+			writeProblem(w, err)
+			return
+		}
+		if p.Role < RoleViewer {
+			writeProblem(w, errForbidden("this needs the viewer role"))
+			return
+		}
+		h.ServeHTTP(w, r)
+	})
+}
+
 func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 	src := s.Stats.src

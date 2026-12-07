@@ -44,7 +44,7 @@ time. Status: **Pass**, **Finding**, **Note** (acceptable, with a reason),
   Unknown `/api/` paths get a problem response, not the UI (`server.go:110`).
 - **Pass.** JSON bodies are size-limited, and config bodies refuse unknown
   fields (`server.go:317-319`, `moderation.go:28`).
-- **Finding A1.** `directory.go:59` and `rooms.go:72` decode without
+- **Fixed A1.** `directory.go:59` and `rooms.go:72` decode without
   `DisallowUnknownFields`, unlike the other handlers. Low risk; make them
   consistent.
 - **Pass.** API responses are `Cache-Control: no-store` (`server.go:168`).
@@ -59,7 +59,7 @@ time. Status: **Pass**, **Finding**, **Note** (acceptable, with a reason),
 - **Note.** Downloads need no sign-in: the URL holds a random 128-bit id
   (`upload.go:160`). This is how XEP-0363 works. Anyone the URL reaches can
   read the file until retention removes it.
-- **Finding A2.** SVG (`image/svg+xml`) is served inline. The sandbox CSP stops
+- **Fixed A2.** SVG (`image/svg+xml`) is served inline. The sandbox CSP stops
   scripts when it is opened directly, but an allow-list of inline image types
   (PNG, JPEG, GIF, WebP) would be simpler to reason about.
 
@@ -71,11 +71,11 @@ time. Status: **Pass**, **Finding**, **Note** (acceptable, with a reason),
 - **Pass.** The admin console refuses sign-in without MFA (`auth.go:330-335`).
 - **Pass.** Password sign-ins (PLAIN, SCRAM) lock the account after the
   configured number of failures (`internal/c2s/lockout.go`, ISM-1403).
-- **Finding A3.** The break-glass code travels in a URL query string
+- **Fixed A3.** The break-glass code travels in a URL query string
   (`breakglass.go:37`), so it can land in browser history and proxy logs.
   It is single-use, short-lived and shown on a confirmation page first, so the
   risk is low. Showing a form for the code to be pasted into would remove it.
-- **Finding A4.** Break-glass redemption has no rate limit
+- **Fixed A4.** Break-glass redemption has no rate limit
   (`breakglass.go:52`). Codes are long random tokens, so guessing is not
   practical, but each failure writes an audit row: a flood could fill the
   audit log. Add a per-IP limit.
@@ -95,7 +95,7 @@ time. Status: **Pass**, **Finding**, **Note** (acceptable, with a reason),
 
 ### V13 Configuration
 
-- **Finding A5.** `GET /metrics` and `GET /readyz` on the admin listener need no
+- **Fixed A5.** `GET /metrics` and `GET /readyz` on the admin listener need no
   sign-in (`server.go:104-105`). The metrics give session counts, federation
   peers and runtime details. Put them behind a bearer token or a separate
   listener, or record a decision that the admin listener is reachable only
@@ -109,9 +109,18 @@ protection), V15 (dependencies and architecture), V16 (logging: see §4),
 V17 (WebRTC, used by the relay). Also the XMPP parser, SASL and FAST, the
 Angular apps and the storage layer.
 
-## Findings to fix
+## Findings
 
-| ID | Chapter | Severity | Summary |
+All five were fixed on 7 December 2026:
+
+- A1: both handlers refuse unknown fields.
+- A2: only PNG, JPEG, GIF, WebP and AVIF images (and audio and video) are shown inline. SVG is an attachment (`upload.inline`, `TestInline`).
+- A3: `xmppd admin login` prints the page address and the code separately. The page asks for the code and ignores any query string.
+- A4: 5 failed codes per address in 15 minutes, then 429 (`failLimiter`, `TestAdminBreakGlass`).
+- A5: `/metrics` needs a viewer session or the token in `[admin] metrics_token_file` (`metricsGuard`, `TestAdminStatsStream`). `/readyz` stays open: it says only ok or database unavailable, which an orchestrator's probe needs.
+
+
+| ID | Chapter | Severity | Summary (all fixed) |
 |---|---|---|---|
 | A1 | V4 | Low | Two handlers accept unknown JSON fields |
 | A2 | V5 | Low | SVG uploads served inline |

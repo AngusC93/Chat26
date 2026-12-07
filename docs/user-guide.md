@@ -74,4 +74,4 @@ Banning an account or an address (**Moderation**) also closes its sessions and r
 | Health | The dashboard shows **Healthy**, or which check is failing. |
 | Sign-in methods offered | Open `https://<server>:5443/.well-known/xmpp-login.json`. |
 | Recent actions | **Audit** lists settings changes, kicks, bans and relayed connections, with who did them. |
-| Monitoring | Metrics are at `https://<server>:8443/metrics`; relay metrics start with `xmppd_relay_`. |
+| Monitoring | Metrics are at `https://<server>:8443/metrics`; relay metrics start with `xmppd_relay_`. A scraper sends `Authorization: Bearer <token>`, with the token in the file named by `[admin] metrics_token_file`. Without that, a signed-in viewer can read them. |

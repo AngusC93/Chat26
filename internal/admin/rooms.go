@@ -69,7 +69,9 @@ func readReason(r *http.Request) (string, error) {
 	var body struct {
 		Reason string `json:"reason"`
 	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 4<<10)).Decode(&body); err != nil && err != io.EOF {
+	dec := json.NewDecoder(io.LimitReader(r.Body, 4<<10))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&body); err != nil && err != io.EOF {
 		return "", &apiError{Status: http.StatusBadRequest, Title: "Invalid request body", Detail: err.Error()}
 	}
 	reason := strings.TrimSpace(body.Reason)

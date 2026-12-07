@@ -64,8 +64,8 @@ func adminCmd(ctx context.Context, boot *config.Bootstrap, store *storage.Config
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(os.Stderr, "One-time %s sign-in, usable for %s. Open in a browser that can reach the admin listener:\n", *role, *valid)
-		fmt.Println(consoleURL(boot) + "/auth/break-glass?code=" + code)
+		fmt.Fprintf(os.Stderr, "One-time %s sign-in, usable for %s. Open %s/auth/break-glass in a browser that can reach the admin listener and enter this code:\n", *role, *valid, consoleURL(boot))
+		fmt.Println(code)
 		return nil
 
 	case "versions":

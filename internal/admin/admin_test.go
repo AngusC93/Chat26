@@ -729,9 +729,21 @@ func TestAdminStatsStream(t *testing.T) {
 	if s.Ingress.Count != 50 && !strings.Contains(seen["history"], `"count":50`) {
 		t.Fatalf("sample = %s, history = %s", seen["sample"], seen["history"])
 	}
-	m := h.do(&http.Client{Transport: h.ts.Client().Transport}, "GET", "/metrics", "")
+	// /metrics needs a signed-in viewer or the scrape token (ASVS A5).
+	anon := &http.Client{Transport: h.ts.Client().Transport}
+	if m := h.do(anon, "GET", "/metrics", ""); m.Status != 401 {
+		t.Fatalf("anonymous metrics: %d", m.Status)
+	}
+	m := h.do(alice, "GET", "/metrics", "")
 	if !strings.Contains(m.Raw, "xmppd_ingress_latency_seconds_count 50") {
 		t.Fatalf("metrics = %s", m.Raw)
+	}
+	h.srv.metricsToken = "scrape-token"
+	if m := h.do(anon, "GET", "/metrics", "", "Authorization", "Bearer scrape-token"); m.Status != 200 {
+		t.Fatalf("token metrics: %d", m.Status)
+	}
+	if m := h.do(anon, "GET", "/metrics", "", "Authorization", "Bearer wrong"); m.Status != 401 {
+		t.Fatalf("wrong token metrics: %d", m.Status)
 	}
 }
 
@@ -944,6 +956,15 @@ func TestAdminBreakGlass(t *testing.T) {
 	if s := redeem("nonsense"); s != 401 {
 		t.Fatalf("unknown code: %d", s)
 	}
+	// Five failures from one address in the window, then refused even with
+	// a good code (ASVS A4).
+	for range 3 {
+		redeem("nonsense")
+	}
+	if s := redeem(issue(time.Minute)); s != 429 {
+		t.Fatalf("after 5 failures: %d", s)
+	}
+	h.srv.breakGlassFails = failLimiter{}
 	c.Jar = jar
 	r := h.do(c, "GET", "/api/v1/audit?action=admin.break_glass_issued", "")
 	if !strings.Contains(r.Raw, "IdP outage") || !strings.Contains(r.Raw, "root@host") {

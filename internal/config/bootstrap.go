@@ -53,6 +53,9 @@ type AdminBootstrap struct {
 	TLSKeyFile  string           `toml:"tls_key_file"`
 	OIDC        OIDCBootstrap    `toml:"oidc"`
 	Roles       RoleMapBootstrap `toml:"roles"`
+	// MetricsTokenFile holds a bearer token a Prometheus scraper sends to
+	// GET /metrics. Without it, /metrics needs a signed-in viewer.
+	MetricsTokenFile string `toml:"metrics_token_file"`
 }
 
 type OIDCBootstrap struct {
