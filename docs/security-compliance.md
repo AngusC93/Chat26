@@ -275,7 +275,7 @@ Done on 6 December 2026: FIPS build and mode, approved TLS curves, sealing, SCRA
 
 **P3**
 - ~~Post-quantum transition plan (ISM-2073, 1917)~~ (`docs/pqc-transition.md`).
-- An ASVS review (ISM-0971).
+- ~~An ASVS review (ISM-0971)~~ (`docs/asvs-review.md`).
 - ~~Key management and rotation procedures (ISM-0507).~~ Secrets key: `docs/key-rotation.md`.
 - ~~`security.txt`~~ (ISM-1717) and a disclosure policy (ISM-1755).
 - ~~UTC timestamps, data retention settings (ISM-0988).~~
