@@ -140,17 +140,68 @@ time. Status: **Pass**, **Finding**, **Note** (acceptable, with a reason),
   (`FASTStore.Advance`), so two racing logins cannot both use one count.
   Migration 0017 moves the stored counts on by one (`TestFASTInvalidate`).
 
+## Third pass (7 December 2026)
+
+### V8 Authorisation (group chat)
+
+- **Pass.** Only owners reach room configuration and destruction
+  (`internal/muc/admin.go:40-45`). Affiliation and role changes follow
+  XEP-0045's rank rules: only owners grant admin or owner, admins cannot
+  change other admins, and moderators cannot demote admins
+  (`admin.go:311-420`). Outcasts and non-members are refused before the
+  password check (`muc/room.go:341-349`).
+- **Fixed C1 (Medium).** Room passwords were compared with `!=` and could be
+  guessed at the stanza rate (50 a second by default). They are now
+  compared in constant time, and after 5 wrong passwords in 15 minutes a
+  user is refused, even with the right one, until the window passes
+  (`Room.checkPassword`, `TestRoomPasswordLimit`).
+
+### V9-V10 Tokens and OIDC
+
+- **Pass.** Admin sign-in checks the ID token's signature, issuer, expiry and
+  audience (go-oidc), compares the nonce in constant time, and uses PKCE
+  (`internal/admin/auth.go:244-315`). Chat single sign-on checks the audience
+  against a configured list and the required ACR and AMR
+  (`internal/c2s/oauth.go:131-183`).
+- **Note.** The admin API's bearer path accepts any signed JWT whose audience
+  is `api_audience`, so an ID token with that audience would also work. Give
+  the API its own audience, never the console's client id.
+
+### V12 Secure communication (federation)
+
+- **Pass.** Server-to-server TLS verifies the chain against the system and
+  configured roots, checks the key usage and matches the domain as a DNS-ID,
+  SRV-ID or XmppAddr (`internal/s2s/verify.go:87-116`). Verification is
+  skipped inside the handshake only so the result can be decided per domain
+  (`s2s/out.go:338`).
+
+### V16 Logging
+
+- **Pass.** No log call writes a password, token, cookie or break-glass code.
+  Stanzas are not logged, except stream errors from peers, which are
+  bounded by the element size limit. Logs are JSON, so a value cannot
+  forge a line.
+
+### V17 WebRTC and the relay
+
+- **Pass.** The relay dials only addresses or names on its allow-list. Named
+  hosts must resolve to public addresses. IPv4-mapped addresses are unmapped
+  first, and this server's own listeners are refused
+  (`internal/relay/dial.go:60-100`). Tickets are single-use, last a minute,
+  are tied to one user and destination, and travel in a WebSocket frame,
+  never in a URL.
+
 ### Not reviewed yet
 
-V2 (business logic), V9-V10 (tokens, OIDC details), V11-V12 (cryptography
-and TLS: see `security-compliance.md` §3), V14 (data protection), V15
-(dependencies and architecture), V16 (logging: see §4), V17 (WebRTC, used
-by the relay). Also the group chat and PubSub access rules, S2S, and the
-OMEMO library.
+V2 (business logic: offline storage quotas, archive retention), V11
+(cryptography: see `security-compliance.md` §3), V14 (data protection in
+the browser: what IndexedDB holds), V15 (dependencies: covered by
+`govulncheck`, `npm audit` and Dependabot), PubSub and PEP access models,
+and the OMEMO library.
 
 ## Findings
 
-All five were fixed on 7 December 2026:
+A1-A5 were fixed on 7 December 2026:
 
 - A1: both handlers refuse unknown fields.
 - A2: only PNG, JPEG, GIF, WebP and AVIF images (and audio and video) are shown inline. SVG is an attachment (`upload.inline`, `TestInline`).
@@ -167,3 +218,4 @@ All five were fixed on 7 December 2026:
 | A4 | V6 | Medium | No rate limit on break-glass redemption |
 | A5 | V13 | Medium | `/metrics` without authentication |
 | B1 | V6 | High | FAST token proofs could be replayed |
+| C1 | V8 | Medium | Room passwords could be guessed quickly |

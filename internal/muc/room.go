@@ -1,6 +1,7 @@
 package muc
 
 import (
+	"crypto/subtle"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -78,6 +79,8 @@ type Room struct {
 	byReal    map[string]*Occupant // by full JID
 	history   []historyItem
 	destroyed bool
+	// pwFails counts wrong room passwords per bare JID (ASVS C1).
+	pwFails map[string]pwFail
 }
 
 func newRoom(s *Service, j jid.JID, cfg Config, secret []byte) *Room {
@@ -347,7 +350,7 @@ func (r *Room) join(st *stanza.Stanza, e *xmlstream.Element, nick string, create
 	case r.cfg.MembersOnly && affRank(aff) < affRank(AffMember):
 		r.svc.reply(st, "registration-required", "This room is for members only")
 		return
-	case r.cfg.Password != "" && pw != r.cfg.Password && affRank(aff) < affRank(AffAdmin):
+	case r.cfg.Password != "" && affRank(aff) < affRank(AffAdmin) && !r.checkPassword(bare.String(), pw, time.Now()):
 		r.svc.reply(st, "not-authorized", "A password is required")
 		return
 	case other == nil && affRank(aff) < affRank(AffAdmin) && r.maxOccupants() > 0 && len(r.occupants) >= r.maxOccupants():
@@ -691,4 +694,36 @@ func (r *Room) occupantIQ(st *stanza.Stanza) {
 		r.svc.forward(forwarded{room: r, from: st.From, id: st.ID, fromNick: o.Nick, toNick: target.Nick}, full, st)
 		return
 	}
+}
+
+// Wrong room passwords allowed per bare JID in pwWindow. After that every
+// attempt fails, right or wrong, until the window has passed.
+const (
+	maxPasswordFails = 5
+	pwWindow         = 15 * time.Minute
+	maxPwFailJIDs    = 1000
+)
+
+type pwFail struct {
+	start time.Time
+	n     int
+}
+
+// checkPassword compares pw with the room's password in constant time and
+// limits guessing. r.mu is held.
+func (r *Room) checkPassword(who, pw string, now time.Time) bool {
+	f := r.pwFails[who]
+	if now.Sub(f.start) >= pwWindow {
+		f = pwFail{start: now}
+	}
+	if f.n < maxPasswordFails && subtle.ConstantTimeCompare([]byte(pw), []byte(r.cfg.Password)) == 1 {
+		delete(r.pwFails, who)
+		return true
+	}
+	f.n++
+	if r.pwFails == nil || len(r.pwFails) >= maxPwFailJIDs {
+		r.pwFails = map[string]pwFail{}
+	}
+	r.pwFails[who] = f
+	return false
 }

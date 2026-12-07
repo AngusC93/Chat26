@@ -185,7 +185,7 @@ Status: **Met**, **Partial**, **Not met**, **Deployment** (depends on how it is 
 | 2063, 2064, 2065, 2066 | Cookie flags, opaque signed tokens, 128+ bits, server-side sessions | **Met** | `__Host-` cookie with Secure, HttpOnly, SameSite=Strict, 32 random bytes, stored hashed (`admin/auth.go:73,198-204,328-329`). |
 | 1424 | `Content-Security-Policy`, `Strict-Transport-Security` and `X-Frame-Options` are set | **Met** | `X-Frame-Options: DENY` on the admin console and uploads; `SAMEORIGIN` on `/chat/` unless `web.frame_ancestors` lists other sites, when the CSP's `frame-ancestors` alone applies (the header cannot name them). |
 | 1239, 1241 | Robust frameworks, output encoding | **Met** | Angular. No `bypassSecurityTrust` and no `innerHTML` in `web/projects`. |
-| 0971, 1849, 1850 | OWASP ASVS, Proactive Controls and Top 10 | **Partial** | Level 2 review started (`docs/asvs-review.md`): the admin API, uploads, WebSocket, chat host, XMPP authentication, SQL and the main browser risks are done. 6 findings, all fixed. Cryptography, logging, OIDC details and WebRTC remain. |
+| 0971, 1849, 1850 | OWASP ASVS, Proactive Controls and Top 10 | **Partial** | Level 2 review started (`docs/asvs-review.md`): the admin API, uploads, WebSocket, chat host, XMPP authentication, SQL and the main browser risks are done. group chat authorisation, OIDC, federation TLS, logging and the relay are also done. 7 findings, all fixed. Business logic, browser storage, PubSub access models and OMEMO remain. |
 | (CSRF) | | **Met** | `X-Requested-With` header plus `http.NewCrossOriginProtection` (`admin/server.go:115`). |
 
 ### 4.5 Software development and supply chain
