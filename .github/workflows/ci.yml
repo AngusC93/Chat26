@@ -113,9 +113,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      security-events: write
-      actions: read # CodeQL reads the workflow run when uploading
     strategy:
+      fail-fast: false
       matrix:
         language: [go, javascript-typescript]
     steps:
@@ -137,7 +136,35 @@ jobs:
         with:
           languages: ${{ matrix.language }}
           queries: security-extended
+      # Code scanning is not enabled on this repository, so results are not
+      # uploaded: the job fails on any high or critical finding instead, and
+      # keeps the SARIF as an artifact.
       - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          upload: never
+          output: sarif
+      - name: Fail on high or critical findings
+        run: |
+          found=$(jq -r '
+            .runs[] | (.tool.driver.rules // []) as $rules
+            | (reduce (.tool.extensions // [])[].rules[]? as $r ({}; .[$r.id] = $r)) as $ext
+            | .results[]
+            | (.rule.id // .ruleId) as $id
+            | (([$rules[] | select(.id == $id)][0] // $ext[$id] // {}).properties["security-severity"] // "0" | tonumber) as $sev
+            | select($sev >= 7.0)
+            | "\($sev) \($id) \(.locations[0].physicalLocation.artifactLocation.uri):\(.locations[0].physicalLocation.region.startLine)"
+          ' sarif/*.sarif)
+          if [ -n "$found" ]; then
+            echo "::error::CodeQL high or critical findings:"
+            echo "$found"
+            exit 1
+          fi
+          echo "No high or critical CodeQL findings."
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: codeql-${{ matrix.language }}
+          path: sarif
 
   sbom:
     runs-on: ubuntu-latest
