@@ -280,7 +280,7 @@ func (srv *Server) sendLastItems(owner, to jid.JID, ver string) {
 			readers = srv.pepReaders(ctx, owner)
 		}
 		for name, n := range nodes {
-			if len(n.Items) == 0 || !features[name+"+notify"] || !srv.canRead(owner, n.Node, to, readers) {
+			if len(n.Items) == 0 || !features[name+"+notify"] || srv.omemoRefused(name) || !srv.canRead(owner, n.Node, to, readers) {
 				continue
 			}
 			last := n.Items[len(n.Items)-1]
@@ -449,6 +449,10 @@ func (srv *Server) pepIQ(st *stanza.Stanza, child *xmlstream.Element, isOwner bo
 	}
 	op := ops[0]
 	node := op.Attr("node")
+	if srv.omemoRefused(node) {
+		srv.replyError(st, stanza.Forbidden)
+		return
+	}
 	if child.Space == nsPubSub {
 		switch {
 		case st.Type == "get" && op.Local == "items":
@@ -823,7 +827,7 @@ func (srv *Server) pepDiscoItems(st *stanza.Stanza) *xmlstream.Element {
 	}
 	names := make([]string, 0, len(nodes))
 	for k, n := range nodes {
-		if srv.canRead(owner, n.Node, st.From, readers) {
+		if !srv.omemoRefused(k) && srv.canRead(owner, n.Node, st.From, readers) {
 			names = append(names, k)
 		}
 	}
@@ -832,4 +836,17 @@ func (srv *Server) pepDiscoItems(st *stanza.Stanza) *xmlstream.Element {
 		q.Add(xmlstream.NewElement(nsDiscoItems, "item", "jid", owner.String(), "node", k))
 	}
 	return q
+}
+
+// omemoRefused reports whether node holds OMEMO keys while
+// chat_client.refuse_omemo is on: such nodes are neither served nor sent.
+func (srv *Server) omemoRefused(node string) bool {
+	return isOMEMONode(node) && srv.Config.Load().ChatClient.RefuseOMEMO
+}
+
+// isOMEMONode reports whether a PEP node holds OMEMO keys: device lists and
+// bundles of OMEMO 0.3 (eu.siacs.conversations.axolotl) and OMEMO 2.
+func isOMEMONode(node string) bool {
+	return strings.HasPrefix(node, "eu.siacs.conversations.axolotl.") ||
+		strings.HasPrefix(node, "urn:xmpp:omemo:")
 }
