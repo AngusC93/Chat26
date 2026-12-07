@@ -1,0 +1,120 @@
+# OWASP ASVS 5.0 review (ISM-0971, 1849, 1850)
+
+Target: **Level 2**. Started 7 December 2026. This is the first pass: the HTTP
+surfaces a browser or API client reaches. Findings cite `file:line` at commit
+time. Status: **Pass**, **Finding**, **Note** (acceptable, with a reason),
+**Not reviewed**.
+
+## Scope of this pass
+
+| Surface | Code | Reviewed |
+|---|---|---|
+| Admin console and API | `internal/admin` | yes |
+| File upload and download (XEP-0363) | `internal/upload` | yes |
+| WebSocket (c2s, relay) | `internal/c2s/websocket.go`, `internal/relay/conn.go` | origin check only |
+| Chat UI host, `.well-known` | `internal/chat` | no |
+| XMPP stream parsing, SASL, FAST | `internal/xmlstream`, `internal/c2s`, `internal/fast` | no |
+| Angular apps (admin, chat, widget) | `web/` | no |
+| Storage and SQL | `internal/storage` | no |
+
+## Results by chapter
+
+### V3 Web frontend security
+
+- **Pass.** The admin UI sends a nonce-based CSP with `frame-ancestors 'none'`,
+  `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy: no-referrer`, COOP
+  `same-origin` and HSTS (`internal/admin/server.go:329-342`).
+- **Pass.** Cookies use the `__Host-` prefix and are `Secure` and `HttpOnly`.
+  The session cookie is `SameSite=Strict` (`internal/admin/auth.go:353`). The
+  login-state cookie is `Lax`, which the OIDC redirect back needs.
+- **Pass.** CSRF: `http.CrossOriginProtection` wraps the whole mux
+  (`server.go:116`). Cookie-authenticated writes also need a custom header,
+  which forces a CORS preflight (`server.go:174`, `auth.go:370`).
+- **Pass.** WebSocket upgrades check `Origin` against the request host and
+  `web.allowed_origins` (`internal/c2s/websocket.go:129`). The library's own
+  check is turned off because this replaces it.
+- **Note.** A WebSocket request with no `Origin` header is allowed
+  (`websocket.go:131`). Browsers always send one, so this only admits
+  non-browser clients, which can set any header anyway.
+
+### V4 API and web service
+
+- **Pass.** Each route states its least role in one table that is tested
+  against `api/openapi.yaml` (`server.go:128`, `TestOpenAPIMatchesRoutes`).
+  Unknown `/api/` paths get a problem response, not the UI (`server.go:110`).
+- **Pass.** JSON bodies are size-limited, and config bodies refuse unknown
+  fields (`server.go:317-319`, `moderation.go:28`).
+- **Finding A1.** `directory.go:59` and `rooms.go:72` decode without
+  `DisallowUnknownFields`, unlike the other handlers. Low risk; make them
+  consistent.
+- **Pass.** API responses are `Cache-Control: no-store` (`server.go:168`).
+
+### V5 File handling
+
+- **Pass.** Upload slots are HMAC-signed over id, name, owner, type, size and
+  expiry, compared in constant time (`internal/upload/upload.go:95,187`).
+- **Pass.** Downloads are sandboxed: `CSP: default-src 'none'; sandbox`,
+  `nosniff`, `X-Frame-Options: DENY`, and `attachment` for anything other than
+  images, audio and video (`upload.go:268-275`).
+- **Note.** Downloads need no sign-in: the URL holds a random 128-bit id
+  (`upload.go:160`). This is how XEP-0363 works. Anyone the URL reaches can
+  read the file until retention removes it.
+- **Finding A2.** SVG (`image/svg+xml`) is served inline. The sandbox CSP stops
+  scripts when it is opened directly, but an allow-list of inline image types
+  (PNG, JPEG, GIF, WebP) would be simpler to reason about.
+
+### V6 Authentication
+
+- **Pass.** The admin console uses OIDC authorisation code with PKCE, held on
+  the server (backend for frontend). The browser gets only an opaque session id
+  (`auth.go:93-97`).
+- **Pass.** The admin console refuses sign-in without MFA (`auth.go:330-335`).
+- **Pass.** Password sign-ins (PLAIN, SCRAM) lock the account after the
+  configured number of failures (`internal/c2s/lockout.go`, ISM-1403).
+- **Finding A3.** The break-glass code travels in a URL query string
+  (`breakglass.go:37`), so it can land in browser history and proxy logs.
+  It is single-use, short-lived and shown on a confirmation page first, so the
+  risk is low. Showing a form for the code to be pasted into would remove it.
+- **Finding A4.** Break-glass redemption has no rate limit
+  (`breakglass.go:52`). Codes are long random tokens, so guessing is not
+  practical, but each failure writes an audit row: a flood could fill the
+  audit log. Add a per-IP limit.
+
+### V7 Session management
+
+- **Pass.** Admin sessions are random tokens stored on the server, with an 8-hour
+  absolute lifetime and a 15-minute idle limit, and background refreshes do not
+  count as activity (`auth.go:85-93`, ISM-0428).
+- **Pass.** Sign-out deletes the session on the server and returns the IdP
+  end-session URL (`auth.go:368-380`).
+
+### V8 Authorisation
+
+- **Pass.** Every API route goes through `guard`, which authenticates, then
+  checks the role (`server.go:166-193`). `rbac_test.go` covers it.
+
+### V13 Configuration
+
+- **Finding A5.** `GET /metrics` and `GET /readyz` on the admin listener need no
+  sign-in (`server.go:104-105`). The metrics give session counts, federation
+  peers and runtime details. Put them behind a bearer token or a separate
+  listener, or record a decision that the admin listener is reachable only
+  from the management network.
+
+### Not reviewed yet
+
+V1 (encoding), V2 (business logic), V9-V10 (tokens, OIDC details), V11-V12
+(cryptography and TLS: see `security-compliance.md` §3), V14 (data
+protection), V15 (dependencies and architecture), V16 (logging: see §4),
+V17 (WebRTC, used by the relay). Also the XMPP parser, SASL and FAST, the
+Angular apps and the storage layer.
+
+## Findings to fix
+
+| ID | Chapter | Severity | Summary |
+|---|---|---|---|
+| A1 | V4 | Low | Two handlers accept unknown JSON fields |
+| A2 | V5 | Low | SVG uploads served inline |
+| A3 | V6 | Low | Break-glass code in a URL |
+| A4 | V6 | Medium | No rate limit on break-glass redemption |
+| A5 | V13 | Medium | `/metrics` without authentication |
