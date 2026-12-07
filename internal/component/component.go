@@ -35,6 +35,8 @@ type Service struct {
 	Sealer *config.Sealer
 	Router *router.Router
 	Log    *slog.Logger
+	// Refused keeps the listener closed ([security] refuse_components).
+	Refused bool
 	// NegotiationTimeout bounds the time from connect to handshake.
 	NegotiationTimeout time.Duration
 	// Stanzas counts stanzas from (In) and to (Out) components.
@@ -95,6 +97,10 @@ func (s *Service) Connected() []string {
 // until ctx ends.
 func (s *Service) ListenAndServe(ctx context.Context) error {
 	addr := s.Config.Started().Server.Listeners.Component
+	if addr != "" && s.Refused {
+		s.Log.Error("not opening the component listener: refused by [security] refuse_components", "addr", addr)
+		addr = ""
+	}
 	if addr == "" {
 		<-ctx.Done()
 		return nil

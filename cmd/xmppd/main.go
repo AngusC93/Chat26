@@ -167,7 +167,7 @@ func serve(ctx context.Context, boot *config.Bootstrap, pool *pgxpool.Pool, stor
 		srv.FASTPrevKey = p.Derive("fast-tokens")
 	}
 	srv.Components = &component.Service{Config: holder, Sealer: sealer, Router: srv.Router,
-		Log: slog.Default().With("component", "components")}
+		Refused: boot.Security.RefuseComponents, Log: slog.Default().With("component", "components")}
 	srv.Bans, srv.Reports = &limits.Bans{Store: storage.NewBanStore(pool)}, storage.NewReportStore(pool)
 	if err := srv.Bans.Load(ctx); err != nil {
 		return fmt.Errorf("loading bans: %w", err)

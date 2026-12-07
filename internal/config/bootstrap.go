@@ -28,6 +28,16 @@ type Bootstrap struct {
 	BreakGlass BreakGlassBootstrap `toml:"break_glass"`
 	Log        LogBootstrap        `toml:"log"`
 	TLS        TLSBootstrap        `toml:"tls"`
+	Security   SecurityBootstrap   `toml:"security"`
+}
+
+// SecurityBootstrap holds restrictions an admin in the console cannot lift,
+// because they are read from the file, not the runtime configuration.
+type SecurityBootstrap struct {
+	// RefuseComponents keeps the external component listener (XEP-0114)
+	// closed whatever listeners.component says. Its handshake is SHA-1 and
+	// its streams are not encrypted (ISM-1767, 1781): set it at SECRET.
+	RefuseComponents bool `toml:"refuse_components"`
 }
 
 // TLSBootstrap holds TLS settings every connection needs from the start,
