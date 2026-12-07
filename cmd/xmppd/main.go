@@ -53,7 +53,7 @@ import (
 func main() {
 	cfgPath := flag.String("config", "/etc/xmppd/xmppd.toml", "bootstrap configuration file")
 	flag.Usage = func() {
-		fmt.Fprintf(os.Stderr, "usage: xmppd [-config FILE] [serve | migrate | init -domain D | config import -f FILE | config export [-redact] |\n\tadmin login -reason TEXT [-role R] | admin versions | admin rollback -to N | audit verify]\n")
+		fmt.Fprintf(os.Stderr, "usage: xmppd [-config FILE] [serve | migrate | init -domain D | config import -f FILE | config export [-redact] |\n\tadmin login -reason TEXT [-role R] | admin versions | admin rollback -to N | audit verify | secrets rotate]\n")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
@@ -82,7 +82,7 @@ func run(ctx context.Context, cfgPath, cmd string, args []string) error {
 	}
 
 	switch cmd {
-	case "serve", "migrate", "init", "config", "admin", "audit":
+	case "serve", "migrate", "init", "config", "admin", "audit", "secrets":
 	default:
 		return fmt.Errorf("unknown command %q", cmd)
 	}
@@ -113,12 +113,14 @@ func run(ctx context.Context, cfgPath, cmd string, args []string) error {
 		return adminCmd(ctx, boot, store, storage.NewAdminSessionStore(pool), args)
 	case "audit":
 		return auditCmd(ctx, storage.NewAuditStore(pool), args)
+	case "secrets":
+		return secretsCmd(ctx, boot, store, args)
 	}
 	return serve(ctx, boot, pool, store)
 }
 
 func serve(ctx context.Context, boot *config.Bootstrap, pool *pgxpool.Pool, store *storage.ConfigStore) error {
-	sealer, err := config.LoadSealer(boot.Secrets.KeyFile)
+	sealer, err := config.LoadSealers(boot.Secrets)
 	if err != nil {
 		return fmt.Errorf("secrets key: %w", err)
 	}
@@ -160,6 +162,10 @@ func serve(ctx context.Context, boot *config.Bootstrap, pool *pgxpool.Pool, stor
 		return fmt.Errorf("web chat client: %w", err)
 	}
 	srv.FAST, srv.FASTKey = storage.NewFASTStore(pool), sealer.Derive("fast-tokens")
+	if p := sealer.Previous(); p != nil {
+		// Tokens issued before the key rotation keep working until they expire.
+		srv.FASTPrevKey = p.Derive("fast-tokens")
+	}
 	srv.Components = &component.Service{Config: holder, Sealer: sealer, Router: srv.Router,
 		Log: slog.Default().With("component", "components")}
 	srv.Bans, srv.Reports = &limits.Bans{Store: storage.NewBanStore(pool)}, storage.NewReportStore(pool)

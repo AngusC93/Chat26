@@ -36,6 +36,7 @@ listen = "127.0.0.1:8443"
 # 32 random bytes, raw or base64, mode 0600:
 #   head -c32 /dev/urandom | base64 > /etc/xmppd/secrets.key && chmod 600 /etc/xmppd/secrets.key
 key_file = "/etc/xmppd/secrets.key"
+# previous_key_file = ""  # only while rotating the key: see docs/key-rotation.md
 
 [break_glass]
 # Emergency access that bypasses the identity provider: `xmppd admin login`

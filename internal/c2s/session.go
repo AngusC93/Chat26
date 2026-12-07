@@ -556,6 +556,11 @@ func (ss *session) onStanza(tok *xmlstream.Token, start time.Time) error {
 		if st.To.IsZero() {
 			st.To = ss.jid.Bare() // RFC 6120 §10.3.1
 		}
+		if srv.omemoMessageRefused(st) {
+			ss.reply(st, stanza.PolicyViolation)
+			srv.Metrics.Ingress.Since(start)
+			return nil
+		}
 	case "presence":
 		if st.To.IsZero() {
 			ss.onBroadcastPresence(st)

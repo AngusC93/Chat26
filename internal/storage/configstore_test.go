@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -250,5 +251,67 @@ func TestAdminSessionIdleTouch(t *testing.T) {
 	idleFor(16 * time.Minute)
 	if _, err := sessions.Get(ctx, "tok", 15*time.Minute, false); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("after 16 idle minutes: %v", err)
+	}
+}
+
+// Reseal moves every version's secrets to the current key, changing only
+// their ciphertext, audits it, and changes nothing when run again.
+func TestConfigReseal(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	store := NewConfigStore(pool)
+	old, _ := config.NewSealer([]byte("0123456789abcdef0123456789abcdef"))
+	next, _ := config.NewSealer([]byte("fedcba9876543210fedcba9876543210"))
+	var err error
+	r := config.Defaults("example.com")
+	if r.LDAP.BindPassword, err = old.Seal("bind-pw", "ldap.bind_password"); err != nil {
+		t.Fatal(err)
+	}
+	v1, err := store.Put(ctx, r, 0, Actor{Subject: "t"}, "one")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.MOTD = "second"
+	v2, err := store.Put(ctx, r, v1, Actor{Subject: "t"}, "two")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A key-less change to history would show up here: keep a field the
+	// current type does not know about.
+	if _, err := pool.Exec(ctx, `UPDATE config_versions SET doc = doc || '{"retired_field": 1}' WHERE id = $1`, v1); err != nil {
+		t.Fatal(err)
+	}
+
+	dir := t.TempDir()
+	oldKey, newKey := filepath.Join(dir, "old"), filepath.Join(dir, "new")
+	os.WriteFile(oldKey, []byte("0123456789abcdef0123456789abcdef"), 0o600)
+	os.WriteFile(newKey, []byte("fedcba9876543210fedcba9876543210"), 0o600)
+	both, err := config.LoadSealers(config.SecretsBootstrap{KeyFile: newKey, PreviousKeyFile: oldKey})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := store.Reseal(ctx, both, Actor{Subject: "cli"})
+	if err != nil || res != (ResealResult{Versions: 2, Changed: 2, Secrets: 2}) {
+		t.Fatalf("reseal = %+v, %v", res, err)
+	}
+	for _, v := range []int64{v1, v2} {
+		got, err := store.Get(ctx, v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if pt, err := next.Open(got.LDAP.BindPassword, "ldap.bind_password"); err != nil || pt != "bind-pw" {
+			t.Fatalf("version %d under the new key alone: %q, %v", v, pt, err)
+		}
+	}
+	var kept bool
+	if err := pool.QueryRow(ctx, `SELECT doc ? 'retired_field' FROM config_versions WHERE id = $1`, v1).Scan(&kept); err != nil || !kept {
+		t.Fatalf("other content of the stored document changed: %v %v", kept, err)
+	}
+	if res, err := store.Reseal(ctx, both, Actor{Subject: "cli"}); err != nil || res.Changed != 0 {
+		t.Fatalf("second reseal = %+v, %v", res, err)
+	}
+	var n int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM audit_log WHERE action = 'secrets.rotate'`).Scan(&n); err != nil || n != 2 {
+		t.Fatalf("audit entries = %d, %v", n, err)
 	}
 }

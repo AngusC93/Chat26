@@ -4,8 +4,11 @@
 -- from there, so every writer is covered without passing it along. A
 -- connection that did not set it (psql, say) records NULL.
 
-ALTER TABLE audit_log ADD COLUMN host text
-    DEFAULT nullif(current_setting('xmppd.host', true), '');
+-- Two steps: a default given in ADD COLUMN would be written into every
+-- existing entry (from the migrating connection's xmppd.host), which they
+-- were not hashed with. Added afterwards, it applies to new entries only.
+ALTER TABLE audit_log ADD COLUMN host text;
+ALTER TABLE audit_log ALTER COLUMN host SET DEFAULT nullif(current_setting('xmppd.host', true), '');
 
 -- The hash now covers host as well. host is appended only when it is set,
 -- so entries written before this migration (host NULL) hash exactly as they

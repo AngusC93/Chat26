@@ -1,6 +1,7 @@
 package c2s
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha1"
 	"encoding/base64"
@@ -842,6 +843,24 @@ func (srv *Server) pepDiscoItems(st *stanza.Stanza) *xmlstream.Element {
 // chat_client.refuse_omemo is on: such nodes are neither served nor sent.
 func (srv *Server) omemoRefused(node string) bool {
 	return isOMEMONode(node) && srv.Config.Load().ChatClient.RefuseOMEMO
+}
+
+// omemoMessageRefused reports whether st is an OMEMO-encrypted message while
+// chat_client.refuse_omemo is on. Refusing key nodes stops new sessions;
+// this also stops clients that fetched keys before the switch was turned
+// on. A byte search comes first, so other messages are not parsed.
+func (srv *Server) omemoMessageRefused(st *stanza.Stanza) bool {
+	if !srv.Config.Load().ChatClient.RefuseOMEMO {
+		return false
+	}
+	if !bytes.Contains(st.Raw, []byte("eu.siacs.conversations.axolotl")) && !bytes.Contains(st.Raw, []byte("urn:xmpp:omemo:")) {
+		return false
+	}
+	e, err := xmlstream.ParseElement(st.Raw, xmlstream.NSClient, nil)
+	if err != nil {
+		return true // names an OMEMO namespace but does not parse: refuse
+	}
+	return e.Child("eu.siacs.conversations.axolotl", "encrypted") != nil || e.Child("urn:xmpp:omemo:2", "encrypted") != nil
 }
 
 // isOMEMONode reports whether a PEP node holds OMEMO keys: device lists and

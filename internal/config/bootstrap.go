@@ -86,6 +86,11 @@ type SecretsBootstrap struct {
 	// KeyFile holds 32 random bytes (raw or base64) used to encrypt secrets
 	// stored in the runtime config.
 	KeyFile string `toml:"key_file"`
+	// PreviousKeyFile is the key being rotated out (ISM-0507): values sealed
+	// under it still open and FAST tokens made with it still work, while
+	// everything new uses KeyFile. `xmppd secrets rotate` re-seals stored
+	// values; remove this once it has run and tokens have expired.
+	PreviousKeyFile string `toml:"previous_key_file"`
 }
 
 // BreakGlassBootstrap controls emergency access that bypasses the identity

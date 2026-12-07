@@ -24,6 +24,12 @@ const migrationLock = 0x786d7070 // "xmpp"
 // Files are named NNNN_description.sql. Applied files must never be edited:
 // add a new migration instead.
 func Migrate(ctx context.Context, pool *pgxpool.Pool) (applied []string, err error) {
+	return migrateUpTo(ctx, pool, 0)
+}
+
+// migrateUpTo applies pending migrations numbered up to last (0: all), so
+// tests can put data in an earlier schema before the rest run.
+func migrateUpTo(ctx context.Context, pool *pgxpool.Pool, last int) (applied []string, err error) {
 	files, err := fs.Glob(migrationFS, "migrations/*.sql")
 	if err != nil {
 		return nil, err
@@ -67,7 +73,7 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) (applied []string, err err
 		if !ok || err != nil {
 			return applied, fmt.Errorf("migration %s: name must be NNNN_description.sql", name)
 		}
-		if done[v] {
+		if done[v] || (last > 0 && v > last) {
 			continue
 		}
 		sql, err := migrationFS.ReadFile(f)

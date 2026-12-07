@@ -79,6 +79,9 @@ type Server struct {
 	FAST fast.Store
 	// FASTKey makes token values from stored token IDs.
 	FASTKey []byte
+	// FASTPrevKey, during a secrets key rotation, is the previous key's:
+	// tokens made with it are still accepted. New tokens use FASTKey.
+	FASTPrevKey []byte
 	// Chat serves the web chat client and its sign-in discovery on the
 	// HTTPS listener; nil for neither.
 	Chat *chat.Handler

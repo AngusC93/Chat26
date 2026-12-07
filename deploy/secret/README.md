@@ -42,7 +42,7 @@ Set these in the admin console (Configuration) or with
 | `chat_client.sso` | the internal IdP, with `required_acr` / `required_amr` | Users sign in with MFA (ISM-0974, 1504). |
 | `chat_client.refuse_passwords` | `true` | Native clients cannot bypass MFA with the directory password. |
 | `chat_client.sso_only` | `true` | The web client shows only single sign-on. |
-| `chat_client.refuse_omemo` | `true` | OMEMO uses algorithms outside ASD's approved list (ISM-0471, 0481). The server refuses OMEMO key nodes, so no client can start it. |
+| `chat_client.refuse_omemo` | `true` | OMEMO uses algorithms outside ASD's approved list (ISM-0471, 0481). The server refuses OMEMO key nodes and OMEMO-encrypted messages, so no client can use it. |
 | `stream.fast_token_ttl` | `12h` | A device signs in again at least every 12 hours (ISM-0428). |
 | `ldap.scram_cache` | `false` | Not needed once passwords are refused. |
 | `file_transfer.enabled` | `false`, or a quota and platform-encrypted storage | Uploads are capability URLs, kept forever. |

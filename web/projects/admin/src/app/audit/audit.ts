@@ -9,6 +9,7 @@ import { ChangesTable } from '../config/changes-table';
 const ACTIONS: Record<string, { label: string; icon: string }> = {
   'config.update': { label: 'Changed settings', icon: 'tune' },
   'config.rollback': { label: 'Rolled back settings', icon: 'restore' },
+  'secrets.rotate': { label: 'Re-sealed secrets under a new key', icon: 'key' },
   'admin.login': { label: 'Signed in', icon: 'login' },
   'admin.logout': { label: 'Signed out', icon: 'logout' },
   'admin.login_denied': { label: 'Sign-in refused (no role)', icon: 'block' },
