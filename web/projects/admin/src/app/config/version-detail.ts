@@ -82,25 +82,25 @@ import { ChangesTable } from './changes-table';
     .back {
       display: inline-flex;
       align-items: center;
-      gap: 4px;
+      gap: var(--ds-space-2);
       color: var(--mat-sys-primary);
       text-decoration: none;
-      margin: 8px 0 12px;
+      margin: var(--ds-space-3) 0 var(--ds-space-4);
       font: var(--mat-sys-label-large);
     }
     .head {
       display: flex;
       justify-content: space-between;
       align-items: flex-start;
-      gap: 16px;
-      margin-bottom: 16px;
+      gap: var(--ds-space-5);
+      margin-bottom: var(--ds-space-5);
     }
     h1 {
-      font: var(--mat-sys-headline-small);
-      margin: 0 0 4px;
+      font: var(--ds-h1);
+      margin: 0 0 var(--ds-space-2);
       display: flex;
       align-items: center;
-      gap: 12px;
+      gap: var(--ds-space-4);
     }
     .head p {
       margin: 0;
@@ -113,7 +113,7 @@ import { ChangesTable } from './changes-table';
       color: var(--mat-sys-on-primary-container);
     }
     .raw {
-      margin-top: 16px;
+      margin-top: var(--ds-space-5);
     }
     .raw summary {
       cursor: pointer;

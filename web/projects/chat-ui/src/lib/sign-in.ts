@@ -14,11 +14,13 @@ import { bannerParagraphs, type LoginMethod } from '@xmppd/xmpp';
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <main class="card">
-      <img src="favicon.svg" alt="" width="40" height="40" />
-      <h1>Sign in to chat</h1>
-      @if (domain()) {
-        <p class="sub">{{ domain() }}</p>
-      }
+      <header class="head">
+        <img src="favicon.svg" alt="" width="40" height="40" />
+        <h1>Sign in to chat</h1>
+        @if (domain()) {
+          <p class="sub">{{ domain() }}</p>
+        }
+      </header>
       @if (banner().length) {
         <section class="banner" aria-label="Before you sign in">
           @for (p of banner(); track $index) {
@@ -96,23 +98,42 @@ import { bannerParagraphs, type LoginMethod } from '@xmppd/xmpp';
       box-sizing: border-box;
     }
     .card {
-      width: min(380px, 100%);
+      width: min(420px, 100%);
+      box-sizing: border-box;
       display: flex;
       flex-direction: column;
-      gap: var(--ds-space-3);
+      gap: var(--ds-stack-loose);
+      padding: 40px var(--ds-space-6) var(--ds-space-6);
+      background: var(--ds-surface);
+      border: 1px solid var(--ds-border);
+      border-radius: var(--ds-radius);
+      box-shadow: var(--ds-shadow-2);
     }
     h1 {
       margin: 0;
-      font-size: 22px;
+      font: var(--ds-h1);
+      font-size: 1.5rem;
+    }
+    .head {
+      display: flex;
+      flex-direction: column;
+      gap: var(--ds-space-1);
+    }
+    .head img {
+      margin-bottom: var(--ds-space-3);
     }
     .sub {
       margin: 0;
       color: var(--ds-text-2);
     }
+    form button {
+      height: 44px;
+      margin-top: var(--ds-space-2);
+    }
     form {
       display: flex;
       flex-direction: column;
-      gap: var(--ds-space-3);
+      gap: var(--ds-space-2);
     }
     .or {
       margin: 0;

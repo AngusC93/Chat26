@@ -67,17 +67,17 @@ import { Api, Problem, VersionInfo, problemOf } from '../api';
   `,
   styles: `
     .head {
-      margin: 8px 0 16px;
+      margin: var(--ds-space-3) 0 var(--ds-space-5);
     }
     h1 {
-      font: var(--mat-sys-headline-small);
-      margin: 0 0 4px;
+      font: var(--ds-h1);
+      margin: 0 0 var(--ds-space-2);
     }
     .head p {
       margin: 0;
     }
     .list {
-      padding: 8px;
+      padding: var(--ds-space-2);
     }
     .timeline {
       list-style: none;
@@ -87,8 +87,8 @@ import { Api, Problem, VersionInfo, problemOf } from '../api';
     .row {
       display: flex;
       align-items: center;
-      gap: 16px;
-      padding: 12px 16px;
+      gap: var(--ds-space-5);
+      padding: var(--ds-space-3) var(--ds-space-4);
       border-radius: 12px;
       text-decoration: none;
       color: inherit;
@@ -128,7 +128,7 @@ import { Api, Problem, VersionInfo, problemOf } from '../api';
     .title {
       display: flex;
       align-items: center;
-      gap: 10px;
+      gap: var(--ds-space-3);
       flex-wrap: wrap;
     }
     .comment {
@@ -142,7 +142,7 @@ import { Api, Problem, VersionInfo, problemOf } from '../api';
     }
     .chip {
       font: var(--mat-sys-label-small);
-      padding: 2px 8px;
+      padding: 2px var(--ds-space-2);
       border-radius: 8px;
       background: var(--mat-sys-primary-container);
       color: var(--mat-sys-on-primary-container);

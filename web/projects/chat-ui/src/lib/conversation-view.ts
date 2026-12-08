@@ -429,7 +429,7 @@ const WINDOW = 200;
       max-width: 12rem;
       font-weight: 700;
       border-radius: 4px;
-      padding: 4px;
+      padding: var(--ds-space-1);
     }
     :host {
       display: flex;
@@ -441,7 +441,9 @@ const WINDOW = 200;
       display: flex;
       align-items: center;
       gap: var(--ds-space-3);
-      padding: var(--ds-space-3) var(--ds-space-4);
+      padding: var(--ds-space-3) var(--ds-space-5);
+      min-height: 64px;
+      box-sizing: border-box;
       border-bottom: 1px solid var(--ds-border);
     }
     .who {
@@ -450,7 +452,7 @@ const WINDOW = 200;
     }
     h2 {
       margin: 0;
-      font-size: 16px;
+      font: var(--ds-h3);
       overflow: hidden;
       text-overflow: ellipsis;
     }
@@ -551,7 +553,7 @@ const WINDOW = 200;
     .scroll {
       flex: 1;
       overflow-y: auto;
-      padding: var(--ds-space-3) var(--ds-space-4);
+      padding: var(--ds-space-5) var(--ds-space-6);
     }
     .note {
       text-align: center;
@@ -565,6 +567,11 @@ const WINDOW = 200;
       display: flex;
       flex-direction: column;
       gap: var(--ds-space-1);
+    }
+    /* Messages from one sender sit together; a change of sender gets room. */
+    li.out + li:not(.out),
+    li:not(.out) + li.out {
+      margin-top: var(--ds-space-3);
     }
     li {
       /* The browser skips rendering messages off screen (long conversations). */
@@ -587,8 +594,9 @@ const WINDOW = 200;
     .bubble {
       background: var(--ds-surface-raised);
       border: 1px solid var(--ds-border);
-      border-radius: var(--ds-radius);
-      padding: var(--ds-space-2) var(--ds-space-3);
+      border-radius: 18px;
+      padding: 10px 14px;
+      line-height: 1.45;
       white-space: pre-wrap;
       overflow-wrap: anywhere;
     }
@@ -631,7 +639,7 @@ const WINDOW = 200;
       flex-wrap: wrap;
       align-items: flex-end;
       gap: var(--ds-space-2);
-      padding: var(--ds-space-3) var(--ds-space-4);
+      padding: var(--ds-space-4) var(--ds-space-5);
       border-top: 1px solid var(--ds-border);
     }
     .editing {
@@ -647,8 +655,8 @@ const WINDOW = 200;
       color: inherit;
       background: var(--ds-surface);
       border: 1px solid var(--ds-border);
-      border-radius: var(--ds-radius-sm);
-      padding: var(--ds-space-2) var(--ds-space-3);
+      border-radius: var(--ds-radius);
+      padding: 10px 14px;
       field-sizing: content;
     }
   `,
