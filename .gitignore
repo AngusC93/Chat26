@@ -1,4 +1,5 @@
 /xmppd
+/chat26
 /bin/
 *.test
 *.out

@@ -26,7 +26,7 @@ export class Session {
         signIn();
         return;
       }
-      this.error.set('The admin API could not be reached. Is xmppd running?');
+      this.error.set('The admin API could not be reached. Is Chat26 running?');
     }
   }
 

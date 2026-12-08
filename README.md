@@ -1,4 +1,4 @@
-# xmppd
+# Chat26
 
 A low-latency XMPP server in Go, targeting [XEP-0479](https://xmpp.org/extensions/xep-0479.html)
 (Compliance Suites 2023) at the Advanced level for the Core, IM, Mobile and Web categories.
@@ -13,12 +13,12 @@ See [docs/compliance.md](docs/compliance.md) for per-specification status.
 ## Container image
 
 ```sh
-make image      # docker build -t xmppd:dev .  (UIs and binary are built inside; no local Node or Go)
+make image      # docker build -t chat26:dev .  (UIs and binary are built inside; no local Node or Go)
 ```
 
 The image is distroless, runs as uid 65532, and exposes 5222, 5223, 5269, 5270, 5443 and 8443. Mount a
-bootstrap file at `/etc/xmppd/xmppd.toml` (see `deploy/xmppd.example.toml`), plus the secrets key and
-certificates it names, and a volume at `/var/lib/xmppd` if `file_transfer.storage_path` points there.
+bootstrap file at `/etc/chat26/chat26.toml` (see `deploy/chat26.example.toml`), plus the secrets key and
+certificates it names, and a volume at `/var/lib/chat26` if `file_transfer.storage_path` points there.
 To run it on the dev stack instead of `make dev-run`, use `make dev-app` (after `make dev-init` once). It is
 the `xmppd` service in `deploy/compose.yaml`, profile `app`, with host networking because the dev config
 reaches Postgres, LDAP and Dex on localhost. It uses the same ports as `dev-run`, so stop one before starting
@@ -122,4 +122,4 @@ use, copy or deploy it without a licence agreement. Security reports: see
 Use needs a written licence agreement and a signed licence file; see
 [docs/licensing.md](docs/licensing.md). Third-party components keep their
 own licences, collected in the image at
-`/usr/share/doc/xmppd/THIRD_PARTY_NOTICES.txt` (`scripts/notices.sh`).
+`/usr/share/doc/chat26/THIRD_PARTY_NOTICES.txt` (`scripts/notices.sh`).

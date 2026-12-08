@@ -25,7 +25,7 @@ The inventory is `docs/cbom.cdx.json` and §3.3–3.4 of `security-compliance.md
 2. **2027.** Add an option that limits TLS 1.3 to `TLS_AES_256_GCM_SHA384`
    and SCRAM to SHA-512. Clients that cannot meet it are refused.
 3. **2028.** Add a new audit hash version using SHA-512, chained from the
-   last SHA-256 row (a migration), so `xmppd audit verify` checks both.
+   last SHA-256 row (a migration), so `chat26 audit verify` checks both.
 4. **2028–2030.** ML-DSA certificates: depends on the organisation's CA and
    on Go's crypto/tls supporting ML-DSA signatures. Track Go releases and
    accept ML-DSA-87 chains as soon as they are supported. Move release

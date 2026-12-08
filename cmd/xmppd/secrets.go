@@ -12,7 +12,7 @@ import (
 	"xmppd/internal/upload"
 )
 
-// dataCmd: `xmppd data seal` encrypts users' data stored before encryption
+// dataCmd: `chat26 data seal` encrypts users' data stored before encryption
 // at rest (ISM-1080): database rows and uploaded files. Safe to run again,
 // and while the server is up.
 func dataCmd(ctx context.Context, boot *config.Bootstrap, pool *pgxpool.Pool, store *storage.ConfigStore, args []string) error {
@@ -59,7 +59,7 @@ func sealUserData(ctx context.Context, sealer *config.Sealer, pool *pgxpool.Pool
 	return err
 }
 
-// secretsCmd: `xmppd secrets rotate` seals every stored configuration secret
+// secretsCmd: `chat26 secrets rotate` seals every stored configuration secret
 // again under secrets.key_file, after a key rotation (ISM-0507; the steps
 // are in docs/key-rotation.md). It needs secrets.previous_key_file, the key
 // being retired, to open values sealed under it. Safe to run again.

@@ -8,7 +8,7 @@ import { x, XmlElement } from './xml';
 
 export const NS_UPLOAD = 'urn:xmpp:http:upload:0';
 export const NS_OOB = 'jabber:x:oob';
-/** xmppd's download tickets for marked files (docs/security-compliance.md). */
+/** Chat26's download tickets for marked files (docs/security-compliance.md). */
 export const NS_UPLOAD_AUTH = 'urn:xmppd:upload:auth:0';
 const DISCO_INFO = 'http://jabber.org/protocol/disco#info';
 const DISCO_ITEMS = 'http://jabber.org/protocol/disco#items';
@@ -164,7 +164,7 @@ export function fileMessage(
   );
 }
 
-/** Whether url looks like a download link of an xmppd upload service. */
+/** Whether url looks like a download link of an Chat26 upload service. */
 export function isServerFile(url: string): boolean {
   return /^https:\/\/[^/]+\/upload\/[0-9a-f]{32}\//.test(url);
 }

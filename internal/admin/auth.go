@@ -493,7 +493,7 @@ func truncate(s string, n int) string {
 
 var authPageTmpl = template.Must(template.New("").Parse(`<!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{{.Title}} · xmppd admin</title>
+<title>{{.Title}} · Chat26 admin</title>
 <style nonce="{{.Nonce}}">
 body{font:16px/1.5 system-ui,sans-serif;display:grid;place-items:center;min-height:100vh;margin:0;background:#f4f5f8;color:#1b1c20}
 main{max-width:28rem;padding:2rem;background:#fff;border-radius:16px;box-shadow:0 1px 3px #0002}
@@ -504,7 +504,7 @@ h1{font-size:1.25rem;margin:0 0 .5rem}a{color:#3a55c4}
 
 var bannerPageTmpl = template.Must(template.New("").Parse(`<!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Sign in · xmppd admin</title>
+<title>Sign in · Chat26 admin</title>
 <style nonce="{{.Nonce}}">
 body{font:16px/1.5 system-ui,sans-serif;display:grid;place-items:center;min-height:100vh;margin:0;background:#f4f5f8;color:#1b1c20}
 main{max-width:36rem;padding:2rem;background:#fff;border-radius:16px;box-shadow:0 1px 3px #0002}

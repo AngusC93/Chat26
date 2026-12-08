@@ -50,7 +50,7 @@ func (h *uiHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if h.fsys == nil {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.WriteHeader(http.StatusNotFound)
-		w.Write([]byte(`<!doctype html><meta charset="utf-8"><title>xmppd admin</title>` +
+		w.Write([]byte(`<!doctype html><meta charset="utf-8"><title>Chat26 admin</title>` +
 			`<p>The admin UI has not been built into this binary. Run <code>make ui</code> and rebuild. ` +
 			`The API is available under <code>/api/v1/</code>.</p>`))
 		return

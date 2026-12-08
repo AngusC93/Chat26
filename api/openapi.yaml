@@ -1,9 +1,9 @@
 openapi: 3.1.0
 info:
-  title: xmppd admin API
+  title: chat26 admin API
   version: 1.0.0
   description: |
-    Administration API for xmppd. It is served on the admin listener only
+    Administration API for Chat26. It is served on the admin listener only
     (`[admin] listen` in the bootstrap file, loopback by default) together with
     the admin UI.
 
@@ -839,7 +839,7 @@ components:
         actor: { type: string }
         actor_name: { type: string }
         ip: { type: string }
-        host: { type: string, description: "The xmppd host that wrote the entry. Absent for entries from before version 0016 of the schema." }
+        host: { type: string, description: "The Chat26 host that wrote the entry. Absent for entries from before version 0016 of the schema." }
         action: { type: string, description: "e.g. config.update, config.rollback, admin.login, admin.login_denied, certificates.reload" }
         target: { type: string }
         changes:

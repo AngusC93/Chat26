@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# xmppd server image: web UIs (admin console, chat client, widget) built with
+# Chat26 server image: web UIs (admin console, chat client, widget) built with
 # Node, embedded into a static Go binary, run from a distroless image.
 
 # Base images are pinned by digest (ISM-1797, 2027): a tag can be moved to
@@ -31,20 +31,20 @@ RUN rm -rf internal/admin/ui/dist/app internal/chat/ui/dist/app
 COPY --from=ui /src/web/dist/admin/browser internal/admin/ui/dist/app
 COPY --from=ui /src/web/dist/chat/browser internal/chat/ui/dist/app
 COPY --from=ui /src/web/dist/widget/widget.js internal/chat/ui/dist/app/widget.js
-RUN CGO_ENABLED=0 GOFIPS140=${GOFIPS140} go build -trimpath -ldflags='-s -w' -o /out/xmppd ./cmd/xmppd
+RUN CGO_ENABLED=0 GOFIPS140=${GOFIPS140} go build -trimpath -ldflags='-s -w' -o /out/chat26 ./cmd/xmppd
 # The licence, and the notices the third-party code's licences require.
 COPY --from=ui /src/notices-web.txt /tmp/notices-web.txt
 RUN mkdir -p /out/doc && cp LICENSE /out/doc/LICENSE && \
     { scripts/notices.sh go; cat /tmp/notices-web.txt; } > /out/doc/THIRD_PARTY_NOTICES.txt
 
 FROM ${RUN_IMAGE}
-COPY --from=build /out/xmppd /usr/local/bin/xmppd
-COPY --from=build /out/doc /usr/share/doc/xmppd
-# Mount the bootstrap file, secrets key and certificates under /etc/xmppd
-# (see deploy/xmppd.example.toml). Uploads go under /var/lib/xmppd.
-VOLUME ["/var/lib/xmppd"]
+COPY --from=build /out/chat26 /usr/local/bin/chat26
+COPY --from=build /out/doc /usr/share/doc/chat26
+# Mount the bootstrap file, secrets key and certificates under /etc/chat26
+# (see deploy/chat26.example.toml). Uploads go under /var/lib/chat26.
+VOLUME ["/var/lib/chat26"]
 # c2s STARTTLS, c2s Direct TLS, s2s, s2s Direct TLS, HTTPS (chat, WebSocket, upload), admin.
 # Listeners must bind 0.0.0.0 (not 127.0.0.1) in the config for these to be reachable.
 EXPOSE 5222 5223 5269 5270 5443 8443
-ENTRYPOINT ["/usr/local/bin/xmppd"]
-CMD ["-config", "/etc/xmppd/xmppd.toml", "serve"]
+ENTRYPOINT ["/usr/local/bin/chat26"]
+CMD ["-config", "/etc/chat26/chat26.toml", "serve"]

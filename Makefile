@@ -69,7 +69,7 @@ dast:
 
 # Container image of the server (UIs built inside; no local Node or Go needed).
 image:
-	docker build -t xmppd:dev .
+	docker build -t chat26:dev .
 
 # The Go Cryptographic Module snapshot release builds use (FIPS 140-3).
 # v1.0.0 holds CMVP certificate #5247; check the CMVP entry for the one you
@@ -77,7 +77,7 @@ image:
 GOFIPS140 ?= v1.0.0
 
 build: ui
-	GOFIPS140=$(GOFIPS140) $(GO) build -o bin/xmppd ./cmd/xmppd
+	GOFIPS140=$(GOFIPS140) $(GO) build -o bin/chat26 ./cmd/xmppd
 
 vet:
 	$(GO) vet ./...
@@ -155,7 +155,7 @@ deploy/dev/xmppd.container.toml: deploy/dev/xmppd.toml.in deploy/dev/secrets.key
 # The server as a container on the dev stack, instead of dev-run (same ports; stop one first).
 # Run `make dev-init` once beforehand to load the runtime config.
 dev-app: dev-up deploy/dev/xmppd.container.toml
-	UID=$$(id -u) GID=$$(id -g) docker compose -f deploy/compose.yaml --profile app up -d --build xmppd
+	UID=$$(id -u) GID=$$(id -g) docker compose -f deploy/compose.yaml --profile app up -d --build chat26
 
 # Admin UI with live reload on http://localhost:4200, proxying the API to dev-run.
 # Sign in once at https://localhost:8443 first (cookies are shared across localhost ports).

@@ -61,7 +61,7 @@ func openDB(ctx context.Context, boot *config.Bootstrap) (*pgxpool.Pool, error) 
 	host := logHost(boot.Log)
 	pc.ConnConfig.RuntimeParams["xmppd.host"] = host
 	if _, set := pc.ConnConfig.RuntimeParams["application_name"]; !set {
-		pc.ConnConfig.RuntimeParams["application_name"] = "xmppd@" + host
+		pc.ConnConfig.RuntimeParams["application_name"] = "chat26@" + host
 	}
 	secureDBTLS(pc.ConnConfig)
 	pool, err := pgxpool.NewWithConfig(ctx, pc)

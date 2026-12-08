@@ -18,7 +18,7 @@ import (
 var Schema = sync.OnceValue(func() map[string]any {
 	s := schemaFor(reflect.TypeFor[Runtime](), "")
 	s["$schema"] = "https://json-schema.org/draft/2020-12/schema"
-	s["title"] = "xmppd runtime configuration"
+	s["title"] = "Chat26 runtime configuration"
 	return s
 })
 

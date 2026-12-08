@@ -90,7 +90,7 @@ export interface LoginMethod {
   scopes?: string[];
 }
 
-/** /.well-known/xmpp-login.json, served by xmppd. */
+/** /.well-known/xmpp-login.json, served by Chat26. */
 export interface LoginInfo {
   methods: LoginMethod[];
   /** The web client's URL, when the server serves one. */
@@ -111,7 +111,7 @@ export function bannerParagraphs(banner?: string): string[] {
     .filter(Boolean);
 }
 
-/** The whole discovery document of an xmppd server, if it has one. */
+/** The whole discovery document of an Chat26 server, if it has one. */
 export async function loginInfo(host: string, fetchFn = fetch): Promise<LoginInfo | undefined> {
   // A host, or a whole origin (the dev server's http://localhost:4200).
   const origin = host.includes('://') ? host : `https://${host}`;
@@ -123,7 +123,7 @@ export async function loginInfo(host: string, fetchFn = fetch): Promise<LoginInf
   }
 }
 
-/** The sign-in methods an xmppd server offers (/.well-known/xmpp-login.json), if any. */
+/** The sign-in methods an Chat26 server offers (/.well-known/xmpp-login.json), if any. */
 export async function loginMethods(
   host: string,
   fetchFn = fetch,

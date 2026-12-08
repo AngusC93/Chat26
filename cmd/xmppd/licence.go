@@ -73,10 +73,10 @@ func watchLicence(ctx context.Context, m *licence.Manager) {
 	}
 }
 
-// licenceCmd: `xmppd licence show`.
+// licenceCmd: `chat26 licence show`.
 func licenceCmd(ctx context.Context, boot *config.Bootstrap, pool *pgxpool.Pool, store *storage.ConfigStore, args []string) error {
 	if len(args) == 0 || args[0] != "show" {
-		return errors.New("usage: xmppd licence show")
+		return errors.New("usage: chat26 licence show")
 	}
 	var holder *config.Holder
 	if v, rt, err := store.Active(ctx); err == nil {

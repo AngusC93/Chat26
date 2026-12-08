@@ -88,7 +88,7 @@ test('a second account on Prosody, through the relay, and removing it', async ({
   await dialog.getByLabel('XMPP domain').fill('prosody.test');
   await dialog.getByRole('button', { name: 'Add', exact: true }).click();
   await expect(dialog).toBeHidden({ timeout: 30_000 });
-  // Prosody has no WebSocket here, so the account goes through xmppd's relay, and says so.
+  // Prosody has no WebSocket here, so the account goes through Chat26's relay, and says so.
   const list = page.locator('aside.list');
   await expect(list.getByText('pat@prosody.test')).toBeVisible();
   await expect(list.getByText(/via relay/)).toBeVisible({ timeout: 15_000 });

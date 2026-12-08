@@ -23,7 +23,7 @@ export const NS_IM = {
 // --- entity capabilities (XEP-0115 §5.1) ---
 
 export async function capsVer(c: Connection): Promise<string> {
-  let s = `client/web//${'xmppd web client'}<`;
+  let s = `client/web//${'Chat26 web client'}<`;
   for (const f of c.discoFeatures()) s += `${f}<`;
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-1', new TextEncoder().encode(s)));
   return btoa(String.fromCharCode(...digest));

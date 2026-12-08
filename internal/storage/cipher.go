@@ -19,8 +19,8 @@ import (
 // moved to another row does not open.
 //
 // A sealed value is text: cipherPrefix then base64. Values without the prefix
-// were written before encryption and are returned as they are; `xmppd
-// secrets rotate` (and `xmppd data seal`) seal them. Stored XML and JSON never
+// were written before encryption and are returned as they are; `chat26
+// secrets rotate` (and `chat26 data seal`) seal them. Stored XML and JSON never
 // start with the prefix.
 type Cipher struct {
 	cur, prev cipher.AEAD

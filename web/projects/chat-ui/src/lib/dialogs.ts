@@ -43,7 +43,7 @@ const COMMON = [
         @if (busy()) {
           <mat-progress-bar mode="indeterminate" />
         }
-        <p class="hint">Sign in to another XMPP server: xmppd, Prosody, ejabberd and others.</p>
+        <p class="hint">Sign in to another XMPP server: Chat26, Prosody, ejabberd and others.</p>
         <mat-form-field>
           <mat-label>Server</mat-label>
           <input

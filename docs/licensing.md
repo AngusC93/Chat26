@@ -1,6 +1,6 @@
 # Licensing
 
-xmppd is proprietary ([LICENSE](../LICENSE)). Each customer gets a written
+Chat26 is proprietary ([LICENSE](../LICENSE)). Each customer gets a written
 licence agreement and a **licence file**: a small signed JSON document that
 says who it is for, until when, and for how many users. The server checks it
 offline; nothing is sent anywhere.
@@ -40,11 +40,11 @@ Copy the file to the server and name it in the bootstrap file:
 
 ```toml
 [licence]
-file = "/etc/xmppd/licence.json"
+file = "/etc/chat26/licence.json"
 ```
 
 The server re-reads it every hour, so a renewal needs no restart. Check with
-`xmppd licence show`, the banner in the admin console, the dashboard's
+`chat26 licence show`, the banner in the admin console, the dashboard's
 *Licensed users* tile, `GET /api/v1/licence`, or the metrics
 `xmppd_licence_days_left`, `xmppd_licence_users` and `xmppd_licence_state`.
 

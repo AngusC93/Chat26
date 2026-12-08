@@ -1,12 +1,12 @@
 # @xmppd/chat
 
-The full xmppd web chat client as Angular 22 components:
+The full Chat26 web chat client as Angular 22 components:
 
 - accounts on several servers;
 - contacts, group chats and files;
 - OMEMO end-to-end encryption.
 
-It is the same client that xmppd serves at `/chat/`. To put a single conversation on a page that isn't built with Angular, use `@xmppd/chat-widget` instead.
+It is the same client that Chat26 serves at `/chat/`. To put a single conversation on a page that isn't built with Angular, use `@xmppd/chat-widget` instead.
 
 ## Install
 
@@ -50,7 +50,7 @@ export class Messages {}
   - add `node_modules/@xmppd/design-system/styles` to `stylePreprocessorOptions.includePaths`;
   - copy `material-symbols-outlined.woff2` from the `material-symbols` package into your assets.
 
-  Then, in your global styles, add `@use 'ds'; @include ds.global($fonts: '/fonts/');`, where `$fonts` is the URL path the font is served from. xmppd's own `/chat/` app (`projects/chat` in the repository) is set up this way.
+  Then, in your global styles, add `@use 'ds'; @include ds.global($fonts: '/fonts/');`, where `$fonts` is the URL path the font is served from. Chat26's own `/chat/` app (`projects/chat` in the repository) is set up this way.
 
 ## Server requirements
 

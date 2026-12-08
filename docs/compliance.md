@@ -86,9 +86,9 @@ cannot reach one directly, the optional relay carries the session (see [relay.md
 | Direct TLS | XEP-0368 | – | ✓ | n/a | Browsers cannot open raw TLS sockets; the web client uses WebSocket over HTTPS |
 | Feature discovery / broadcasts | XEP-0030, XEP-0115 | ✓ | ✓ | done | Answers disco#info with its identity and features, computes and sends the caps `ver` hash; discovers upload services and peers' Jingle support |
 | Event publishing | XEP-0163 | – | ✓ | done | Publish with publish-options; `+notify` interest via caps for settings, bookmarks, avatars and OMEMO device lists, each applied live |
-| Web connection | RFC 7395, XEP-0156 | ✓ | ✓ | done | WebSocket framing and host-meta discovery (JSON, then XRD); tested against xmppd and, via the relay, Prosody |
-| IM core | RFC 6121, XEP-0245 | ✓ | ✓ | done | Roster with pushes (only from the account itself) and versioning where the server offers it (xmppd does not: optional for servers), subscriptions with approve/decline, presence per resource, 1:1 chat with optimistic sending, `/me` |
-| vCard, avatars | XEP-0054, XEP-0084, XEP-0153 + XEP-0398 | ✓ | ✓ | done | Contact profiles from vCard; avatars by the hash in presence (XEP-0153) or PEP notifications (XEP-0084), loaded from PEP then vCard, checked against the hash and sniffed as images; own picture scaled to 192 px and published with XEP-0084 (xmppd mirrors it to vCard) |
+| Web connection | RFC 7395, XEP-0156 | ✓ | ✓ | done | WebSocket framing and host-meta discovery (JSON, then XRD); tested against Chat26 and, via the relay, Prosody |
+| IM core | RFC 6121, XEP-0245 | ✓ | ✓ | done | Roster with pushes (only from the account itself) and versioning where the server offers it (Chat26 does not: optional for servers), subscriptions with approve/decline, presence per resource, 1:1 chat with optimistic sending, `/me` |
+| vCard, avatars | XEP-0054, XEP-0084, XEP-0153 + XEP-0398 | ✓ | ✓ | done | Contact profiles from vCard; avatars by the hash in presence (XEP-0153) or PEP notifications (XEP-0084), loaded from PEP then vCard, checked against the hash and sniffed as images; own picture scaled to 192 px and published with XEP-0084 (Chat26 mirrors it to vCard) |
 | Carbons | XEP-0280 | ✓ | ✓ | done | Enabled inline in Bind2 (or by IQ on legacy servers); copies accepted only from the account's own address |
 | Blocking | XEP-0191 | – | ✓ | done | Block, unblock and the blocked list, kept in step across devices; "Report spam" and "Report spam and block" send XEP-0377 reports with the archive ids of the last messages as evidence; file offers from non-contacts are declined |
 | Group chat | XEP-0045, XEP-0249 | ✓ | ✓ | done | Join (instant room on create), occupants with roles, affiliations and occupant ids (XEP-0421), subjects, kicks and bans shown with a rejoin, direct invitations sent and accepted (also mediated ones), from contacts or known rooms only |
@@ -130,7 +130,7 @@ the body, random padding, the sender and, in group chats, the room, which are ch
   non-anonymous rooms (to all members and occupants). Corrections are encrypted too. Sends wait until that
   default is known (OMEMO started, the contact's devices or the room's settings fetched), so the first message
   of a new conversation is never sent in the clear by accident.
-- Each device's bundle is a PEP node of its own (xmppd allows 100 nodes per account). Signing out takes the
+- Each device's bundle is a PEP node of its own (Chat26 allows 100 nodes per account). Signing out takes the
   device off the list, deletes its bundle and wipes its store; the keys dialog removes other devices, one or all.
   When the account still runs out of nodes, the bundles of devices no longer listed are deleted, and if every
   node is a listed device's, the 10 earliest listed are retired. A device that is still in use puts itself
@@ -175,9 +175,9 @@ Reconnects are timed with the client's own `Connection` in the page, the browser
 - Sessions page: every client session with its address, transport, CSI and resumption state; end one session,
   or sign a user out everywhere (which also revokes their FAST tokens).
 - Break-glass, off unless `enabled = true` under `[break_glass]` in the bootstrap file (otherwise the commands
-  refuse to run and `/auth/break-glass` is not served): `xmppd admin login -reason …` prints a one-time console sign-in link that does not need the
-  identity provider (role and session lifetime chosen on the command line, at most 4 h); `xmppd admin versions`
-  and `xmppd admin rollback -to N` restore a configuration even while the server will not start. It works on
+  refuse to run and `/auth/break-glass` is not served): `chat26 admin login -reason …` prints a one-time console sign-in link that does not need the
+  identity provider (role and session lifetime chosen on the command line, at most 4 h); `chat26 admin versions`
+  and `chat26 admin rollback -to N` restore a configuration even while the server will not start. It works on
   the database directly, with the service's own credentials, and everything is audited with the local user.
 - Load: `xmpp-load` checks steady traffic for loss, duplication and reordering, and with `-mode reconnect`
   times cold, FAST and FAST-plus-resume logins.

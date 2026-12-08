@@ -274,7 +274,7 @@
             "location": "internal/certs/store.go"
           },
           {
-            "location": "deploy/secret/xmppd.toml"
+            "location": "deploy/secret/chat26.toml"
           }
         ]
       },

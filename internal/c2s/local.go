@@ -131,7 +131,7 @@ func (srv *Server) Server(st *stanza.Stanza) {
 			return
 		}
 		q := xmlstream.NewElement(nsDiscoInfo, "query").
-			Add(xmlstream.NewElement(nsDiscoInfo, "identity", "category", "server", "type", "im", "name", "xmppd"))
+			Add(xmlstream.NewElement(nsDiscoInfo, "identity", "category", "server", "type", "im", "name", "Chat26"))
 		for _, f := range serverFeatures {
 			q.Add(xmlstream.NewElement(nsDiscoInfo, "feature", "var", f))
 		}

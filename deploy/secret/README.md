@@ -1,6 +1,6 @@
-# Running xmppd at SECRET
+# Running Chat26 at SECRET
 
-Settings for an xmppd deployment on a SECRET network, following
+Settings for an Chat26 deployment on a SECRET network, following
 [docs/security-compliance.md](../../docs/security-compliance.md). They turn off
 everything that would carry data across the security boundary and turn on
 the controls the server offers. They do not make the system compliant by
@@ -23,14 +23,14 @@ console on an internal address, MFA required for admins, break-glass off.
 Postgres logs its own events: sign-ins, schema, role and privilege changes,
 and failed statements (ISM-1536). Include [postgresql.conf](postgresql.conf)
 in the server's configuration and forward its stderr to the central log
-facility as for xmppd. It does not log ordinary queries, which would copy
-message contents into the log. xmppd connects as `xmppd@<host>`, so each
-line names the xmppd host.
+facility as for Chat26. It does not log ordinary queries, which would copy
+message contents into the log. Chat26 connects as `chat26@<host>`, so each
+line names the Chat26 host.
 
 ## Runtime configuration
 
 Set these in the admin console (Configuration) or with
-`xmppd config export` / `config import`. Each change is versioned and audited.
+`chat26 config export` / `config import`. Each change is versioned and audited.
 
 | Setting | Value | Why |
 |---|---|---|
@@ -60,9 +60,9 @@ Set these in the admin console (Configuration) or with
 - **Push notifications** (XEP-0357): users register push services from their
   own clients, and the server has no switch to refuse them. Block outbound
   traffic to push services at the network boundary.
-- **Logs**: xmppd writes JSON to stderr, including every audit-log entry.
+- **Logs**: Chat26 writes JSON to stderr, including every audit-log entry.
   [fluent-bit/](fluent-bit/) ships it to Elasticsearch over TLS 1.3, with
   audit entries in their own index. Every line and audit entry names the
-  xmppd host (`log.host`, default the host name; ISM-0585). Postgres's log
+  Chat26 host (`log.host`, default the host name; ISM-0585). Postgres's log
   (above) needs its own route to the facility: the Fluent Bit config here
-  takes only xmppd's output.
+  takes only Chat26's output.

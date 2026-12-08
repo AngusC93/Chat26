@@ -2,14 +2,14 @@
 
 The web chat client can sign in to accounts on other XMPP servers ("Add account" → a host name or IP). A browser
 reaches a server only over WebSocket with a certificate the browser trusts. For servers that don't meet that (no
-WebSocket, port 5222/5223 only, or a certificate for the XMPP domain but not for the IP), xmppd can relay the session:
-the browser talks RFC 7395 WebSocket framing to xmppd, and xmppd talks the ordinary client protocol to the other server.
+WebSocket, port 5222/5223 only, or a certificate for the XMPP domain but not for the IP), Chat26 can relay the session:
+the browser talks RFC 7395 WebSocket framing to Chat26, and Chat26 talks the ordinary client protocol to the other server.
 
-**Privacy.** The relay terminates TLS on both sides, so xmppd can read a relayed session. OMEMO messages stay end-to-end
-encrypted. With SCRAM the password itself never passes through xmppd, but with PLAIN it does. The client warns about
-both. FAST tokens issued by the other server do pass through xmppd.
+**Privacy.** The relay terminates TLS on both sides, so Chat26 can read a relayed session. OMEMO messages stay end-to-end
+encrypted. With SCRAM the password itself never passes through Chat26, but with PLAIN it does. The client warns about
+both. FAST tokens issued by the other server do pass through Chat26.
 
-This protocol is xmppd's own, not a XEP.
+This protocol is Chat26's own, not a XEP.
 
 ## Settings (`chat_client.relay`, applied live)
 
@@ -24,7 +24,7 @@ This protocol is xmppd's own, not a XEP.
 **What a destination must pass, address by address, when dialled:**
 
 - The port is in `ports`.
-- The address is not one of xmppd's own listeners. This always applies.
+- The address is not one of Chat26's own listeners. This always applies.
 - Either an IP or CIDR entry contains the address, or a host-name entry matches the name dialled and the address is
   public. A name that resolves to a loopback, link-local (including 169.254.169.254), private, shared (100.64/10),
   multicast or unspecified address is refused unless a range lists it.
