@@ -11,7 +11,16 @@ import {
   OmemoError,
   OmemoStore,
 } from '@xmppd/chat-state';
-import { MemoryStore, NS, OMEMO_FALLBACK, fetchDevices, publishDevices, x } from '@xmppd/xmpp';
+import {
+  MemoryStore,
+  NS,
+  OMEMO_FALLBACK,
+  fetchDevices,
+  fetchDevices2,
+  publishDevices,
+  publishDevices2,
+  x,
+} from '@xmppd/xmpp';
 import { aesgcmSource, fetchEncryptedFile } from '@xmppd/omemo';
 
 const opened: ChatClient[] = [];
@@ -295,7 +304,7 @@ describe('OMEMO', () => {
     b.home!.leave(room);
   }, 60000);
 
-  // Against Syndace's python-omemo (OMEMO 0.3 backend), signed in as carol:
+  // Against Syndace's python-omemo (OMEMO 2 preferred, 0.3 too), signed in as carol:
   // make omemo-interop starts it and sets OMEMO_BOT.
   const interop = process.env['OMEMO_BOT'] ? it : it.skip;
   interop(
@@ -339,6 +348,10 @@ describe('OMEMO', () => {
       await publishDevices(
         c,
         (await fetchDevices(c, 'alice@localhost')).filter((d) => d !== firstId && d !== secondId),
+      );
+      await publishDevices2(
+        c,
+        (await fetchDevices2(c, 'alice@localhost')).filter((d) => d !== firstId && d !== secondId),
       );
     },
     90000,

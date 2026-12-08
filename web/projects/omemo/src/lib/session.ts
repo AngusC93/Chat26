@@ -61,6 +61,18 @@ export interface SessionState {
   skipped: SkippedKey[];
   /** Set until the peer answers: our messages go out as PreKeyWhisperMessages. */
   pending?: { preKeyId?: number; signedPreKeyId: number; baseKey: Bytes };
+  /** OMEMO 2: messages in the previous sending chain (its pn). */
+  previousCount?: number;
+  /** OMEMO 2: the associated data, Encode(IK_A) || Encode(IK_B). */
+  ad?: Bytes;
+}
+
+/** The ratchet's message header, as both wire formats carry it. */
+export interface RatchetHeader {
+  ratchet: Bytes;
+  counter: number;
+  /** Index of the last message on the sender's previous chain (pn - 1). */
+  previousCounter: number;
 }
 
 /** All sessions with one remote device; [0] is the current one. */
@@ -105,7 +117,7 @@ export class SessionError extends Error {
   }
 }
 
-const clone = <T>(x: T): T => structuredClone(x);
+export const clone = <T>(x: T): T => structuredClone(x);
 
 /* ---------------- X3DH ---------------- */
 
@@ -402,7 +414,11 @@ export async function decryptPreKeyMessage(
   };
 }
 
-function promote(record: SessionRecord, i: number, s: { state: SessionState }): SessionRecord {
+export function promote(
+  record: SessionRecord,
+  i: number,
+  s: { state: SessionState },
+): SessionRecord {
   const sessions = record.sessions.slice();
   sessions.splice(i, 1);
   return { sessions: [s.state, ...sessions] };
@@ -430,7 +446,11 @@ async function decryptWith(
 }
 
 /** Finds or derives the message key for msg, updating s's chains. */
-function takeMessageKey(s: SessionState, msg: WhisperMessage): Bytes {
+export function takeMessageKey(
+  s: SessionState,
+  msg: RatchetHeader,
+  root: (rootKey: Bytes, dhOut: Bytes) => [Bytes, Bytes] = deriveRoot,
+): Bytes {
   const skippedAt = s.skipped.findIndex(
     (k) => k.index === msg.counter && equal(k.ratchet, msg.ratchet),
   );
@@ -444,11 +464,12 @@ function takeMessageKey(s: SessionState, msg: WhisperMessage): Bytes {
     const old = s.receiving.find((c) => equal(c.ratchet, s.theirRatchet));
     // previousCounter is the index of the last message on the old chain.
     if (old) skipTo(s, old, msg.previousCounter + 1);
-    const [root1, recvKey] = deriveRoot(s.rootKey, dh(s.ourRatchet.priv, msg.ratchet));
+    const [root1, recvKey] = root(s.rootKey, dh(s.ourRatchet.priv, msg.ratchet));
     chain = { ratchet: msg.ratchet.slice(), key: recvKey, index: 0 };
     s.previousCounter = s.sending ? Math.max(s.sending.index - 1, 0) : 0;
+    s.previousCount = s.sending?.index ?? 0;
     s.ourRatchet = generateKeyPair();
-    const [root2, sendKey] = deriveRoot(root1, dh(s.ourRatchet.priv, msg.ratchet));
+    const [root2, sendKey] = root(root1, dh(s.ourRatchet.priv, msg.ratchet));
     s.rootKey = root2;
     s.sending = { key: sendKey, index: 0 };
     s.theirRatchet = msg.ratchet.slice();

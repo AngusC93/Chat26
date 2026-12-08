@@ -121,3 +121,30 @@ export function xeddsaVerify(pub: Bytes, msg: Bytes, sig: Bytes): boolean {
     return false;
   }
 }
+
+/**
+ * OMEMO 2 publishes identity keys in Ed25519 form: the Edwards point for a
+ * Montgomery u-coordinate, with sign bit 0 (as XEdDSA signs).
+ */
+export function edFromMont(pub: Bytes): Bytes {
+  const u = le(pub);
+  if (pub.length !== 32 || u >= p || u === p - 1n) throw new Error('omemo: bad public key');
+  return toLE((((u - 1n + p) % p) * modPow(u + 1n, p - 2n, p)) % p);
+}
+
+/** The Montgomery u-coordinate of an Ed25519 public key (RFC 7748 §4.1). */
+export function montFromEd(pub: Bytes): Bytes {
+  if (pub.length !== 32) throw new Error('omemo: bad public key');
+  const y = le(pub) & ((1n << 255n) - 1n);
+  if (y >= p || y === 1n) throw new Error('omemo: bad public key');
+  return toLE((((1n + y) % p) * modPow((1n - y + p) % p, p - 2n, p)) % p);
+}
+
+/** A plain Ed25519 signature check (OMEMO 2 bundles). */
+export function ed25519Verify(pub: Bytes, msg: Bytes, sig: Bytes): boolean {
+  try {
+    return ed25519.verify(sig, msg, pub, { zip215: false });
+  } catch {
+    return false;
+  }
+}

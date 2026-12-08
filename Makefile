@@ -34,7 +34,7 @@ ui-test:
 chat-it:
 	cd web && NODE_EXTRA_CA_CERTS=$(CURDIR)/deploy/dev/certs/ca.crt $(NPM) exec vitest -- run -c projects/xmpp/vitest.it.config.mjs --root .
 
-# OMEMO interop with a reference implementation (python-omemo, OMEMO 0.3)
+# OMEMO interop with a reference implementation (python-omemo: OMEMO 2 and 0.3)
 # signed in as carol, in a container; needs the same running dev stack.
 omemo-interop:
 	docker build -q -t xmppd-omemo-bot deploy/dev/omemo-bot

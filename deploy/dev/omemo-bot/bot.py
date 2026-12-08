@@ -1,14 +1,21 @@
 """
 OMEMO interop bot for the dev stack. Signs in as a dev user and:
 
+Both OMEMO 0.3 and OMEMO 2: slixmpp-omemo has no SCE (XEP-0420) yet, so the
+bot builds and opens OMEMO 2's SCE envelopes itself.
+
 - answers an encrypted message with an encrypted "echo: <text>";
 - answers the plain message "start" by opening an encrypted session to the
   sender itself, sending "hello from python-omemo".
 
 Trust is blind (BTBV) and kept in memory: each run is a new device.
 """
+import ast
 import asyncio
+import base64
 import logging
+import secrets
+import xml.etree.ElementTree as ET
 import os
 import sys
 from typing import Any, Dict, FrozenSet, Optional
@@ -21,6 +28,30 @@ from slixmpp.stanza import Message
 from slixmpp.xmlstream.handler import CoroutineCallback
 from slixmpp.xmlstream.matcher import MatchXPath
 from slixmpp_omemo import TrustLevel, XEP_0384
+import oldmemo
+import oldmemo.etree
+import twomemo
+import twomemo.etree
+
+SCE = "urn:xmpp:sce:1"
+
+
+def sce_envelope(body: str, sender: str) -> bytes:
+    env = ET.Element(f"{{{SCE}}}envelope")
+    content = ET.SubElement(env, f"{{{SCE}}}content")
+    ET.SubElement(content, "{jabber:client}body").text = body
+    ET.SubElement(env, f"{{{SCE}}}rpad").text = base64.b64encode(secrets.token_bytes(12)).decode()
+    ET.SubElement(env, f"{{{SCE}}}from", jid=sender)
+    return ET.tostring(env)
+
+
+def sce_body(plaintext: bytes, sender: str) -> str:
+    env = ET.fromstring(plaintext)
+    frm = env.find(f"{{{SCE}}}from")
+    if env.tag != f"{{{SCE}}}envelope" or (frm is not None and frm.get("jid", "").split("/")[0] != sender):
+        raise ValueError("bad SCE envelope")
+    body = env.find(f"{{{SCE}}}content/{{jabber:client}}body")
+    return body.text if body is not None and body.text else ""
 
 
 class MemoryStorage(Storage):
@@ -77,13 +108,26 @@ class Bot(ClientXMPP):
         await self.get_roster()
 
     async def send_encrypted(self, to: JID, text: str) -> None:
-        msg = self.make_message(mto=to.bare, mtype="chat")
-        msg["body"] = text
-        encrypted, errors = await self.plugin["xep_0384"].encrypt_message(msg, {JID(to.bare)})
+        omemo = self.plugin["xep_0384"]
+        await omemo.refresh_device_lists({JID(to.bare)})
+        sm = await omemo.get_session_manager()
+        messages, errors = await sm.encrypt(
+            frozenset({to.bare}),
+            {
+                twomemo.twomemo.NAMESPACE: sce_envelope(text, self.boundjid.bare),
+                oldmemo.oldmemo.NAMESPACE: text.encode(),
+            },
+            backend_priority_order=[twomemo.twomemo.NAMESPACE, oldmemo.oldmemo.NAMESPACE],
+        )
         for e in errors:
             logging.warning("encryption error: %r", e)
-        if encrypted is not None:
-            encrypted.send()
+        msg = self.make_message(mto=to.bare, mtype="chat", mbody="This message is OMEMO encrypted.")
+        msg.enable("store")
+        for m in messages:
+            ser = twomemo.etree.serialize_message if m.namespace == twomemo.twomemo.NAMESPACE else oldmemo.etree.serialize_message
+            msg.append(ser(m))
+            print(f"SENT {m.namespace}", flush=True)
+        msg.send()
 
     async def on_message(self, stanza: Message) -> None:
         if stanza["type"] not in {"chat", "normal"} or stanza["from"].bare == self.boundjid.bare:
@@ -92,14 +136,21 @@ class Bot(ClientXMPP):
         sender = stanza["from"]
         if omemo.is_encrypted(stanza):
             try:
-                msg, device = await omemo.decrypt_message(stanza)
+                try:
+                    msg, device = await omemo.decrypt_message(stanza)
+                    body, ns = msg["body"], "0.3"
+                except NotImplementedError as e:
+                    # OMEMO 2 decrypted; only the SCE unpacking is missing upstream.
+                    plaintext = ast.literal_eval(str(e).split("Plaintext: ", 1)[1])
+                    if plaintext is None:
+                        return  # an empty OMEMO message: session upkeep only
+                    body, ns = sce_body(plaintext, sender.bare), "2"
             except Exception as e:  # noqa: BLE001 - report every failure to the test
                 logging.exception("decrypt failed")
                 self.send_message(mto=sender.bare, mtype="chat", mbody=f"decrypt failed: {type(e).__name__}: {e}")
                 return
-            body = msg["body"]
             if body:
-                print(f"DECRYPTED from {device.bare_jid}/{device.device_id}: {body}", flush=True)
+                print(f"DECRYPTED omemo {ns} from {sender.bare}: {body}", flush=True)
                 await self.send_encrypted(sender, f"echo: {body}")
         elif stanza["body"] == "start":
             await self.send_encrypted(sender, "hello from python-omemo")

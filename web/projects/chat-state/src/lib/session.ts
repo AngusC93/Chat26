@@ -256,6 +256,7 @@ export class AccountSession {
       c,
       [...new Set([...members, ...present])].filter((j) => j !== own),
       body,
+      r.jid,
     );
   }
 
@@ -300,7 +301,7 @@ export class AccountSession {
         m.body = hit.body;
         m.encryption = ownHere ? 'verified' : hit.trust;
       } else {
-        const r = await o.decrypt(c, sender, el, key);
+        const r = await o.decrypt(c, sender, el, key, m.type === 'groupchat' ? m.peer : undefined);
         m.body = r.body;
         m.encryption = r.trust;
       }
@@ -702,7 +703,7 @@ export class AccountSession {
     }
     const dev = parseDevicesEvent(s);
     if (dev) {
-      if (dev.jid) this.omemo?.onDevices(c, dev.jid, dev.devices);
+      if (dev.jid) this.omemo?.onDevices(c, dev.jid, dev.devices, dev.version);
       return;
     }
     if (s.name === 'message' && s.attr('type') === 'error' && s.attr('id')) {

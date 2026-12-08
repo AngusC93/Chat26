@@ -16,6 +16,16 @@ import {
   decryptMessage,
   decryptPayload,
   decryptPreKeyMessage,
+  decryptKeyExchange2,
+  decryptMessage2,
+  decryptPayload2,
+  emptyPayload2,
+  encrypt2,
+  encryptPayload2,
+  identity2,
+  initiate2,
+  montFromEd,
+  signPreKey2,
   encrypt as ratchetEncrypt,
   encryptPayload,
   equal,
@@ -34,8 +44,15 @@ import {
   StanzaError,
   bare,
   deleteBundle,
+  deleteBundle2,
   fetchBundle,
+  fetchBundle2,
   fetchDevices,
+  fetchDevices2,
+  openSceEnvelope,
+  publishBundle2,
+  publishDevices2,
+  sceEnvelope,
   keyTransportMessage,
   ownBundleNodes,
   publishBundle,
@@ -111,6 +128,8 @@ export class Omemo {
   private device?: OwnDevice;
   private preKeys = new Map<number, KeyPair>();
   private devices = new Map<string, { ids: number[]; fetched: number }>();
+  /** The same, for OMEMO 2 device lists. */
+  private devices2 = new Map<string, { ids: number[]; fetched: number }>();
   private queue: Promise<unknown> = Promise.resolve();
   private bundleDirty = false;
 
@@ -178,6 +197,28 @@ export class Omemo {
       const mine = await fetchDevices(c, this.account).catch((): number[] => []);
       this.devices.set(this.account, { ids: mine, fetched: Date.now() });
       if (!mine.includes(d.id)) await publishDevices(c, [...mine, d.id]);
+      // OMEMO 2 alongside: the same keys, its own bundle and device list.
+      try {
+        await this.publishBundle2(c);
+        const mine2 = await fetchDevices2(c, this.account).catch((): number[] => []);
+        this.devices2.set(this.account, { ids: mine2, fetched: Date.now() });
+        if (!mine2.includes(d.id)) await publishDevices2(c, [...mine2, d.id]);
+      } catch {
+        // 0.3 still works; OMEMO 2 is tried again next start.
+      }
+    });
+  }
+
+  private async publishBundle2(c: Connection): Promise<void> {
+    const d = this.device!;
+    await publishBundle2(c, d.id, {
+      ik: identity2(this.local),
+      spk: {
+        id: d.signedPreKey.id,
+        pub: d.signedPreKey.pair.pub,
+        signature: signPreKey2(this.local, d.signedPreKey.pair.pub),
+      },
+      preKeys: [...this.preKeys].map(([id, k]) => ({ id, pub: k.pub })),
     });
   }
 
@@ -252,6 +293,13 @@ export class Omemo {
               mine.filter((id) => id !== d.id),
             );
           await deleteBundle(c, d.id);
+          const mine2 = await fetchDevices2(c, this.account);
+          if (mine2.includes(d.id))
+            await publishDevices2(
+              c,
+              mine2.filter((id) => id !== d.id),
+            );
+          await deleteBundle2(c, d.id).catch(() => undefined);
         } catch {
           // Offline or refused: other devices just keep a stale entry.
         }
@@ -275,14 +323,29 @@ export class Omemo {
     const keep = (await fetchDevices(c, this.account)).filter((id) => !drop.has(id));
     await publishDevices(c, keep);
     this.devices.set(this.account, { ids: keep, fetched: Date.now() });
+    for (const id of drop) await deleteBundle2(c, id).catch(() => undefined);
+    const keep2 = (await fetchDevices2(c, this.account).catch((): number[] => [])).filter(
+      (id) => !drop.has(id),
+    );
+    await publishDevices2(c, keep2).catch(() => undefined);
+    this.devices2.set(this.account, { ids: keep2, fetched: Date.now() });
     this.changed.update((n) => n + 1);
   }
 
   /** A device list pushed to us. Our own list must keep listing us. */
-  onDevices(c: Connection, jid: string, ids: number[]): void {
+  onDevices(c: Connection, jid: string, ids: number[], version?: 2): void {
+    const d = this.device;
+    if (version === 2) {
+      this.devices2.set(jid, { ids, fetched: Date.now() });
+      this.changed.update((n) => n + 1);
+      if (d && jid === this.account && !ids.includes(d.id))
+        void this.publishBundle2(c)
+          .then(() => publishDevices2(c, [...ids, d.id]))
+          .catch(() => undefined);
+      return;
+    }
     this.devices.set(jid, { ids, fetched: Date.now() });
     this.changed.update((n) => n + 1);
-    const d = this.device;
     // Removed by another device of ours while still in use: back on the list,
     // with our bundle, which the removal deleted.
     if (d && jid === this.account && !ids.includes(d.id))
@@ -299,9 +362,18 @@ export class Omemo {
     return ids;
   }
 
+  private async deviceIds2(c: Connection, jid: string): Promise<number[]> {
+    const cached = this.devices2.get(jid);
+    if (cached && Date.now() - cached.fetched < DEVICES_TTL_MS) return cached.ids;
+    const ids = await fetchDevices2(c, jid).catch(() => cached?.ids ?? []);
+    this.devices2.set(jid, { ids, fetched: Date.now() });
+    return ids;
+  }
+
   /** Whether jid has published any OMEMO device (so encryption is possible). */
   async available(c: Connection, jid: string): Promise<boolean> {
-    return (await this.deviceIds(c, bare(jid))).length > 0;
+    const j = bare(jid);
+    return (await this.deviceIds(c, j)).length > 0 || (await this.deviceIds2(c, j)).length > 0;
   }
 
   /* ---------- trust ---------- */
@@ -373,10 +445,16 @@ export class Omemo {
     c: Connection,
     recipients: string[],
     body: string | undefined,
+    room?: string,
   ): Promise<EncryptedElement> {
     return this.serial(async () => {
       const d = this.device;
       if (!d) throw new OmemoError('OMEMO is not ready yet.', 'failed');
+      const peers2 = [...new Set(recipients.map(bare))].filter((j) => j !== this.account);
+      // OMEMO 2 when every recipient has it; otherwise 0.3, which all our devices read.
+      let v2 = peers2.length > 0;
+      for (const j of peers2) if (v2 && (await this.deviceIds2(c, j)).length === 0) v2 = false;
+      if (v2) return this.encrypt2(c, peers2, body, room);
       const p =
         body === undefined ? keyTransport() : await encryptPayload(new TextEncoder().encode(body));
       const keys: EncryptedKey[] = [];
@@ -406,6 +484,77 @@ export class Omemo {
         throw new OmemoError('New keys need a decision before sending.', 'undecided', undecided);
       return { sid: d.id, iv: p.iv, keys, payload: p.payload };
     });
+  }
+
+  private async encrypt2(
+    c: Connection,
+    peers: string[],
+    body: string | undefined,
+    room?: string,
+  ): Promise<EncryptedElement> {
+    const d = this.device!;
+    const p =
+      body === undefined
+        ? emptyPayload2()
+        : await encryptPayload2(new TextEncoder().encode(sceEnvelope(body, this.account, room)));
+    const keys: EncryptedKey[] = [];
+    const undecided: DeviceInfo[] = [];
+    for (const jid of [...peers, this.account]) {
+      const ids = (await this.deviceIds2(c, jid)).filter(
+        (id) => !(jid === this.account && id === d.id),
+      );
+      let usable = 0;
+      for (const id of ids) {
+        const k = await this.keyFor2(c, jid, id, p.keyMaterial, undecided).catch(() => undefined);
+        if (k) {
+          keys.push(k);
+          usable++;
+        }
+      }
+      if (jid !== this.account && usable === 0 && !undecided.some((u) => u.jid === jid))
+        throw new OmemoError(`None of ${jid}’s devices can be encrypted to.`, 'no-trusted-devices');
+    }
+    if (undecided.length)
+      throw new OmemoError('New keys need a decision before sending.', 'undecided', undecided);
+    return { version: 2, sid: d.id, iv: new Uint8Array(0), keys, payload: p.payload };
+  }
+
+  /** Trust check shared by both versions; false when the device must be skipped. */
+  private async usable(
+    jid: string,
+    device: number,
+    identity: Bytes,
+    undecided: DeviceInfo[],
+  ): Promise<boolean> {
+    const trust = await this.learn(jid, device, identity);
+    if (trust === 'distrusted') return false;
+    if (trust === 'undecided') {
+      undecided.push({ jid, device, fingerprint: fingerprintOf(identity), trust, active: true });
+      return false;
+    }
+    return true;
+  }
+
+  private async keyFor2(
+    c: Connection,
+    jid: string,
+    device: number,
+    keyMaterial: Bytes,
+    undecided: DeviceInfo[],
+  ): Promise<EncryptedKey | undefined> {
+    const path = `session2/${jid}/${device}`;
+    let record = (await this.store.get<SessionRecord>(path)) ?? { sessions: [] };
+    if (!record.sessions[0]) {
+      const b = await fetchBundle2(c, jid, device);
+      if (!b || b.preKeys.length === 0) return undefined;
+      if (!(await this.usable(jid, device, montFromEd(b.ik), undecided))) return undefined;
+      const pk = b.preKeys[randomBelow(b.preKeys.length)]!;
+      record = { sessions: [initiate2(this.local, { ik: b.ik, spk: b.spk, preKey: pk })] };
+    } else if (!(await this.usable(jid, device, record.sessions[0].remoteIdentity, undecided)))
+      return undefined;
+    const r = await encrypt2(record, this.local, keyMaterial);
+    await this.store.set(path, r.record);
+    return { rid: device, jid, preKey: r.message.kex, data: r.message.body };
   }
 
   /** The <key/> for one device, starting a session from its bundle when needed. */
@@ -481,6 +630,7 @@ export class Omemo {
     from: string,
     el: EncryptedElement,
     cacheKey?: string,
+    room?: string,
   ): Promise<{ body?: string; trust: MessageTrust }> {
     return this.serial(async () => {
       const d = this.device;
@@ -490,28 +640,42 @@ export class Omemo {
         const hit = await this.store.get<{ body?: string; trust: MessageTrust }>(`msg/${cacheKey}`);
         if (hit) return hit;
       }
-      const key = el.keys.find((k) => k.rid === d.id);
+      const v2 = el.version === 2;
+      const key = el.keys.find((k) => k.rid === d.id && (!v2 || k.jid === this.account));
       if (!key) throw new OmemoError('Not encrypted for this device.', 'not-for-us');
-      const path = `session/${jid}/${el.sid}`;
+      const path = `${v2 ? 'session2' : 'session'}/${jid}/${el.sid}`;
       const record = (await this.store.get<SessionRecord>(path)) ?? { sessions: [] };
+      const keySource = {
+        signedPreKey: async (id: number) =>
+          id === d.signedPreKey.id
+            ? d.signedPreKey.pair
+            : id === d.previousSignedPreKey?.id
+              ? d.previousSignedPreKey.pair
+              : undefined,
+        preKey: async (id: number) => this.preKeys.get(id),
+      };
       let r;
       try {
-        r = key.preKey
-          ? await decryptPreKeyMessage(
-              record,
-              this.local,
-              {
-                signedPreKey: async (id) =>
-                  id === d.signedPreKey.id
-                    ? d.signedPreKey.pair
-                    : id === d.previousSignedPreKey?.id
-                      ? d.previousSignedPreKey.pair
-                      : undefined,
-                preKey: async (id) => this.preKeys.get(id),
-              },
-              key.data,
-            )
-          : await decryptMessage(record, this.local, key.data);
+        r = v2
+          ? key.preKey
+            ? await decryptKeyExchange2(record, this.local, keySource, key.data)
+            : await decryptMessage2(record, key.data)
+          : key.preKey
+            ? await decryptPreKeyMessage(
+                record,
+                this.local,
+                {
+                  signedPreKey: async (id) =>
+                    id === d.signedPreKey.id
+                      ? d.signedPreKey.pair
+                      : id === d.previousSignedPreKey?.id
+                        ? d.previousSignedPreKey.pair
+                        : undefined,
+                  preKey: async (id) => this.preKeys.get(id),
+                },
+                key.data,
+              )
+            : await decryptMessage(record, this.local, key.data);
       } catch (e) {
         throw new OmemoError(
           e instanceof SessionError ? e.message : 'The message could not be decrypted.',
@@ -524,17 +688,26 @@ export class Omemo {
         this.preKeys.delete(r.usedPreKeyId);
         this.fillPreKeys();
         await this.saveDevice();
-        void this.serial(() =>
-          this.bundleDirty ? this.publishBundle(c) : Promise.resolve(),
-        ).catch(() => undefined);
+        void this.serial(async () => {
+          if (!this.bundleDirty) return;
+          await this.publishBundle(c);
+          await this.publishBundle2(c).catch(() => undefined);
+        }).catch(() => undefined);
         // Answer at once, so their next messages stop carrying our prekey.
         if (jid !== this.account || el.sid !== d.id)
-          void this.sendKeyTransport(c, jid, el.sid).catch(() => undefined);
+          void this.sendKeyTransport(c, jid, el.sid, v2).catch(() => undefined);
       }
       const trust: MessageTrust =
         known === 'verified' ? 'verified' : known === 'blind' ? 'blind' : 'untrusted';
       const out: { body?: string; trust: MessageTrust } = { trust };
-      if (el.payload) {
+      if (el.payload && v2) {
+        try {
+          const env = new TextDecoder().decode(await decryptPayload2(r.plaintext, el.payload));
+          out.body = openSceEnvelope(env, jid, room);
+        } catch {
+          throw new OmemoError('The message was damaged.', 'failed');
+        }
+      } else if (el.payload) {
         try {
           out.body = new TextDecoder().decode(await decryptPayload(r.plaintext, el.iv, el.payload));
         } catch {
@@ -547,8 +720,21 @@ export class Omemo {
   }
 
   /** An empty OMEMO message to one device, completing the session on its side. */
-  private sendKeyTransport(c: Connection, jid: string, device: number): Promise<void> {
+  private sendKeyTransport(c: Connection, jid: string, device: number, v2 = false): Promise<void> {
     return this.serial(async () => {
+      if (v2) {
+        const k = await this.keyFor2(c, jid, device, emptyPayload2().keyMaterial, []);
+        if (k)
+          c.send(
+            keyTransportMessage(jid, {
+              version: 2,
+              sid: this.device!.id,
+              iv: new Uint8Array(0),
+              keys: [k],
+            }),
+          );
+        return;
+      }
       const p = keyTransport();
       const k = await this.keyFor(c, jid, device, p.keyMaterial, []);
       if (!k) return;
