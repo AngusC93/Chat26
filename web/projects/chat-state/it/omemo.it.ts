@@ -1,5 +1,5 @@
 /**
- * OMEMO between two accounts on the dev xmppd: encrypted 1:1 chat both ways,
+ * OMEMO between two accounts on the dev Chat26 server: encrypted 1:1 chat both ways,
  * corrections, history from the archive, a new device, trust decisions, and
  * a members-only room. Run with `make chat-it`.
  */

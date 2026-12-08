@@ -1,7 +1,7 @@
-# Development bootstrap file. `make deploy/dev/xmppd.toml` fills in @DIR@.
+# Development bootstrap file. `make deploy/dev/chat26.toml` fills in @DIR@.
 
 [database]
-dsn = "postgres://xmppd:xmppd-dev-only@127.0.0.1:55432/xmppd?sslmode=disable"
+dsn = "postgres://xmppd:chat26-dev-only@127.0.0.1:55432/xmppd?sslmode=disable"
 
 [admin]
 listen = "127.0.0.1:8443"

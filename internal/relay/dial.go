@@ -127,7 +127,7 @@ func (s *Service) isLocal(ip netip.Addr) bool {
 	return false
 }
 
-// ownPort reports whether port is one of xmppd's listener ports.
+// ownPort reports whether port is one of Chat26's listener ports.
 func (s *Service) ownPort(port int) bool {
 	l := s.Config.Load().Server.Listeners
 	for _, a := range []string{l.C2S, l.C2SDirectTLS, l.S2S, l.S2SDirectTLS, l.HTTPS, l.Component} {

@@ -7,7 +7,7 @@
 [database]
 # Prefer dsn_file (mode 0600) so credentials stay out of this file. Off this
 # host use sslmode=verify-full: Chat26 then holds the connection to TLS 1.3.
-dsn = "postgres://xmppd:xmppd-dev-only@127.0.0.1:55432/xmppd?sslmode=disable"
+dsn = "postgres://xmppd:chat26-dev-only@127.0.0.1:55432/xmppd?sslmode=disable"
 # dsn_file = "/etc/chat26/db.dsn"
 max_conns = 16
 

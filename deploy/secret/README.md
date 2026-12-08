@@ -15,7 +15,7 @@ Cryptographic Module (`GOFIPS140`, CMVP #5247 for v1.0.0) and run in FIPS
 
 ## Bootstrap
 
-Start from [xmppd.toml](xmppd.toml): Postgres over verified TLS, the admin
+Start from [chat26.toml](chat26.toml): Postgres over verified TLS, the admin
 console on an internal address, MFA required for admins, break-glass off.
 
 ## Database logging

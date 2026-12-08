@@ -116,7 +116,7 @@ device publishes both, with the same identity key. Messages go out as OMEMO 2 wh
 OMEMO 2 device list, otherwise as 0.3; both are read. OMEMO 2 messages carry an SCE envelope (XEP-0420) with
 the body, random padding, the sender and, in group chats, the room, which are checked on receipt.
 
-- Our own implementation (`web/projects/omemo`, MIT) on `@noble/curves`/`@noble/hashes` and WebCrypto: X3DH,
+- Our own implementation (`web/projects/omemo`, proprietary like the rest) on `@noble/curves`/`@noble/hashes` and WebCrypto: X3DH,
   the double ratchet (at most 2000 skipped keys per message and per session, 5 receiving chains, 40 archived
   sessions per device), XEdDSA, the libsignal v3 wire format, and OMEMO 2's own KDF labels, AES-256-CBC with a
   16-byte HMAC, Ed25519-form identity keys and protobuf messages.

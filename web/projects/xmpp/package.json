@@ -2,7 +2,7 @@
   "name": "@xmppd/xmpp",
   "version": "0.1.0",
   "private": true,
-  "description": "XMPP protocol core for the xmppd web client. No framework; runs in browsers and Node.",
+  "description": "XMPP protocol core for the Chat26 web client. No framework; runs in browsers and Node.",
   "sideEffects": false,
   "exports": {
     ".": "./src/public-api.ts"

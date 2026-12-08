@@ -7,9 +7,9 @@ web/test-results
 web/examples/*/node_modules
 deploy/dev/certs
 deploy/dev/peer
-deploy/dev/xmppd.toml
+deploy/dev/chat26.toml
 deploy/dev/secrets.key
 deploy/dev/oidc-client-secret
 *.key
 *.dsn
-deploy/dev/xmppd.container.toml
+deploy/dev/chat26.container.toml

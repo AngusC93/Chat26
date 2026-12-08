@@ -2,7 +2,7 @@
   "name": "@xmppd/omemo",
   "version": "0.1.0",
   "private": true,
-  "license": "MIT",
+  "license": "UNLICENSED",
   "sideEffects": false,
   "dependencies": {
     "@noble/curves": "^2.4.0",

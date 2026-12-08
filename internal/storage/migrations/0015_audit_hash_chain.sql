@@ -1,7 +1,7 @@
 -- A hash chain over the audit log (ISM-1815, 1985): each entry's hash covers
 -- the previous entry's hash and its own contents, so changing or removing
 -- an entry, or putting one in between, breaks the chain from that entry on.
--- AuditStore.Verify (xmppd admin verify-audit) recomputes it.
+-- AuditStore.Verify (Chat26 admin verify-audit) recomputes it.
 --
 -- The hash is computed here, in the database, so every writer is covered.
 -- Entries are chained in id order; the trigger assigns the id itself while

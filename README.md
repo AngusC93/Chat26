@@ -20,7 +20,7 @@ The image is distroless, runs as uid 65532, and exposes 5222, 5223, 5269, 5270, 
 bootstrap file at `/etc/chat26/chat26.toml` (see `deploy/chat26.example.toml`), plus the secrets key and
 certificates it names, and a volume at `/var/lib/chat26` if `file_transfer.storage_path` points there.
 To run it on the dev stack instead of `make dev-run`, use `make dev-app` (after `make dev-init` once). It is
-the `xmppd` service in `deploy/compose.yaml`, profile `app`, with host networking because the dev config
+the `chat26` service in `deploy/compose.yaml`, profile `app`, with host networking because the dev config
 reaches Postgres, LDAP and Dex on localhost. It uses the same ports as `dev-run`, so stop one before starting
 the other. `make dev-down` stops it. Uploads in this setup live in a tmpfs and are lost on restart.
 
@@ -49,7 +49,7 @@ Dev users: `alice` / `alice-dev-pw`, `bob` / `bob-dev-pw` and `carol` / `carol-d
 ### Admin console
 
 Open https://localhost:8443/ and sign in through Dex with a directory account. Roles come from LDAP
-groups (`deploy/dev/xmppd.toml.in`): alice is **admin**, bob **operator**, carol **viewer**. Your browser
+groups (`deploy/dev/chat26.toml.in`): alice is **admin**, bob **operator**, carol **viewer**. Your browser
 needs to trust the dev CA, `deploy/dev/certs/ca.crt`, for `localhost:8443` and Dex on `localhost:5556`.
 
 - **Dashboard**: live sessions, throughput and routing latency (Server-Sent Events, one sample per second),
@@ -71,8 +71,8 @@ Configuration can also be exported and imported from the command line; a running
 imported version at once:
 
 ```sh
-go run ./cmd/xmppd -config deploy/dev/xmppd.toml config export -redact > cfg.json
-go run ./cmd/xmppd -config deploy/dev/xmppd.toml config import -f cfg.json -comment "from file"
+go run ./cmd/chat26 -config deploy/dev/chat26.toml config export -redact > cfg.json
+go run ./cmd/chat26 -config deploy/dev/chat26.toml config import -f cfg.json -comment "from file"
 ```
 
 ### Federation

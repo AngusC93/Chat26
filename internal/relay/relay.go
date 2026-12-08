@@ -116,7 +116,7 @@ type Service struct {
 	// Audit records each relayed connection; optional.
 	Audit func(actor, action, target string, details map[string]any)
 	// Local reports whether ip is an address of this host, so the relay
-	// never loops back into xmppd's own listeners; nil uses the
+	// never loops back into Chat26's own listeners; nil uses the
 	// interface addresses.
 	Local func(ip netip.Addr) bool
 	Log   *slog.Logger
