@@ -11,6 +11,10 @@ updates:
     directory: /web
     schedule: { interval: weekly }
     cooldown: { default-days: 1 }
+    ignore:
+      # @angular/build 22.3 needs typescript >=6.0 <6.1; raise with Angular.
+      - dependency-name: typescript
+        versions: [">=6.1"]
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: weekly }
