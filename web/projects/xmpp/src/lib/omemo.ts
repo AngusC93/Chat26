@@ -511,10 +511,9 @@ function encryptedElement2(e: EncryptedElement): XmlElement {
 
 /** The SCE envelope (XEP-0420) OMEMO 2 encrypts: body, random padding, sender. */
 export function sceEnvelope(body: string, from: string, to?: string): string {
-  const pad = crypto.getRandomValues(
-    new Uint8Array(1 + (crypto.getRandomValues(new Uint8Array(1))[0]! % 200)),
-  );
-  const rpad = toBase64(pad).slice(0, pad.length);
+  // 1 to 128 random bytes: a 7-bit mask keeps every length equally likely.
+  const len = 1 + (crypto.getRandomValues(new Uint8Array(1))[0]! & 0x7f);
+  const rpad = toBase64(crypto.getRandomValues(new Uint8Array(len)));
   return x(
     'envelope',
     SCE,
