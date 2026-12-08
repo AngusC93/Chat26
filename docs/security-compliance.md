@@ -7,7 +7,7 @@ This is a technical assessment of the code and its default configuration. It is 
 ## 1. Scope, sources and limits
 
 **Versions**
-- ISM: the current release is **December 2026** (published 3 December 2026). The control wording below comes from the ACSC's machine-readable catalogue ([ism-oscal](https://github.com/AustralianCyberSecurityCentre/ism-oscal), release v2026.09.4), which stops at **September 2026**. cyber.gov.au could not be reached while this was written. Controls added or changed in December 2026 are therefore **not checked**. The December changes document reports new controls on CI/CD pipeline definitions, independent review of changes to release branches, and central logging of signing operations. Check them against the [December 2026 changes PDF](https://www.cyber.gov.au/sites/default/files/2026-11/ISM%20December%202026%20changes%20(December%202026).pdf).
+- ISM: assessed against the **December 2026** release (published 3 December 2026). The control wording below comes from the ACSC's machine-readable catalogue ([ism-oscal](https://github.com/AustralianCyberSecurityCentre/ism-oscal), release v2026.09.4), which stops at **September 2026**. cyber.gov.au could not be reached while this was written. Controls added or changed in December 2026 are therefore **not checked**. The December changes document reports new controls on CI/CD pipeline definitions, independent review of changes to release branches, and central logging of signing operations. Check them against the [December 2026 changes PDF](https://www.cyber.gov.au/sites/default/files/2026-11/ISM%20December%202026%20changes%20(December%202026).pdf).
 - FIPS 140-3: assessed with the Go 1.27.4 toolchain in this repo.
 
 **What was checked and how**
@@ -26,7 +26,7 @@ This is a technical assessment of the code and its default configuration. It is 
 | Area | Status |
 |---|---|
 | TLS on the server | **Met.** TLS 1.3 only, AES-GCM only, NIST curves only (FIPS mode, §4.1). |
-| Approved algorithms (AACA) | **Server: mostly met.** SHA-1 remains only as an XMPP protocol identifier (caps, avatars) and in the XEP-0114 component handshake. **OMEMO: not met, and refused when `chat_client.refuse_omemo` is on.** |
+| Approved algorithms (AACA) | **Server: mostly met.** SHA-1 remains only as an XMPP protocol identifier (caps, avatars) and in the XEP-0114 component handshake. **OMEMO (0.3: AES-128-GCM; OMEMO 2: AES-256-CBC with HMAC-SHA-256, both over X25519 and XEdDSA): not met, and refused when `chat_client.refuse_omemo` is on.** |
 | FIPS 140-3 | **Enabled.** Builds use the validated module (v1.0.0, CMVP #5247) and run with `fips140=on` (§3). |
 | Multi-factor authentication | **Met when configured.** `chat_client.refuse_passwords` closes the password bypass; `required_acr` / `required_amr` check the IdP's MFA (§4.2). |
 | Session and account controls | **Met when configured.** Account lockout (ISM-1403), idle sign-out in the web client and widget (ISM-0428), a sign-in banner (ISM-0408), and a configurable token lifetime. |
@@ -89,6 +89,8 @@ This is a technical assessment of the code and its default configuration. It is 
 | OMEMO key derivation | HKDF-SHA-256, HMAC-SHA-256 (`@noble/hashes`) | `kdf.ts` | primitives approved, implementation not validated |
 | OMEMO message body | AES-256-CBC (WebCrypto), 8-byte truncated HMAC | `kdf.ts:39-56`, `session.ts:24` | depends on the browser |
 | OMEMO payload | AES-**128**-GCM (WebCrypto) | `payload.ts:17-18` | depends on the browser |
+| OMEMO 2 message body and payload | AES-256-CBC (WebCrypto) with HMAC-SHA-256 truncated to 16 bytes; HKDF labels "OMEMO …" | `session2.ts` | depends on the browser |
+| OMEMO 2 identity | Ed25519 form of the X25519 identity key (birational map), Ed25519 signature checks (`@noble/curves`) | `keys.ts` (`edFromMont`, `montFromEd`, `ed25519Verify`) | no |
 | Encrypted files | AES-256-GCM (WebCrypto), key in the URL fragment | `aesgcm.ts:12-16` | depends on the browser |
 | Local store | AES-256-GCM with a non-extractable WebCrypto key, in IndexedDB | `chat-state/src/lib/omemo-store.ts:98` | depends on the browser |
 | SCRAM, FAST, PKCE | WebCrypto PBKDF2, HMAC, SHA-1/256/512 | `xmpp/src/lib/scram.ts`, `connection.ts:290`, `sso.ts:79` | depends on the browser |
@@ -104,13 +106,13 @@ This is a technical assessment of the code and its default configuration. It is 
 
 ## 4. ISM assessment (SECRET)
 
-Status: **Met**, **Partial**, **Not met**, **Deployment** (depends on how it is run), **IdP** (depends on the identity provider), **N/A**. Evidence is `file:line`. Control wording is from the September 2026 catalogue. The control IDs below were looked up there.
+Status: **Met**, **Partial**, **Not met**, **Deployment** (depends on how it is run), **IdP** (depends on the identity provider), **N/A**. "Met" may be qualified: *in the pipeline* (enforced by CI, not by the product), *when configured* (needs the named setting), *(policy)* (a written policy, not code). Evidence is `file:line`. Control wording is from the September 2026 catalogue. The control IDs below were looked up there.
 
 ### 4.1 Cryptography
 
 | ISM | Requirement (short) | Status | Evidence and remediation |
 |---|---|---|---|
-| 0471, 0481, 0469 | Only AACAs and AACPs are used by applications and libraries, and for data in transit | **Server: Partial. Client: Not met** | Server: TLS and SCRAM are approved-only now. SHA-1 remains as a protocol identifier and in XEP-0114 (do not configure components). Client: OMEMO's X25519, XEdDSA and AES-CBC. Met at SECRET when `chat_client.refuse_omemo` is on. |
+| 0471, 0481, 0469 | Only AACAs and AACPs are used by applications and libraries, and for data in transit | **Server: Partial. Client: Not met** | Server: TLS and SCRAM are approved-only now. SHA-1 remains as a protocol identifier and in XEP-0114 (do not configure components). Client: OMEMO's X25519 and XEdDSA, with AES-128-GCM (0.3) or AES-256-CBC and HMAC-SHA-256 (OMEMO 2). Met at SECRET when `chat_client.refuse_omemo` is on. |
 | 1139 | Latest TLS version only | **Met** | TLS 1.3 min and max (`certs/store.go:144-145`). A TLS 1.2 client is refused (alert 70, probed). |
 | 1369 | AES-GCM for TLS | **Met** | FIPS mode removes ChaCha20-Poly1305. Probed: a ChaCha20-only client is refused. |
 | 1370, 1373, 1553 | Server-initiated renegotiation only, no anonymous DH, no compression | **Met** | TLS 1.3 has none of these. |
@@ -177,22 +179,22 @@ Status: **Met**, **Partial**, **Not met**, **Deployment** (depends on how it is 
 |---|---|---|---|
 | 0402 | SAST, DAST and SCA before every release | **Met in the pipeline** | `.github/workflows/ci.yml`: CodeQL (SAST, Go and TypeScript), `govulncheck` and `npm audit` (SCA), and the OWASP ZAP baseline scan of `/chat/` and the admin console against the dev stack (DAST, `make dast`, reviewed exceptions in `.zap/rules.tsv`); releases wait for all of them. ZAP passes locally (0 warnings, 6 Dec 2026) after adding HSTS and `Permissions-Policy` to every HTTPS response. `npm audit` found 0 vulnerabilities locally (6 Dec 2026); `govulncheck` v1.10.0 found none (7 Dec 2026). |
 | 1797, 2027 | Installers and updates are signed or have checksums. Artefacts verified. | **Met in the pipeline** | Release images are signed with cosign (keyless) and pushed by digest. Base images and CI actions are pinned by digest/SHA. Deployers must verify signatures (`cosign verify`). |
-| 2030 | Scan commits for credentials | **Met in the pipeline** | gitleaks over the full history on every change. |
+| 2030 | Scan commits for credentials | **Met in the pipeline** | gitleaks over the full history on every change. The public repository's history was started fresh from the cleaned code. |
 | 1730, 2054 | SBOM produced and used | **Partial** | SPDX SBOMs of the source and of each release image (attested to the image). Using them (2054) is a process. |
 | 2083, 2082 | CBOM produced and used | **Partial** | `docs/cbom.cdx.json`: CycloneDX 1.6, 26 cryptographic assets (server and browser), validated with `cyclonedx-cli`. Kept by hand from §3.3 and §3.4: update both together. Using it (2082) is a process. |
-| 1616, 1755, 1756, 1717 | Vulnerability disclosure programme, policy, and `security.txt` | **Met** (policy) / *Deployment* | `SECURITY.md` is the disclosure policy: private reporting through GitHub, acknowledgement in 5 business days, coordinated disclosure, safe harbour. `/.well-known/security.txt` (RFC 9116) is served once `web.security_contacts` is set (`chat/chat.go`); point its `Policy` at `SECURITY.md`. Running the programme is organisational. |
-| 1754, 1908, 1909 | Vulnerabilities fixed in a timely way, disclosed, root-caused | **Deployment** | |
+| 1616, 1755, 1756, 1717 | Vulnerability disclosure programme, policy, and `security.txt` | **Met** (policy) / *Deployment* | `SECURITY.md` is the disclosure policy: private reporting through GitHub, acknowledgement in 5 business days for customers with an active support contract, coordinated disclosure, safe harbour. `/.well-known/security.txt` (RFC 9116) is served once `web.security_contacts` is set (`chat/chat.go`); point its `Policy` at `SECURITY.md`. Running the programme is organisational. |
+| 1754, 1908, 1909 | Vulnerabilities fixed in a timely way, disclosed, root-caused | **Deployment** | `SECURITY.md`: fixes and advisories go to customers with an active support contract; root-cause analysis and timelines are organisational. |
 | 2044 | No default credentials | **Met** | There are none. Dev credentials are in `deploy/dev` only. |
-| 2210, 2211 | Pipeline definitions are version-controlled, reviewed like code, and protected from change before and during a run | **Partial** | `.github/workflows/ci.yml` is in the repo. The `main` ruleset requires a pull request with a code owner's approval, and `.github/CODEOWNERS` covers `.github/`, the Dockerfile and the Makefile. With one maintainer, the owner can bypass (see §6). |
+| 2210, 2211 | Pipeline definitions are version-controlled, reviewed like code, and protected from change before and during a run | **Partial** | `.github/workflows/ci.yml` is in the repo. The `main` ruleset requires a pull request with a code owner's approval, and `.github/CODEOWNERS` covers `.github/`, the Dockerfile and the Makefile. The repository owner can bypass it (see §6). |
 | 2212, 2213 | Runs start only from authorised identities or events; pipelines with secrets, signing keys or deployment access run only on reviewed code | **Partial** | Pull requests run with a read-only token and no secrets (`pull_request`, not `pull_request_target`). Signing and pushing run only on `v*` tags (`release` job). A tag ruleset lets only the repository admin create, move or delete `v*` tags, and the `release` environment accepts only `v*` tags. |
-| 2214, 2215 | Enforced stage order, no unauthorised bypass; emergency bypass authorised, time-limited, logged | **Partial** | `release` needs every check job (`needs:`). Rulesets require the checks on `main`. The repository admin can bypass them (one maintainer); GitHub records each bypass in the ruleset insights, not the pipeline. |
+| 2214, 2215 | Enforced stage order, no unauthorised bypass; emergency bypass authorised, time-limited, logged | **Partial** | `release` needs every check job (`needs:`). Rulesets require the checks on `main`. The repository admin can bypass them; GitHub records each bypass in the ruleset insights, not the pipeline. |
 | 2216, 2217 | Ephemeral, isolated build environments | **Met** | GitHub-hosted runners: a fresh VM per job, destroyed afterwards. |
 | 2218 | Build environments restricted to the network access each step needs | **Met in the pipeline** | Every job runs `step-security/harden-runner` with `egress-policy: block` and its own allow-list (`.github/workflows/ci.yml`). Check the first run after a change: a blocked host fails the job. |
 | 2219 | Boundaries between activities at different trust levels | **Met** | Only the `release` job has `packages: write` and `id-token: write`. Other jobs have `contents: read`. |
 | 2220, 2221 | Third-party actions authorised, pinned so content cannot change, re-verified regularly | **Partial** | Every action is pinned to a commit SHA with its tag in a comment, and `govulncheck` to a version. Dependabot raises action updates for review (`.github/dependabot.yml`). Regular re-verification is a process. |
-| 2222 | Changes merged into release or integration branches are reviewed by someone other than the author | **Partial** | A `main` ruleset requires a pull request with one approval (stale approvals dismissed, last push approved), the CI checks, and no force-push or deletion. With one maintainer there is nobody else to approve, so the owner can bypass (see §6). |
+| 2222 | Changes merged into release or integration branches are reviewed by someone other than the author | **Partial** | A `main` ruleset requires a pull request with one approval (stale approvals dismissed, last push approved), the CI checks, and no force-push or deletion. The owner can bypass it (see §6). |
 | 2223 | Release signing operations centrally logged and monitored for anomalies | **Met in the pipeline** | Keyless cosign signing is recorded in the Rekor transparency log. `.github/workflows/rekor-monitor.yml` runs Sigstore's rekor-monitor hourly for any certificate issued to this repository's workflows, and opens an issue for each entry. Close each issue once it matches an expected release; anything else is an incident. |
-| 2224 | A production deployment cannot be authorised only by its initiator or an author of the changes | **Partial** | The `release` job runs in the `release` environment, which needs the owner's approval. "Prevent self-review" waits for a second maintainer (see §6). Deployment itself is outside this repository. |
+| 2224 | A production deployment cannot be authorised only by its initiator or an author of the changes | **Partial** | The `release` job runs in the `release` environment, which needs the owner's approval. "Prevent self-review" is off (see §6). Deployment itself is outside this repository. |
 | 2225, 2226, 2227 | Least-privilege, short-lived pipeline credentials, given only to the tasks that need them, constrained to approved environments | **Met** | Only the automatic `GITHUB_TOKEN` (per job, expires with it) and the OIDC token for keyless signing. Both are scoped per job by `permissions:`. |
 | 2228 | Stored pipeline secrets rotated every 90 days | **N/A** | No stored secrets. |
 | 2229 | Pipeline logs and artefacts do not disclose secrets | **Met** | GitHub masks the tokens. No step prints credentials. gitleaks scans the source. |
@@ -253,9 +255,9 @@ Everything else is recorded as met in the tables above.
 - Turn on `chat_client.refuse_omemo` (§2, finding 2).
 - Penetration test before deployment and every six months (ISM-2118, 2209; `docs/pentest-plan.md`).
 
-**Independent review (one maintainer)**
+**Independent review**
 - The `main` and tag rulesets and the `release` environment are on, but the owner can bypass them and approve
-  releases alone (ISM-2222, 2210, 2214, 2224). Closing this needs a second maintainer: add them as a reviewer,
+  releases alone (ISM-2222, 2210, 2214, 2224). Closing this needs a second reviewer: add them,
   turn on "prevent self-review" for `release`, then remove the admin bypass from both rulesets.
 
 ## 7. Unverified

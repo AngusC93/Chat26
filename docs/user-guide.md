@@ -28,6 +28,9 @@ restart. Every save is a new version: **history** shows who changed what, and le
 | **Single sign-on only** | Hides the password form in the web client. Native apps can still use the directory password. |
 | **Relay to other servers** | Lets users reach accounts on servers their browser can't connect to directly. Off by default. |
 
+If a server answers the web client with a redirect to another host, the client does not follow it: it stops
+and shows the address it was sent to.
+
 **To set up single sign-on:**
 
 1. At your identity provider, register a public client (PKCE, no client secret) with

@@ -1,8 +1,8 @@
 # OWASP ASVS 5.0 review (ISM-0971, 1849, 1850)
 
 Target: **Level 2**. Completed 7 December 2026 in four passes. The first pass covered the HTTP
-surfaces a browser or API client reaches. Findings cite `file:line` at commit
-time. Status: **Pass**, **Finding**, **Note** (acceptable, with a reason),
+surfaces a browser or API client reaches. Findings cite `file:line` in the code as it stood on 7 December 2026, before
+the repository was republished, so line numbers may have moved since. Status: **Pass**, **Finding**, **Note** (acceptable, with a reason),
 **Not reviewed**.
 
 ## Scope of this pass
@@ -221,11 +221,11 @@ acting towards it, can make the server keep.
 |---|---|
 | Offline messages | `limits.offline_max_messages` (1000) |
 | PEP nodes and items | 100 nodes (`maxPEPNodes`), 1000 items a node (`pep.MaxItemsCap`) |
-| Private XML storage | 64 KiB a key; **256 keys (new)** |
-| Roster | **5000 contacts (new)** |
-| Pending subscription requests | **1000 kept (new)**; more are delivered live but not stored |
-| Rooms | **100 owned per user (new)**; 500 occupants a room |
-| Uploads | 100 MiB a file; quota **1 GiB by default (new**, was unlimited) |
+| Private XML storage | 64 KiB a key; **256 keys** |
+| Roster | **5000 contacts** |
+| Pending subscription requests | **1000 kept**; more are delivered live but not stored |
+| Rooms | **100 owned per user**; 500 occupants a room |
+| Uploads | 100 MiB a file; quota **1 GiB by default** |
 | Message archive | `mam.retention`; size grows with real traffic, which the stanza rate bounds |
 | FAST tokens | 2 per client (`fast.PerAgent`) |
 | Stanzas | size, rate, burst and queue limits (`limits.*`) |

@@ -15,7 +15,7 @@ The inventory is `docs/cbom.cdx.json` and §3.3–3.4 of `security-compliance.md
 | Config secrets at rest | AES-256-GCM | unchanged | – |
 | Audit hash chain | SHA-256 | SHA-384 or SHA-512 | 3 |
 | Release signing (cosign, Sigstore) | ECDSA P-256 | ML-DSA-87 once Sigstore offers it | 4 |
-| OMEMO (client) | X25519, XEdDSA, AES-128-GCM | not met; refuse with `chat_client.refuse_omemo` | 5 |
+| OMEMO (client) | X25519, XEdDSA; AES-128-GCM (0.3), AES-256-CBC + HMAC-SHA-256 (OMEMO 2) | not met; refuse with `chat_client.refuse_omemo` | 5 |
 
 ## Steps
 
