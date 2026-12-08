@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"hash"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -285,7 +286,8 @@ func (m *scramMech) first(msg string) ([]byte, bool, error) {
 	snonce := make([]byte, 18)
 	rand.Read(snonce)
 	m.nonce = a['r'] + base64.RawStdEncoding.EncodeToString(snonce)
-	m.serverMsg = "r=" + m.nonce + ",s=" + base64.StdEncoding.EncodeToString(salt) + ",i=" + strconv.Itoa(iters)
+	m.serverMsg = "r=" + m.nonce + ",s=" + base64.StdEncoding.EncodeToString(salt) + ",i=" + strconv.Itoa(iters) +
+		",h=" + m.ss.downgradeHash(m.h)
 	return []byte(m.serverMsg), false, nil
 }
 
@@ -335,4 +337,23 @@ func (m *scramMech) final(msg string) ([]byte, bool, error) {
 
 func scramUnescape(s string) string {
 	return strings.NewReplacer("=2C", ",", "=3D", "=").Replace(s)
+}
+
+// downgradeHash is the XEP-0474 (SSDP) hash of the mechanisms and channel
+// bindings this session was offered: the client checks it, and the SCRAM
+// proof signs it, so a man in the middle can't remove the stronger ones.
+// SASL1 and SASL2 offer the same list here.
+func (ss *session) downgradeHash(h scramHash) string {
+	return ssdpHash(h.new, ss.passwordMechanisms(), ss.channelBindings())
+}
+
+func ssdpHash(newHash func() hash.Hash, mechs, cbs []string) string {
+	mechs = slices.Sorted(slices.Values(mechs))
+	s := strings.Join(mechs, "\x1e")
+	if cbs != nil {
+		s += "\x1f" + strings.Join(slices.Sorted(slices.Values(cbs)), "\x1e")
+	}
+	d := newHash()
+	d.Write([]byte(s))
+	return base64.StdEncoding.EncodeToString(d.Sum(nil))
 }

@@ -183,6 +183,8 @@ export class Connection {
       if (r.name !== 'ready') throw new Error(`relay refused: ${r.text()}`);
     }
     let features = await this.open();
+    const cb = features.child('sasl-channel-binding', 'urn:xmpp:sasl-cb:0');
+    this.channelBindings = cb ? cb.elements().map((e) => e.attr('type') ?? '') : undefined;
     // As a stream feature, or among Bind2's inline features (SASL2).
     this.csiOffered = features.toString().includes(NS.csi);
     if (features.child('authentication', NS.sasl2)) {
@@ -292,6 +294,9 @@ export class Connection {
     }
   }
 
+  /** XEP-0440 channel-binding types in the stream features, if advertised. */
+  private channelBindings?: string[];
+
   private async pickMechanism(offered: string[], fastOffered: string[]) {
     const c = this.o.credentials;
     const user = this.o.username;
@@ -315,7 +320,10 @@ export class Connection {
     if (c.password !== undefined) {
       for (const [m, hash] of Object.entries(SCRAM_MECHANISMS)) {
         if (offered.includes(m)) {
-          const scram = new ScramClient(hash, user, c.password);
+          const scram = new ScramClient(hash, user, c.password, undefined, {
+            mechanisms: offered,
+            channelBindings: this.channelBindings,
+          });
           return { mech: m, initial: enc.encode(scram.start()), scram };
         }
       }

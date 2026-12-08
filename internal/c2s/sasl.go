@@ -108,10 +108,22 @@ func (ss *session) appendAuthFeatures(b []byte) []byte {
 		b = append(b, "</fast>"...)
 	}
 	b = append(b, "</inline></authentication>"...)
-	if _, ok := ss.ln.Load().exporter(); ok {
-		b = append(b, "<sasl-channel-binding xmlns='urn:xmpp:sasl-cb:0'><channel-binding type='tls-exporter'/></sasl-channel-binding>"...)
+	if cbs := ss.channelBindings(); cbs != nil {
+		b = append(b, "<sasl-channel-binding xmlns='urn:xmpp:sasl-cb:0'>"...)
+		for _, t := range cbs {
+			b = append(b, "<channel-binding type='"+t+"'/>"...)
+		}
+		b = append(b, "</sasl-channel-binding>"...)
 	}
 	return b
+}
+
+// channelBindings are the types advertised with XEP-0440, nil if none.
+func (ss *session) channelBindings() []string {
+	if _, ok := ss.ln.Load().exporter(); ok {
+		return []string{"tls-exporter"}
+	}
+	return nil
 }
 
 // startMech begins an exchange, applying the per-IP login rate limit.

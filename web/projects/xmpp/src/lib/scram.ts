@@ -28,6 +28,12 @@ export class ScramClient {
     private readonly username: string,
     private readonly password: string,
     private readonly nonce: string = randomNonce(),
+    /**
+     * What the server offered: SASL mechanisms and XEP-0440 channel-binding
+     * types (undefined when not advertised). The server's XEP-0474 hash of
+     * them must match, so a man in the middle can't remove the stronger ones.
+     */
+    private readonly offered?: { mechanisms: string[]; channelBindings?: string[] },
   ) {}
 
   /** The client-first message. */
@@ -48,6 +54,9 @@ export class ScramClient {
     if (!salt) throw new Error('scram: no salt');
     if (!Number.isInteger(iterations) || iterations < MIN_ITERATIONS)
       throw new Error('scram: too few iterations');
+    const h = attrs.get('h');
+    if (h !== undefined && this.offered && h !== (await ssdpHash(this.hash, this.offered)))
+      throw new Error('scram: the sign-in methods offered were tampered with (XEP-0474)');
 
     const salted = await pbkdf2(
       this.hash,
@@ -136,4 +145,20 @@ export function toBase64(b: Uint8Array): string {
 
 export function fromBase64(s: string): Uint8Array {
   return Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+}
+
+/**
+ * The XEP-0474 hash: sorted mechanisms joined by 0x1E, then 0x1F and the
+ * sorted channel-binding types if any were advertised, hashed with the SCRAM
+ * hash and base64-encoded.
+ */
+export async function ssdpHash(
+  hash: ScramHash,
+  offered: { mechanisms: string[]; channelBindings?: string[] },
+): Promise<string> {
+  const sort = (l: string[]) => [...l].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  let s = sort(offered.mechanisms).join('\x1e');
+  if (offered.channelBindings) s += '\x1f' + sort(offered.channelBindings).join('\x1e');
+  const d = await crypto.subtle.digest(hash, enc.encode(s) as BufferSource);
+  return toBase64(new Uint8Array(d));
 }

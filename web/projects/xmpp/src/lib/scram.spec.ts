@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ScramClient } from './scram';
+import { ScramClient, ssdpHash } from './scram';
 
 describe('ScramClient', () => {
   // RFC 7677 §3.
@@ -37,5 +37,27 @@ describe('ScramClient', () => {
 
   it('escapes = and , in the username', () => {
     expect(new ScramClient('SHA-1', 'a=b,c', 'p', 'n').start()).toBe('n,,n=a=3Db=2Cc,r=n');
+  });
+
+  it('computes the XEP-0474 example hash', async () => {
+    expect(
+      await ssdpHash('SHA-1', {
+        mechanisms: ['SCRAM-SHA-1-PLUS', 'SCRAM-SHA-1'],
+        channelBindings: ['tls-server-end-point', 'tls-exporter'],
+      }),
+    ).toBe('G6k/rBLDqgOhRRaCuuatSDFkJ08=');
+  });
+
+  it('refuses a server-first whose downgrade hash does not match what was offered', async () => {
+    const offered = { mechanisms: ['SCRAM-SHA-256'] };
+    const good = await ssdpHash('SHA-256', offered);
+    const ok = new ScramClient('SHA-256', 'user', 'pencil', 'rOprNGfwEbeRWgbNEkqO', offered);
+    ok.start();
+    await expect(ok.answer(`${serverFirst},h=${good}`)).resolves.toMatch(/^c=/);
+    // A man in the middle removed SCRAM-SHA-512 from the list the client saw.
+    const real = await ssdpHash('SHA-256', { mechanisms: ['SCRAM-SHA-256', 'SCRAM-SHA-512'] });
+    const bad = new ScramClient('SHA-256', 'user', 'pencil', 'rOprNGfwEbeRWgbNEkqO', offered);
+    bad.start();
+    await expect(bad.answer(`${serverFirst},h=${real}`)).rejects.toThrow(/XEP-0474/);
   });
 });
