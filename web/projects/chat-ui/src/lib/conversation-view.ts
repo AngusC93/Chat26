@@ -214,16 +214,16 @@ const WINDOW = 200;
                 @if (m.error) {
                   <span class="refused" role="alert">Not delivered: {{ m.error }}</span>
                 }
+                @if (m.label; as l) {
+                  <span
+                    class="marking"
+                    [style.color]="l.fg"
+                    [style.background]="l.bg"
+                    [attr.aria-label]="'Classification ' + l.marking"
+                    >{{ l.marking }}</span
+                  >
+                }
                 <span class="meta">
-                  @if (m.label; as l) {
-                    <span
-                      class="marking"
-                      [style.color]="l.fg"
-                      [style.background]="l.bg"
-                      [attr.aria-label]="'Classification ' + l.marking"
-                      >{{ l.marking }}</span
-                    >
-                  }
                   @if (m.encryption && m.encryption !== 'failed') {
                     <span
                       class="material-symbols-outlined lock"
@@ -410,12 +410,18 @@ const WINDOW = 200;
       background: var(--mat-sys-surface-variant);
       color: var(--mat-sys-on-surface-variant);
     }
+    /* Outside .meta, so it is not faded; the outline keeps dark markings
+       visible on dark bubbles and light ones on light bubbles. */
     .marking {
+      display: inline-block;
+      margin-left: var(--ds-space-2);
       font-size: 0.7rem;
       font-weight: 700;
-      padding: 0 4px;
+      line-height: 1.4;
+      padding: 0 5px;
       border-radius: 3px;
-      border: 1px solid currentColor;
+      vertical-align: middle;
+      box-shadow: 0 0 0 1px var(--mat-sys-outline);
     }
     .refused {
       display: block;
