@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en-AU">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>xmppd: secure messaging for Australian government</title>
+<meta name="description" content="xmppd is a self-hosted XMPP messaging server, with web chat and an admin console, built for sensitive and classified Australian government information.">
+<style>
+  :root {
+    --ink: #14202b; --muted: #4d5b68; --line: #d9e0e6; --bg: #f6f8fa; --card: #fff;
+    --accent: #0b5f8a; --accent-ink: #fff; --tag: #e6f0f6;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --ink: #e8eef3; --muted: #a7b4bf; --line: #2a3742; --bg: #0f171e; --card: #16212a;
+      --accent: #5fb3e0; --accent-ink: #0f171e; --tag: #1c2d39; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 16px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--ink); background: var(--bg); }
+  a { color: var(--accent); }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 0 20px; }
+  header { border-bottom: 1px solid var(--line); background: var(--card); }
+  nav { display: flex; align-items: center; justify-content: space-between; height: 60px; }
+  nav .brand { font-weight: 700; font-size: 1.15rem; text-decoration: none; color: var(--ink); }
+  nav ul { display: flex; gap: 20px; list-style: none; margin: 0; padding: 0; }
+  nav ul a { text-decoration: none; color: var(--muted); }
+  nav ul a:hover { color: var(--ink); }
+  .hero { padding: 72px 0 56px; }
+  .hero h1 { font-size: clamp(2rem, 4vw, 2.9rem); line-height: 1.15; margin: 0 0 16px; max-width: 18ch; }
+  .hero p { font-size: 1.15rem; color: var(--muted); max-width: 60ch; margin: 0 0 28px; }
+  .btn { display: inline-block; padding: 11px 20px; border-radius: 8px; text-decoration: none; font-weight: 600; }
+  .btn.primary { background: var(--accent); color: var(--accent-ink); }
+  .btn.ghost { border: 1px solid var(--line); color: var(--ink); margin-left: 8px; }
+  section { padding: 48px 0; border-top: 1px solid var(--line); }
+  h2 { font-size: 1.6rem; margin: 0 0 8px; }
+  .lead { color: var(--muted); margin: 0 0 28px; max-width: 65ch; }
+  .grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 20px; }
+  .card h3 { margin: 0 0 6px; font-size: 1.05rem; }
+  .card p, .card li { color: var(--muted); margin: 0; }
+  .card ul { margin: 8px 0 0; padding-left: 18px; }
+  .tag { display: inline-block; background: var(--tag); color: var(--ink); border-radius: 99px; padding: 2px 10px; font-size: .8rem; margin-bottom: 10px; }
+  .plans .card { display: flex; flex-direction: column; align-items: flex-start; }
+  .plans .card ul { flex: 1; }
+  .plans .price { font-size: 1.3rem; font-weight: 700; margin: 4px 0 8px; color: var(--ink); }
+  table { width: 100%; border-collapse: collapse; background: var(--card); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  th, td { text-align: left; padding: 10px 14px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { width: 34%; }
+  td { color: var(--muted); }
+  tr:last-child th, tr:last-child td { border-bottom: 0; }
+  details { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px 18px; margin-bottom: 10px; }
+  summary { font-weight: 600; cursor: pointer; }
+  details p { color: var(--muted); margin: 10px 0 0; }
+  footer { border-top: 1px solid var(--line); padding: 28px 0; color: var(--muted); font-size: .9rem; }
+  @media (max-width: 640px) { nav ul { display: none; } .btn.ghost { margin: 10px 0 0; } }
+</style>
+</head>
+<body>
+<header>
+  <nav class="wrap">
+    <a class="brand" href="#">xmppd</a>
+    <ul>
+      <li><a href="#features">Features</a></li>
+      <li><a href="#security">Security</a></li>
+      <li><a href="#plans">Plans</a></li>
+      <li><a href="#faq">FAQ</a></li>
+      <li><a href="#contact">Contact</a></li>
+    </ul>
+  </nav>
+</header>
+
+<main>
+  <div class="wrap hero">
+    <h1>Secure messaging you host yourself</h1>
+    <p>xmppd is a messaging server with web chat and an admin console, built for sensitive and classified
+      Australian government information. It runs in your environment, signs users in from your directory,
+      and keeps your data on your infrastructure.</p>
+    <a class="btn primary" href="#contact">Talk to us</a>
+    <a class="btn ghost" href="#plans">See plans</a>
+  </div>
+
+  <section id="features">
+    <div class="wrap">
+      <h2>What you get</h2>
+      <p class="lead">One server, a browser client your staff can use straight away, and the tools your administrators need.</p>
+      <div class="grid">
+        <div class="card"><h3>Messaging server</h3><p>A standards-based XMPP server targeting the 2023 compliance suites (Advanced) for core, IM, mobile and web. Low latency, with live configuration changes.</p></div>
+        <div class="card"><h3>Web chat</h3><p>One-to-one and group chat, file sharing, message history across devices, and end-to-end encryption, in the browser with nothing to install.</p></div>
+        <div class="card"><h3>Embeddable widget</h3><p>Add chat to your intranet or other internal sites, limited to the origins you allow.</p></div>
+        <div class="card"><h3>Admin console</h3><p>Live dashboard, every setting with validation and review before saving, version history with rollback, and an audit log.</p></div>
+        <div class="card"><h3>Your directory, your sign-in</h3><p>Accounts come from LDAP. Single sign-on through your OpenID Connect provider, including multi-factor authentication.</p></div>
+        <div class="card"><h3>Federation</h3><p>Talk to other organisations' servers, with a policy you set: allowed and blocked servers and certificate rules.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="security">
+    <div class="wrap">
+      <h2>Built for the ISM and PSPF</h2>
+      <p class="lead">Designed against the Australian Government Information Security Manual and the Protective Security Policy Framework. The full assessment is in the repository.</p>
+      <table>
+        <tr><th>Security classifications</th><td>Messages and files carry protective markings. Users only see and send what their clearance allows, and a file can't be shared in a message marked lower than the file.</td></tr>
+        <tr><th>Cryptography</th><td>TLS 1.3 only, with hybrid post-quantum key exchange. Built on a FIPS 140-3 validated module, running in FIPS mode.</td></tr>
+        <tr><th>Data at rest</th><td>Messages, files, contact lists and other user data are encrypted by the application (AES-256-GCM), with key rotation.</td></tr>
+        <tr><th>Accounts and sessions</th><td>MFA enforcement, account lockout, idle sign-out, sign-in banner and configurable token lifetimes.</td></tr>
+        <tr><th>Logging</th><td>Failed sign-ins and admin changes are logged in UTC; the audit log is append-only and hash-chained, ready to forward to your SIEM.</td></tr>
+        <tr><th>Supply chain</th><td>Every change goes through dependency, code and secret scanning, dynamic testing, an SBOM and a cryptography inventory. Container images are signed and run as a non-root user.</td></tr>
+      </table>
+    </div>
+  </section>
+
+  <section id="plans" class="plans">
+    <div class="wrap">
+      <h2>Plans</h2>
+      <p class="lead">Licensed per user, per year. Prices are in AUD and quoted to suit your organisation's size and needs.</p>
+      <div class="grid">
+        <div class="card">
+          <span class="tag">Try it</span>
+          <h3>Evaluation</h3>
+          <div class="price">No charge</div>
+          <ul>
+            <li>Full product, up to 10 users</li>
+            <li>For trials and proofs of concept</li>
+            <li>No support or updates</li>
+          </ul>
+        </div>
+        <div class="card">
+          <span class="tag">Run it</span>
+          <h3>Licence</h3>
+          <div class="price">Contact us</div>
+          <ul>
+            <li>Annual licence for your number of users</li>
+            <li>Signed licence file, checked offline: nothing is sent to us</li>
+            <li>30 days' grace if you outgrow it or it expires</li>
+          </ul>
+        </div>
+        <div class="card">
+          <span class="tag">Recommended</span>
+          <h3>Licence + support</h3>
+          <div class="price">Contact us</div>
+          <ul>
+            <li>Everything in Licence</li>
+            <li>Security fixes and advisories</li>
+            <li>Updates and new releases</li>
+            <li>Help with deployment and upgrades</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="faq">
+    <div class="wrap">
+      <h2>Questions</h2>
+      <details><summary>Where does it run?</summary><p>On your infrastructure: on-premises or in your cloud tenancy. It ships as a small container image and needs PostgreSQL, an LDAP directory and, for single sign-on, an OpenID Connect provider.</p></details>
+      <details><summary>Does it contact you?</summary><p>No. Licences are checked offline and the server sends nothing to us.</p></details>
+      <details><summary>Is it open source?</summary><p>No. The source is published so you can review it, but using it needs a licence agreement. Third-party components keep their own licences.</p></details>
+      <details><summary>Can staff use other chat apps?</summary><p>Yes, any standard XMPP client works. When classification controls are on, protected files can only be opened in the xmppd web client, which checks clearances.</p></details>
+      <details><summary>How do I report a security issue?</summary><p>Privately, through the repository's Security tab. See the <a href="https://github.com/AngusC93/Chat26/blob/main/SECURITY.md">security policy</a>.</p></details>
+    </div>
+  </section>
+
+  <section id="contact">
+    <div class="wrap">
+      <h2>Get in touch</h2>
+      <p class="lead">For pricing, a licence or a demonstration, contact us through GitHub.</p>
+      <a class="btn primary" href="https://github.com/AngusC93">Contact on GitHub</a>
+      <a class="btn ghost" href="https://github.com/AngusC93/Chat26">View the source</a>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">© 2026 Angus Clarke. All rights reserved. xmppd is proprietary software, licensed and not sold.</div>
+</footer>
+</body>
+</html>
