@@ -80,7 +80,7 @@ cannot reach one directly, the optional relay carries the session (see [relay.md
 
 | Feature | Spec | Client | Adv. Client | Status | Notes |
 |---|---|---|---|---|---|
-| Core | RFC 6120, RFC 7590 | ✓ | ✓ | wip | Protocol core in `web/projects/xmpp`: SASL2/Bind2, SCRAM, OAUTHBEARER (single sign-on through the server's OIDC provider, PKCE, tested against Dex in the browser), FAST, legacy SASL + bind; unknown IQ requests answered with `service-unavailable` |
+| Core | RFC 6120, RFC 7590 | ✓ | ✓ | done | Protocol core in `web/projects/xmpp`: SASL2/Bind2, SCRAM, OAUTHBEARER (single sign-on through the server's OIDC provider, PKCE, tested against Dex in the browser), FAST, legacy SASL + bind; unknown IQ requests answered with `service-unavailable`. IQ ids are random and a reply is accepted only from the entity asked (§8.1.2.1). The server's `<close/>` is answered, and `see-other-uri` / `see-other-host` redirects are followed only to `wss:` on the account's domain (RFC 7395 §3.6) |
 | Direct TLS | XEP-0368 | – | ✓ | n/a | Browsers cannot open raw TLS sockets; the web client uses WebSocket over HTTPS |
 | Feature discovery / broadcasts | XEP-0030, XEP-0115 | ✓ | ✓ | done | Answers disco#info with its identity and features, computes and sends the caps `ver` hash; discovers upload services and peers' Jingle support |
 | Event publishing | XEP-0163 | – | ✓ | done | Publish with publish-options; `+notify` interest via caps for settings, bookmarks, avatars and OMEMO device lists, each applied live |
@@ -178,7 +178,6 @@ Reconnects are timed with the client's own `Connection` in the page, the browser
 ## Outstanding
 
 - OMEMO: manual checks with Conversations, Gajim and Dino (send and receive both ways, files, history), and the security review. OMEMO 2 (`urn:xmpp:omemo:2`); the code keeps the crypto and the wire format apart for it.
-- Web client Core row: still marked `wip`.
 - XEP-0198 on server-to-server streams.
 - XEP-0474 SSDP.
 - XEP-0494 client access management.

@@ -1,4 +1,4 @@
-import { Jid, jidToString, parseJid } from './jid';
+import { Jid, jidToString, parseJid, tryParseJid } from './jid';
 import { SCRAM_MECHANISMS, ScramClient, fromBase64, toBase64 } from './scram';
 import { XmlElement, parseXml, x } from './xml';
 
@@ -115,6 +115,8 @@ export class Connection {
       resolve: (e: XmlElement) => void;
       reject: (e: Error) => void;
       timer: ReturnType<typeof setTimeout>;
+      /** The request's `to`, which the reply must come from. */
+      to?: string;
     }
   >();
   private handlers = {
@@ -125,7 +127,8 @@ export class Connection {
   private unacked: XmlElement[] = [];
   private outbound = 0; // stanzas sent since SM was enabled
   private acked = 0;
-  private nextId = 0;
+  /** Where the stream is open: o.url, or where the server redirected us. */
+  private url: string;
   private closeReason?: Error;
   private csiOffered = false;
   /** Whether the server offered client state indication (XEP-0352). */
@@ -137,7 +140,9 @@ export class Connection {
   private active = true;
   private resumedH?: number;
 
-  constructor(private readonly o: ConnectionOptions) {}
+  constructor(private readonly o: ConnectionOptions) {
+    this.url = o.url;
+  }
 
   /** Adds a listener; the returned function removes it. */
   on(ev: 'stanza', h: Handler<XmlElement>): () => void;
@@ -165,12 +170,30 @@ export class Connection {
 
   /** Connects, authenticates and binds (or resumes). */
   async connect(): Promise<void> {
+    // A server may send us elsewhere (RFC 7395 §3.6.1): follow it twice at most.
+    for (let hops = 0; ; hops++) {
+      try {
+        return await this.connectOnce();
+      } catch (e) {
+        if (!(e instanceof Redirect) || hops >= 2) throw e;
+        if (this.ws) {
+          this.ws.onclose = this.ws.onmessage = null;
+          this.ws.close();
+        }
+        this.status = 'connecting';
+        this.closeReason = undefined;
+        this.url = e.url;
+      }
+    }
+  }
+
+  private async connectOnce(): Promise<void> {
     const WS = this.o.WebSocket ?? globalThis.WebSocket;
-    const ws = new WS(this.o.url, 'xmpp');
+    const ws = new WS(this.url, 'xmpp');
     this.ws = ws;
     await new Promise<void>((resolve, reject) => {
       ws.onopen = () => resolve();
-      ws.onerror = () => reject(new Error(`cannot connect to ${this.o.url}`));
+      ws.onerror = () => reject(new Error(`cannot connect to ${this.url}`));
     });
     ws.onmessage = (ev) => this.receive(String(ev.data));
     ws.onclose = () => this.closed(new Error('connection closed'));
@@ -198,7 +221,11 @@ export class Connection {
   private async open(): Promise<XmlElement> {
     this.ws!.send(x('open', NS.framing, { to: this.o.domain, version: '1.0' }).toString());
     const open = await this.next((e) => e.ns === NS.framing);
-    if (open.name !== 'open') throw new Error('server closed the stream');
+    if (open.name !== 'open') {
+      const to = this.redirectTarget(open.attr('see-other-uri'));
+      if (to) throw new Redirect(to);
+      throw new Error('server closed the stream');
+    }
     return this.next((e) => e.name === 'features' && e.ns === NS.stream);
   }
 
@@ -374,8 +401,10 @@ export class Connection {
 
   /** Sends an iq and waits for its result; an error reply rejects. */
   iq(stanza: XmlElement): Promise<XmlElement> {
-    const id = stanza.attrs['id'] ?? `c${++this.nextId}`;
+    // Unguessable, so another entity can't answer in the addressee's place.
+    const id = stanza.attrs['id'] ?? crypto.randomUUID();
     stanza.attrs['id'] = id;
+    const to = stanza.attrs['to'];
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.iqs.delete(id);
@@ -387,7 +416,7 @@ export class Connection {
         reject(new Error('not connected'));
         return;
       }
-      this.iqs.set(id, { resolve, reject, timer });
+      this.iqs.set(id, { resolve, reject, timer, to });
       if (this.status === 'online' && this.sm) this.send(stanza);
       else this.ws!.send(stanza.toString());
     });
@@ -440,7 +469,8 @@ export class Connection {
       (el.attr('type') === 'result' || el.attr('type') === 'error')
     ) {
       const w = this.iqs.get(el.attr('id') ?? '');
-      if (w) {
+      // RFC 6120 §8.1.2.1: only the entity asked may answer.
+      if (w && this.repliedBy(el.attr('from'), w.to)) {
         this.iqs.delete(el.attr('id')!);
         clearTimeout(w.timer);
         if (el.attr('type') === 'error') w.reject(new StanzaError(el));
@@ -449,7 +479,26 @@ export class Connection {
       }
     }
     if (el.name === 'error' && el.ns === NS.stream) {
-      this.closed(new Error(`stream error: ${el.elements()[0]?.name ?? 'unknown'}`));
+      const cond = el.elements()[0];
+      if (cond?.name === 'see-other-host') {
+        const to = this.redirectTarget(this.hostUrl(cond.text()));
+        if (to && this.waiting.length && this.status !== 'online') {
+          this.waiting.splice(0).forEach((x) => x.reject(new Redirect(to)));
+          return;
+        }
+      }
+      this.closed(new Error(`stream error: ${cond?.name ?? 'unknown'}`));
+      return;
+    }
+    if (el.name === 'close' && el.ns === NS.framing && this.status === 'online') {
+      // The server is ending the stream (RFC 7395 §3.6): close our side too.
+      try {
+        this.ws!.send(x('close', NS.framing).toString());
+        this.ws!.close();
+      } catch {
+        /* already closed */
+      }
+      this.closed(new Error('the server closed the stream'));
       return;
     }
     const i = this.waiting.findIndex((w) => w.pred(el));
@@ -585,6 +634,51 @@ export class Connection {
     });
   }
 
+  /** Whether a reply from `from` answers a request sent to `to`. */
+  private repliedBy(from: string | undefined, to: string | undefined): boolean {
+    const f = from ? tryParseJid(from) : undefined;
+    if (from && !f) return false;
+    const me = this.jid;
+    if (!to) {
+      // Sent to our own account: answered by it or by our server.
+      if (!f) return true;
+      if (!me) return !f.local && f.domain === this.o.domain.toLowerCase();
+      return f.domain === me.domain && (!f.local || (f.local === me.local && (!f.resource || f.resource === me.resource)));
+    }
+    const t = tryParseJid(to);
+    if (!t) return false;
+    if (!f) {
+      // No from means our account; fine only if we asked our own bare JID.
+      return !!me && t.local === me.local && t.domain === me.domain && !t.resource;
+    }
+    return f.local === t.local && f.domain === t.domain && f.resource === t.resource;
+  }
+
+  /** A redirect we will follow: wss, to the same domain or one under it. */
+  private redirectTarget(uri: string | undefined): string | undefined {
+    if (!uri || this.o.relayTicket) return undefined;
+    let u: URL;
+    try {
+      u = new URL(uri);
+    } catch {
+      return undefined;
+    }
+    const d = this.o.domain.toLowerCase();
+    const h = u.hostname.toLowerCase();
+    if (u.protocol !== 'wss:' || (h !== d && !h.endsWith('.' + d))) return undefined;
+    return u.toString();
+  }
+
+  /** see-other-host gives a host[:port]; keep our path. */
+  private hostUrl(host: string): string | undefined {
+    if (!host) return undefined;
+    try {
+      return new URL(new URL(this.url).pathname, `wss://${host}`).toString();
+    } catch {
+      return undefined;
+    }
+  }
+
   private closed(err: Error): void {
     if (this.status === 'closed') return;
     this.closeReason = err;
@@ -652,4 +746,11 @@ function concat(a: Uint8Array, b: Uint8Array): Uint8Array {
   out.set(a);
   out.set(b, a.length);
   return out;
+}
+
+/** The server sent us to another address (RFC 7395 §3.6.1). */
+class Redirect extends Error {
+  constructor(readonly url: string) {
+    super(`redirected to ${url}`);
+  }
 }
