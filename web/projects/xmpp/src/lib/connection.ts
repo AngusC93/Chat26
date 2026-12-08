@@ -643,7 +643,10 @@ export class Connection {
       // Sent to our own account: answered by it or by our server.
       if (!f) return true;
       if (!me) return !f.local && f.domain === this.o.domain.toLowerCase();
-      return f.domain === me.domain && (!f.local || (f.local === me.local && (!f.resource || f.resource === me.resource)));
+      return (
+        f.domain === me.domain &&
+        (!f.local || (f.local === me.local && (!f.resource || f.resource === me.resource)))
+      );
     }
     const t = tryParseJid(to);
     if (!t) return false;

@@ -4,7 +4,7 @@
  * XEP-0045 mediated), and bookmarks (XEP-0402, or XEP-0048 over XEP-0049
  * private storage on servers without the #compat bridge).
  */
-import { Connection, NS } from './connection';
+import { Connection, NS, StanzaError } from './connection';
 import { NS_IM } from './features';
 import { bare, tryParseJid } from './jid';
 import { x, XmlElement } from './xml';
@@ -268,35 +268,64 @@ export async function saveBookmark(
           { node: NS_GROUP.bookmarks },
           x('item', NS_GROUP.pubsub, { id: b.room }, conference(b, NS_GROUP.bookmarks, false)),
         );
-    await c.iq(
+    // XEP-0402's node settings, as publish options and, to repair a node made
+    // with others (XEP-0060 §7.1.5), as its configuration.
+    const settings = (formType: string) =>
       x(
-        'iq',
-        NS.client,
-        { type: 'set' },
+        'x',
+        NS_IM.data,
+        { type: 'submit' },
+        field('FORM_TYPE', formType, 'hidden'),
+        field('pubsub#persist_items', 'true'),
+        field('pubsub#max_items', 'max'),
+        field('pubsub#send_last_published_item', 'never'),
+        field('pubsub#access_model', 'whitelist'),
+      );
+    const send = () =>
+      c.iq(
         x(
-          'pubsub',
-          NS_GROUP.pubsub,
-          {},
-          op,
-          !remove &&
-            x(
-              'publish-options',
-              NS_GROUP.pubsub,
-              {},
+          'iq',
+          NS.client,
+          { type: 'set' },
+          x(
+            'pubsub',
+            NS_GROUP.pubsub,
+            {},
+            op,
+            !remove &&
               x(
-                'x',
-                NS_IM.data,
-                { type: 'submit' },
-                field('FORM_TYPE', 'http://jabber.org/protocol/pubsub#publish-options', 'hidden'),
-                field('pubsub#persist_items', 'true'),
-                field('pubsub#max_items', 'max'),
-                field('pubsub#send_last_published_item', 'never'),
-                field('pubsub#access_model', 'whitelist'),
+                'publish-options',
+                NS_GROUP.pubsub,
+                {},
+                settings('http://jabber.org/protocol/pubsub#publish-options'),
               ),
-            ),
+          ),
         ),
-      ),
-    );
+      );
+    try {
+      await send();
+    } catch (e) {
+      if (remove || !(e instanceof StanzaError) || e.condition !== 'conflict') throw e;
+      await c.iq(
+        x(
+          'iq',
+          NS.client,
+          { type: 'set' },
+          x(
+            'pubsub',
+            'http://jabber.org/protocol/pubsub#owner',
+            {},
+            x(
+              'configure',
+              'http://jabber.org/protocol/pubsub#owner',
+              { node: NS_GROUP.bookmarks },
+              settings('http://jabber.org/protocol/pubsub#node_config'),
+            ),
+          ),
+        ),
+      );
+      await send();
+    }
     return;
   }
   const list = all.filter((x) => x.room !== b.room);

@@ -376,8 +376,12 @@ export class AccountManager {
 
   /** Signs in once with the token, asking the server to delete it (XEP-0484). */
   private async revokeFast(cfg: AccountConfig, token: FastToken): Promise<void> {
+    // The server refuses a count below the last one used. A copy of the token
+    // used elsewhere moves that past ours, so revoke with the highest count it
+    // accepts: the token is deleted, so its counter doesn't matter any more.
+    const last = { ...token, count: 0xfffffffe };
     const c = new Connection(
-      await this.connectionOptions(cfg, { fast: token }, { invalidateFast: true, timeoutMs: 5000 }),
+      await this.connectionOptions(cfg, { fast: last }, { invalidateFast: true, timeoutMs: 5000 }),
     );
     try {
       await c.connect();

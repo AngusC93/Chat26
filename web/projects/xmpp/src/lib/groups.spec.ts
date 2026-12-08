@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { parseInvitation, parseOccupantPresence, parseSubject } from './groups';
+import { parseInvitation, parseOccupantPresence, parseSubject, saveBookmark } from './groups';
 import { parseMessage } from './im';
-import type { Connection } from './connection';
-import { parseXml } from './xml';
+import { StanzaError, type Connection } from './connection';
+import { parseXml, XmlElement } from './xml';
 
 describe('groups', () => {
   it('reads occupant presence, ours included, and departures', () => {
@@ -77,5 +77,30 @@ describe('groups', () => {
       ),
     );
     expect(n?.file).toBeUndefined();
+  });
+
+  it('repairs a bookmarks node made with other settings, then publishes', async () => {
+    const sent: XmlElement[] = [];
+    let first = true;
+    const c = {
+      iq: async (e: XmlElement) => {
+        sent.push(e);
+        if (first) {
+          first = false;
+          throw new StanzaError(
+            parseXml(`<iq xmlns='jabber:client' type='error'><error type='cancel'>
+              <conflict xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></error></iq>`),
+          );
+        }
+        return parseXml(`<iq xmlns='jabber:client' type='result'/>`);
+      },
+    } as unknown as Connection;
+    await saveBookmark(c, 'pep', { room: 'r@muc.x', nick: 'al', autojoin: true }, []);
+    expect(sent.map((e) => e.elements()[0]!.elements()[0]!.name)).toEqual([
+      'publish',
+      'configure',
+      'publish',
+    ]);
+    expect(sent[1]!.toString()).toContain('<value>max</value>');
   });
 });

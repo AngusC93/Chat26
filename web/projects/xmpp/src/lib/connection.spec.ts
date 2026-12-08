@@ -49,21 +49,32 @@ describe('iq replies', () => {
     const { c, sent, peer } = online();
     const p = c.iq(x('iq', NS.client, { type: 'get', to: 'upload.example.com' }));
     const id = idOf(sent);
-    peer.receive(`<iq xmlns='jabber:client' type='result' id='${id}' from='mallory@evil.example/x'><forged/></iq>`);
-    peer.receive(`<iq xmlns='jabber:client' type='result' id='${id}' from='upload.example.com'><real/></iq>`);
+    peer.receive(
+      `<iq xmlns='jabber:client' type='result' id='${id}' from='mallory@evil.example/x'><forged/></iq>`,
+    );
+    peer.receive(
+      `<iq xmlns='jabber:client' type='result' id='${id}' from='upload.example.com'><real/></iq>`,
+    );
     expect((await p).elements()[0]!.name).toBe('real');
   });
 
   it('takes replies to our own account from it or our server', async () => {
     const { c, sent, peer } = online();
-    for (const from of ['', "from='bob@example.com'", "from='example.com'", "from='bob@example.com/web'"]) {
+    for (const from of [
+      '',
+      "from='bob@example.com'",
+      "from='example.com'",
+      "from='bob@example.com/web'",
+    ]) {
       const p = c.iq(x('iq', NS.client, { type: 'get' }));
       peer.receive(`<iq xmlns='jabber:client' type='result' id='${idOf(sent)}' ${from}/>`);
       await expect(p).resolves.toBeTruthy();
     }
     const p = c.iq(x('iq', NS.client, { type: 'get' }));
     const id = idOf(sent);
-    peer.receive(`<iq xmlns='jabber:client' type='result' id='${id}' from='bob@example.com/other'/>`);
+    peer.receive(
+      `<iq xmlns='jabber:client' type='result' id='${id}' from='bob@example.com/other'/>`,
+    );
     peer.receive(`<iq xmlns='jabber:client' type='result' id='${id}' from='alice@example.com'/>`);
     peer.receive(`<iq xmlns='jabber:client' type='result' id='${id}'/>`);
     await expect(p).resolves.toBeTruthy();
@@ -72,7 +83,9 @@ describe('iq replies', () => {
   it('matches addresses case-insensitively', async () => {
     const { c, sent, peer } = online();
     const p = c.iq(x('iq', NS.client, { type: 'get', to: 'Alice@Example.com' }));
-    peer.receive(`<iq xmlns='jabber:client' type='result' id='${idOf(sent)}' from='alice@example.com'/>`);
+    peer.receive(
+      `<iq xmlns='jabber:client' type='result' id='${idOf(sent)}' from='alice@example.com'/>`,
+    );
     await expect(p).resolves.toBeTruthy();
   });
 });
@@ -87,7 +100,9 @@ describe('stream end', () => {
 
   it('follows redirects only to wss on our own domain', () => {
     const { peer } = online();
-    expect(peer.redirectTarget('wss://chat2.example.com/xmpp')).toBe('wss://chat2.example.com/xmpp');
+    expect(peer.redirectTarget('wss://chat2.example.com/xmpp')).toBe(
+      'wss://chat2.example.com/xmpp',
+    );
     expect(peer.redirectTarget('wss://example.com:5443/xmpp')).toBe('wss://example.com:5443/xmpp');
     expect(peer.redirectTarget('ws://chat2.example.com/xmpp')).toBeUndefined();
     expect(peer.redirectTarget('wss://evil.example/xmpp')).toBeUndefined();
