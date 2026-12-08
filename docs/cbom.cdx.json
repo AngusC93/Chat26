@@ -7,13 +7,13 @@
     "timestamp": "2026-12-06T00:00:00Z",
     "component": {
       "type": "application",
-      "bom-ref": "xmppd",
-      "name": "xmppd",
+      "bom-ref": "Chat26",
+      "name": "Chat26",
       "description": "XMPP server with admin console, web chat client and widget"
     },
     "properties": [
       {
-        "name": "xmppd:source",
+        "name": "chat26:source",
         "value": "docs/security-compliance.md sections 3.3 and 3.4"
       }
     ]
@@ -874,7 +874,7 @@
   ],
   "dependencies": [
     {
-      "ref": "xmppd",
+      "ref": "Chat26",
       "dependsOn": [
         "aes-128-gcm",
         "aes-256-gcm",

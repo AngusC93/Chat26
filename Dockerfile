@@ -31,7 +31,7 @@ RUN rm -rf internal/admin/ui/dist/app internal/chat/ui/dist/app
 COPY --from=ui /src/web/dist/admin/browser internal/admin/ui/dist/app
 COPY --from=ui /src/web/dist/chat/browser internal/chat/ui/dist/app
 COPY --from=ui /src/web/dist/widget/widget.js internal/chat/ui/dist/app/widget.js
-RUN CGO_ENABLED=0 GOFIPS140=${GOFIPS140} go build -trimpath -ldflags='-s -w' -o /out/chat26 ./cmd/xmppd
+RUN CGO_ENABLED=0 GOFIPS140=${GOFIPS140} go build -trimpath -ldflags='-s -w' -o /out/chat26 ./cmd/chat26
 # The licence, and the notices the third-party code's licences require.
 COPY --from=ui /src/notices-web.txt /tmp/notices-web.txt
 RUN mkdir -p /out/doc && cp LICENSE /out/doc/LICENSE && \

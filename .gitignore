@@ -1,4 +1,4 @@
-/xmppd
+/chat26
 /chat26
 /bin/
 *.test
@@ -11,8 +11,8 @@
 *.dsn
 /deploy/dev/certs/
 /deploy/dev/peer/
-/deploy/dev/xmppd.toml
-/deploy/dev/xmppd.container.toml
+/deploy/dev/chat26.toml
+/deploy/dev/chat26.container.toml
 /deploy/dev/secrets.key
 /deploy/dev/oidc-client-secret
 /internal/admin/ui/dist/app/

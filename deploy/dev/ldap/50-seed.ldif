@@ -1,7 +1,7 @@
 # Development directory: dc=example,dc=com
 # Users: alice, bob, carol (password = <name>-dev-pw); dave is locked.
 # Groups: staff (alice, bob), engineering (bob, carol).
-# Admin console roles (deploy/dev/xmppd.toml.in): xmpp-admins (alice) -> admin,
+# Admin console roles (deploy/dev/chat26.toml.in): xmpp-admins (alice) -> admin,
 # xmpp-operators (bob) -> operator, engineering (bob, carol) -> viewer.
 
 dn: ou=people,dc=example,dc=com

@@ -1,6 +1,6 @@
 /**
  * Integration tests against the dev stack: `make dev-federation dev-init`,
- * then xmppd running (`make dev-run`). Run with `make chat-it`.
+ * then Chat26 running (`make dev-run`). Run with `make chat-it`.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { Connection, FastToken, NS, x, XmlElement } from '../src/public-api';
@@ -30,7 +30,7 @@ function nextMessage(c: Connection): Promise<XmlElement> {
   );
 }
 
-describe('dev xmppd', () => {
+describe('dev Chat26 server', () => {
   // The server allows 5 sign-ins a second per address; let the budget refill.
   beforeEach(() => new Promise((r) => setTimeout(r, 1200)));
 

@@ -1,6 +1,6 @@
 # Web
 
-The browser side of xmppd: the admin console, the chat client and the embeddable widget, with the libraries
+The browser side of Chat26: the admin console, the chat client and the embeddable widget, with the libraries
 they share. Angular 22.3 with TypeScript 6.0 (Angular does not support 6.1 or later yet).
 
 ## Projects

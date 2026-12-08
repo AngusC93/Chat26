@@ -1,5 +1,5 @@
 /**
- * Integration tests for IM features against the dev xmppd: MAM, MUC with
+ * Integration tests for IM features against the dev Chat26 server: MAM, MUC with
  * self-ping, carbons, CSI, live settings push and automatic reconnect.
  * Run with `make chat-it`.
  */

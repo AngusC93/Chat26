@@ -1,5 +1,5 @@
 GO ?= go
-TEST_DSN ?= postgres://xmppd:xmppd-dev-only@127.0.0.1:55432/xmppd?sslmode=disable
+TEST_DSN ?= postgres://xmppd:chat26-dev-only@127.0.0.1:55432/xmppd?sslmode=disable
 
 .PHONY: dast ui packages ui-test e2e-chat chat-it omemo-interop e2e build dev-ui test test-db test-ldap test-integration race fuzz bench dev-up dev-down dev-certs dev-init dev-run vet dev-federation dev-federation-smoke image dev-app
 
@@ -37,12 +37,12 @@ chat-it:
 # OMEMO interop with a reference implementation (python-omemo: OMEMO 2 and 0.3)
 # signed in as carol, in a container; needs the same running dev stack.
 omemo-interop:
-	docker build -q -t xmppd-omemo-bot deploy/dev/omemo-bot
-	docker container rm --force xmppd-omemo-bot >/dev/null 2>&1 || true
-	docker run -d --name xmppd-omemo-bot --network host -v $(CURDIR)/deploy/dev/certs/ca.crt:/ca.crt:ro xmppd-omemo-bot
-	for i in $$(seq 60); do docker logs xmppd-omemo-bot 2>&1 | grep -q OMEMO-READY && break; sleep 0.5; done
+	docker build -q -t chat26-omemo-bot deploy/dev/omemo-bot
+	docker container rm --force chat26-omemo-bot >/dev/null 2>&1 || true
+	docker run -d --name chat26-omemo-bot --network host -v $(CURDIR)/deploy/dev/certs/ca.crt:/ca.crt:ro chat26-omemo-bot
+	for i in $$(seq 60); do docker logs chat26-omemo-bot 2>&1 | grep -q OMEMO-READY && break; sleep 0.5; done
 	cd web && OMEMO_BOT=1 NODE_EXTRA_CA_CERTS=$(CURDIR)/deploy/dev/certs/ca.crt $(NPM) exec vitest -- run -c projects/xmpp/vitest.it.config.mjs --root . projects/chat-state/it/omemo.it.ts; \
-		rc=$$?; docker container stop xmppd-omemo-bot >/dev/null; docker container rm xmppd-omemo-bot >/dev/null; exit $$rc
+		rc=$$?; docker container stop chat26-omemo-bot >/dev/null; docker container rm chat26-omemo-bot >/dev/null; exit $$rc
 
 # End-to-end tests of the console against a running dev server (make ui
 # dev-run in another terminal). They sign in through Dex and change state.
@@ -77,7 +77,7 @@ image:
 GOFIPS140 ?= v1.0.0
 
 build: ui
-	GOFIPS140=$(GOFIPS140) $(GO) build -o bin/chat26 ./cmd/xmppd
+	GOFIPS140=$(GOFIPS140) $(GO) build -o bin/chat26 ./cmd/chat26
 
 vet:
 	$(GO) vet ./...
@@ -128,10 +128,10 @@ dev-federation-smoke:
 	$(GO) run ./cmd/xmpp-smoke -ca deploy/dev/certs/ca.crt -b pat:pat-dev-pw \
 		-b-domain prosody.test -b-addr 127.0.0.1:5322 -b-ca deploy/dev/peer/ca.crt -n 20
 
-DEV_BOOT = deploy/dev/xmppd.toml
+DEV_BOOT = deploy/dev/chat26.toml
 
-$(DEV_BOOT): deploy/dev/xmppd.toml.in deploy/dev/secrets.key deploy/dev/oidc-client-secret
-	sed -e 's#@DIR@#$(CURDIR)#g' deploy/dev/xmppd.toml.in > $@
+$(DEV_BOOT): deploy/dev/chat26.toml.in deploy/dev/secrets.key deploy/dev/oidc-client-secret
+	sed -e 's#@DIR@#$(CURDIR)#g' deploy/dev/chat26.toml.in > $@
 
 # Created once: a new key would make the dev database's stored secrets unreadable.
 deploy/dev/secrets.key:
@@ -143,18 +143,18 @@ deploy/dev/oidc-client-secret:
 
 # Load deploy/dev/runtime.json (domain "localhost", LDAP, dev certs) into the dev database.
 dev-init: dev-up $(DEV_BOOT)
-	$(GO) run ./cmd/xmppd -config $(DEV_BOOT) config import -f deploy/dev/runtime.json -comment "dev runtime config"
+	$(GO) run ./cmd/chat26 -config $(DEV_BOOT) config import -f deploy/dev/runtime.json -comment "dev runtime config"
 
 dev-run: $(DEV_BOOT)
-	$(GO) run ./cmd/xmppd -config $(DEV_BOOT) serve
+	$(GO) run ./cmd/chat26 -config $(DEV_BOOT) serve
 
 # Bootstrap file for the containerised server: the dev one with the repo mounted at /work.
-deploy/dev/xmppd.container.toml: deploy/dev/xmppd.toml.in deploy/dev/secrets.key deploy/dev/oidc-client-secret
-	sed -e 's#@DIR@#/work#g' deploy/dev/xmppd.toml.in > $@
+deploy/dev/chat26.container.toml: deploy/dev/chat26.toml.in deploy/dev/secrets.key deploy/dev/oidc-client-secret
+	sed -e 's#@DIR@#/work#g' deploy/dev/chat26.toml.in > $@
 
 # The server as a container on the dev stack, instead of dev-run (same ports; stop one first).
 # Run `make dev-init` once beforehand to load the runtime config.
-dev-app: dev-up deploy/dev/xmppd.container.toml
+dev-app: dev-up deploy/dev/chat26.container.toml
 	UID=$$(id -u) GID=$$(id -g) docker compose -f deploy/compose.yaml --profile app up -d --build chat26
 
 # Admin UI with live reload on http://localhost:4200, proxying the API to dev-run.

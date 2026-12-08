@@ -1,6 +1,6 @@
 # Dex: the development OpenID provider for the admin console. Users sign in
 # with their directory accounts (the openldap service), and LDAP groups become
-# the "groups" claim that xmppd maps to admin roles.
+# the "groups" claim that Chat26 maps to admin roles.
 issuer: https://localhost:5556/dex
 
 storage:
@@ -23,12 +23,12 @@ expiry:
 
 staticClients:
   - id: xmppd-admin
-    name: xmppd admin console
+    name: Chat26 admin console
     secret: xmppd-admin-dev-only # also in deploy/dev/oidc-client-secret (Makefile)
     redirectURIs:
       - https://localhost:8443/auth/callback
   # The web chat client: a public client (authorization code + PKCE, no secret).
-  - id: xmppd-chat
+  - id: chat26-chat
     name: Chat
     public: true
     redirectURIs:

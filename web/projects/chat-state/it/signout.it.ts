@@ -1,5 +1,5 @@
 /**
- * Sign-out and device hygiene against the dev xmppd (make chat-it): the FAST
+ * Sign-out and device hygiene against the dev Chat26 (make chat-it): the FAST
  * token is revoked on the server, this device leaves the OMEMO device list
  * and forgets its keys, other devices can be removed, and a session the
  * server ended is not retried for ever.

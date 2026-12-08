@@ -18,7 +18,7 @@ emit() { # name dir
 case "${1:-}" in
 go)
 	emit "Go standard library $(go env GOVERSION)" "$(go env GOROOT)"
-	go list -deps -f '{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}} {{.Dir}}{{end}}{{end}}' ./cmd/xmppd |
+	go list -deps -f '{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}} {{.Dir}}{{end}}{{end}}' ./cmd/chat26 |
 		sort -u | while read -r path version dir; do emit "$path $version" "$dir"; done
 	;;
 web)

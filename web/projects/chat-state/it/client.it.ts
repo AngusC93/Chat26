@@ -1,5 +1,5 @@
 /**
- * The chat stores against the dev xmppd: contacts, messages with receipts,
+ * The chat stores against the dev Chat26 server: contacts, messages with receipts,
  * typing, corrections, history and room chat. Run with `make chat-it`.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';

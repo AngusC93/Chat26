@@ -1,12 +1,12 @@
 -- The audit log is append-only (ISM-1815, 1985): rows can be added and read,
--- never changed or removed, by xmppd or anything else using its role.
+-- never changed or removed, by Chat26 or anything else using its role.
 --
 -- The trigger refuses UPDATE, DELETE and TRUNCATE for every role, the
 -- table's owner included; removing it takes a schema change (DROP TRIGGER),
 -- which the database's own audit logging should record. The REVOKE also
 -- takes the privileges away from the role that runs this migration. A
 -- deployment that runs migrations under a separate owner role should grant
--- xmppd's role only SELECT and INSERT on audit_log.
+-- Chat26's role only SELECT and INSERT on audit_log.
 CREATE FUNCTION audit_log_append_only() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     RAISE EXCEPTION 'audit_log is append-only: % refused', TG_OP

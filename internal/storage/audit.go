@@ -23,7 +23,7 @@ type AuditEntry struct {
 	Before    json.RawMessage // nil when absent
 	After     json.RawMessage
 	Hash      []byte // the hash chain entry (migration 0015)
-	// Host is the xmppd host that wrote the entry (migration 0016); empty
+	// Host is the Chat26 host that wrote the entry (migration 0016); empty
 	// for entries from before it, or written by another program.
 	Host string
 }

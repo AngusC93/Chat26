@@ -8,8 +8,8 @@ ships both to Elasticsearch over TLS 1.3:
 
 | Index | What | Suggested retention |
 |---|---|---|
-| `xmppd-audit` | `msg = audit` | your audit-records period (years) |
-| `xmppd-log` | everything else: sign-ins, failed sign-ins (`authentication failed`), errors | per your logging policy |
+| `chat26-audit` | `msg = audit` | your audit-records period (years) |
+| `chat26-log` | everything else: sign-ins, failed sign-ins (`authentication failed`), errors | per your logging policy |
 
 Lines are buffered on disk (`/var/lib/fluent-bit/buffer`) and retried
 without limit, so an Elasticsearch outage delays them but does not lose them.
@@ -35,7 +35,7 @@ config reads, so the password is not on a command line:
 ```sh
 ES_HOST=elastic.internal
 ES_PORT=9200
-ES_USER=xmppd-shipper
+ES_USER=chat26-shipper
 ES_PASSWORD=...
 ```
 
@@ -50,14 +50,14 @@ docker run ... \
   --log-opt fluentd-address=127.0.0.1:24224 \
   --log-opt tag=Chat26.{{.Name}} \
   --log-opt fluentd-async=true \
-  xmppd:...
+  chat26:...
 ```
 
 or in Compose:
 
 ```yaml
 services:
-  xmppd:
+  chat26:
     logging:
       driver: fluentd
       options:
@@ -67,7 +67,7 @@ services:
 ```
 
 `fluentd-async` keeps Chat26 running if Fluent Bit restarts. The tag must start
-with `xmppd.`.
+with `chat26.`.
 
 On Kubernetes, use Fluent Bit's `tail` input on `/var/log/containers/*Chat26*.log`
 with the `cri` parser instead of `forward`, and keep the rest.
@@ -78,9 +78,9 @@ with the `cri` parser instead of `forward`, and keep the rest.
   approved settings (`xpack.security.http.ssl.supported_protocols: [TLSv1.3]`).
   `es-ca.crt` is the CA that signed its certificate; it is verified.
 - **Account:** a user for the shipper with only `create_doc` and
-  `auto_configure` on `xmppd-*`. It cannot read, change or delete what it
+  `auto_configure` on `chat26-*`. It cannot read, change or delete what it
   wrote, which is what keeps the central copy trustworthy (ISM-1815, 1985).
-- **Retention:** an ILM policy per index, with `xmppd-audit` kept longest.
+- **Retention:** an ILM policy per index, with `chat26-audit` kept longest.
 - **Alerting:** for example, many `authentication failed` lines for one user or
   IP, `admin.login_denied`, `config.rollback`, and any `level: ERROR`.
 
@@ -90,6 +90,6 @@ with the `cri` parser instead of `forward`, and keep the rest.
 curl -s http://127.0.0.1:2020/api/v1/health     # Fluent Bit is up
 ```
 
-Then sign in to the admin console and change a setting: an `xmppd-audit`
+Then sign in to the admin console and change a setting: an `chat26-audit`
 document with `action: config.update` and the same `audit_id` as the
 console's Audit page should appear within a few seconds.

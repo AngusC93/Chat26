@@ -1,4 +1,4 @@
-// Command xmppd (installed as chat26) is a low-latency XMPP server.
+// Command chat26 is a low-latency XMPP server.
 //
 //	chat26 [-config FILE] serve                     run the server (default)
 //	chat26 [-config FILE] migrate                   apply database migrations and exit

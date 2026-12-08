@@ -9,7 +9,7 @@ import (
 )
 
 // Hooks for directory sync (internal/directory). They take plain strings so
-// the packages stay independent; cmd/xmppd connects them.
+// the packages stay independent; cmd/chat26 connects them.
 
 // Kick ends every session of the account local on every served domain:
 // it was removed or disabled in the directory.

@@ -49,7 +49,7 @@ This is a technical assessment of the code and its default configuration. It is 
 |---|---|
 | Module | The Go Cryptographic Module. The toolchain ships two snapshots in `$GOROOT/lib/fips140`: `v1.0.0` and `v1.26.0`. |
 | Certification | The toolchain's own `certified.txt` lists only **v1.0.0** (CMVP #5247). `inprocess.txt` lists **v1.26.0**. A third-party newsletter reports that v1.26.0 was later certified as #5581 and adds ML-KEM and ML-DSA. **Check the NIST CMVP page for the module you deploy before relying on it.** |
-| Server build | `make build` sets `GOFIPS140=v1.0.0`; `cmd/xmppd/main.go` has `//go:debug fips140=on`. FIPS mode is **on** even for `go run`. |
+| Server build | `make build` sets `GOFIPS140=v1.0.0`; `cmd/chat26/main.go` has `//go:debug fips140=on`. FIPS mode is **on** even for `go run`. |
 | Docker build | `ARG GOFIPS140=v1.0.0` (`Dockerfile`). Checked: the image's binary reports `GOFIPS140=v1.0.0-c2097c7c` and `DefaultGODEBUG=fips140=on`. |
 | Dependencies | Only Go stdlib crypto is used by this code. `golang.org/x/crypto` is an indirect dependency (through `go-ldap`) and is not imported by Chat26. |
 | Browser | Not covered. WebCrypto depends on the browser's own module. `@noble/curves` and `@noble/hashes` are pure JavaScript and are not validated. |
@@ -66,7 +66,7 @@ This is a technical assessment of the code and its default configuration. It is 
 
 | Use | Algorithm | File | FIPS |
 |---|---|---|---|
-| TLS 1.3 (c2s, s2s, https, admin, LDAP, OIDC, relay, Postgres) | AES-128/256-GCM; SecP384r1MLKEM1024, P-384, SecP256r1MLKEM768, P-256, P-521 (`certs.CurvePreferences`, used by every TLS config) | `internal/certs/store.go`, `internal/relay/dial.go`, `internal/auth/ldap.go`, `internal/s2s/out.go`, `internal/admin/auth.go`, `internal/c2s/oauth.go`, `cmd/xmppd/helpers.go` | yes. ChaCha20 is removed by FIPS mode; X25519 is not configured. Probed: X25519 and ChaCha20 refused (alert 40). |
+| TLS 1.3 (c2s, s2s, https, admin, LDAP, OIDC, relay, Postgres) | AES-128/256-GCM; SecP384r1MLKEM1024, P-384, SecP256r1MLKEM768, P-256, P-521 (`certs.CurvePreferences`, used by every TLS config) | `internal/certs/store.go`, `internal/relay/dial.go`, `internal/auth/ldap.go`, `internal/s2s/out.go`, `internal/admin/auth.go`, `internal/c2s/oauth.go`, `cmd/chat26/helpers.go` | yes. ChaCha20 is removed by FIPS mode; X25519 is not configured. Probed: X25519 and ChaCha20 refused (alert 40). |
 | SCRAM-SHA-512/256 | PBKDF2 (210,000 iterations for new keys; older keys re-derived at the next PLAIN login), HMAC, SHA-512/256 | `internal/c2s/scram.go` | yes. SCRAM-SHA-1 is no longer offered. The `pbkdf2.Key` error is checked. |
 | FAST tokens | HMAC-SHA-256 | `internal/fast/fast.go:48-52` | yes |
 | Upload slot URLs | HMAC-SHA-256, 32-byte random key per process | `internal/upload/upload.go:95-98` | yes |
@@ -77,7 +77,7 @@ This is a technical assessment of the code and its default configuration. It is 
 | Key derivation | HMAC-SHA-256 of a label; SHA-256 of a prefix and key | `internal/config/types.go:67-71,86` | primitives yes, not a NIST-approved KDF |
 | Admin session token, break-glass code | 32 random bytes, stored as SHA-256 | `internal/admin/auth.go:198-204`, `internal/storage/adminsession.go:127` | yes |
 | Randomness | `crypto/rand` everywhere. No `math/rand` in non-test code. | | yes |
-| PostgreSQL | When the DSN asks for TLS, Chat26 holds it to TLS 1.3 and the approved curves. A non-local connection without TLS logs a warning. Dev DSNs still use `sslmode=disable`. | `cmd/xmppd/helpers.go` (`secureDBTLS`), `deploy/secret/chat26.toml` | yes with `sslmode=verify-full` (*deployment*) |
+| PostgreSQL | When the DSN asks for TLS, Chat26 holds it to TLS 1.3 and the approved curves. A non-local connection without TLS logs a warning. Dev DSNs still use `sslmode=disable`. | `cmd/chat26/helpers.go` (`secureDBTLS`), `deploy/secret/chat26.toml` | yes with `sslmode=verify-full` (*deployment*) |
 | Linked, unused | `go-ldap` links MD4, MD5 and NTLM code for binds Chat26 never makes | `go.mod` | not used |
 
 ### 3.4 Cryptography inventory (web clients)
@@ -144,7 +144,7 @@ Status: **Met**, **Partial**, **Not met**, **Deployment** (depends on how it is 
 | 0430 | Access removed the same day it is no longer needed | **Met** | Directory removal ends sessions and revokes FAST tokens (`c2s/directory.go:49-53`), subject to the sync interval (default 5 minutes). |
 | 2049 | Changing permissions or credentials forces re-authentication | **Met** | A removed directory user is signed out. A password change (`pwdChangedTime` in the directory sync) revokes FAST tokens, drops the cached SCRAM keys and ends sessions, audited as `account.password_changed` (`TestPasswordChangedEndsSessions`). Detected at the next sync (`ldap.sync_interval`). |
 | 2067 | Single Sign On is matched by Single Logout | **Met** | The admin console returns the IdP end-session URL (`admin/auth.go`). The chat client goes to the IdP's `end_session_endpoint` on sign-out, and the widget opens it in a popup (`chat-state/src/lib/sso.ts`). Server-ended sessions and the idle lock do not, so the page can say why. |
-| 1614, 1615, 1795 | Break-glass credentials are changed after use, tested, 30+ characters | **Partial** | Break-glass codes are single-use, hashed and audited (`cmd/xmppd/breakglass.go`). Rotation and testing are procedures. |
+| 1614, 1615, 1795 | Break-glass credentials are changed after use, tested, 30+ characters | **Partial** | Break-glass codes are single-use, hashed and audited (`cmd/chat26/breakglass.go`). Rotation and testing are procedures. |
 | 1227, 1597 | Random credentials, credentials obscured on entry | **Met** (generated secrets) / **Met** (password fields) | |
 
 ### 4.3 Event logging
@@ -154,13 +154,13 @@ Status: **Met**, **Partial**, **Not met**, **Deployment** (depends on how it is 
 | 1405, 1983, 1984 | Central event logging, sent promptly, encrypted in transit | **Met with the shipped configuration** (*deployment*) | JSON logs on stderr, now including every committed audit-log entry (`msg: audit`, `storage/auditlog.go`). `deploy/secret/fluent-bit/` forwards them to Elasticsearch within a second, over TLS 1.3 with the server certificate verified, buffered on disk. Tested end to end with the `fluentd` log driver. |
 | 1815, 1985 | Logs protected from modification, deletion and unauthorised access | **Met** | The central copy is protected when the shipper's Elasticsearch account can only create documents (`deploy/secret/fluent-bit/README.md`). The `audit_log` table is append-only (migration 0014: triggers refuse UPDATE, DELETE and TRUNCATE for every role, and Chat26's role loses those privileges; `TestAuditLogAppendOnly`). Each row carries a SHA-256 hash chained to the one before (migration 0015), so a superuser who drops the triggers and edits rows is caught by `chat26 audit verify` or by comparing `audit_hash` with the central copy (`TestAuditHashChain`). |
 | 0585 | Log date and time, user, description, equipment | **Met** | The audit table has time, actor, IP, action, target, before/after and the Chat26 host that wrote the entry (migration 0016, `TestAuditHost`; covered by the hash chain, and entries from before it still verify). Every log line carries `host` (`log.host`, default the host name). Postgres's log names the Chat26 host as its application. |
-| 0988 | Accurate and consistent time source | **Met** (time sync: *deployment*) | Log times are written in UTC (`cmd/xmppd/helpers.go`, `utcTime`). Time sync is the deployer's. |
+| 0988 | Accurate and consistent time source | **Met** (time sync: *deployment*) | Log times are written in UTC (`cmd/chat26/helpers.go`, `utcTime`). Time sync is the deployer's. |
 | 1911, 1978, 2051 | Security-relevant events logged, sufficient to detect cyber security events | **Met** | Every failed SASL sign-in is logged at WARN with user (as sent), IP, mechanism and condition (`c2s/sasl.go`, `saslFailure`). Admin sign-ins refused for weak authentication are logged and audited. |
 | 2052, 2046 | Sensitive data is protected in logs | **Met** | Message content is not logged. The `broadcast` audit entry stores the announcement text. Spam reports store message text (`migrations/0012_moderation.sql:18`). |
 | 1910, 2015 | Log network API calls that change data or read data not releasable | **Met** | Mutations are audited. Reads of the audit log, configuration, config versions and spam reports are audited, once per admin and endpoint every 5 minutes (`admin/readaudit.go`, `TestAdminReadsAudited`). |
 | 1536 | Log database queries and errors | **Deployment** | `deploy/secret/postgresql.conf`: sign-ins and sign-outs, DDL (schema, role and privilege changes), and every failed statement with its error, without parameters; UTC, with user, database, client and application. Checked on Postgres 18 (7 Dec 2026). Ordinary queries are not logged, as they would copy message contents into the log. The Postgres log must be forwarded to the central facility. |
 | 1906, 1907 | Logs are analysed in a timely manner | **Deployment** | |
-| (retention) | The ISM says logs "should be retained for a suitable period" | **Met when configured** | `retention.uploads` (files and records), `retention.offline_messages` and `retention.spam_reports` (resolved ones), applied hourly (`cmd/xmppd/retention.go`), and `mam.retention`. All default to forever. The `audit_log` table is kept; retention of the central copy is set in the SIEM. |
+| (retention) | The ISM says logs "should be retained for a suitable period" | **Met when configured** | `retention.uploads` (files and records), `retention.offline_messages` and `retention.spam_reports` (resolved ones), applied hourly (`cmd/chat26/retention.go`), and `mam.retention`. All default to forever. The `audit_log` table is kept; retention of the central copy is set in the SIEM. |
 
 ### 4.4 Web application
 

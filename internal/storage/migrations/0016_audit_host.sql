@@ -1,4 +1,4 @@
--- The equipment an audit entry came from (ISM-0585): the xmppd host that
+-- The equipment an audit entry came from (ISM-0585): the Chat26 host that
 -- wrote it. xmppd sets xmppd.host on every database connection (log.host in
 -- the bootstrap file, or the machine's host name); the default takes it
 -- from there, so every writer is covered without passing it along. A

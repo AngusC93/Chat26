@@ -1,8 +1,8 @@
 {
-  "name": "xmppd-widget-react-example",
+  "name": "chat26-widget-react-example",
   "private": true,
   "type": "module",
-  "description": "The chat widget in a React app (not part of the xmppd build)",
+  "description": "The chat widget in a React app (not part of the Chat26 build)",
   "scripts": {
     "dev": "vite",
     "build": "vite build"
