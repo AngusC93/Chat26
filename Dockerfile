@@ -18,6 +18,8 @@ COPY web/package.json web/package-lock.json ./
 RUN npm ci --no-fund
 COPY web/ ./
 RUN npx ng build admin && npx ng build chat && node projects/widget/build.mjs
+COPY scripts/notices.sh /usr/local/bin/notices.sh
+RUN notices.sh web > /src/notices-web.txt
 
 FROM ${GO_IMAGE} AS build
 ARG GOFIPS140
@@ -30,9 +32,14 @@ COPY --from=ui /src/web/dist/admin/browser internal/admin/ui/dist/app
 COPY --from=ui /src/web/dist/chat/browser internal/chat/ui/dist/app
 COPY --from=ui /src/web/dist/widget/widget.js internal/chat/ui/dist/app/widget.js
 RUN CGO_ENABLED=0 GOFIPS140=${GOFIPS140} go build -trimpath -ldflags='-s -w' -o /out/xmppd ./cmd/xmppd
+# The licence, and the notices the third-party code's licences require.
+COPY --from=ui /src/notices-web.txt /tmp/notices-web.txt
+RUN mkdir -p /out/doc && cp LICENSE /out/doc/LICENSE && \
+    { scripts/notices.sh go; cat /tmp/notices-web.txt; } > /out/doc/THIRD_PARTY_NOTICES.txt
 
 FROM ${RUN_IMAGE}
 COPY --from=build /out/xmppd /usr/local/bin/xmppd
+COPY --from=build /out/doc /usr/share/doc/xmppd
 # Mount the bootstrap file, secrets key and certificates under /etc/xmppd
 # (see deploy/xmppd.example.toml). Uploads go under /var/lib/xmppd.
 VOLUME ["/var/lib/xmppd"]

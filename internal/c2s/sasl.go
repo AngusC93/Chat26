@@ -382,7 +382,8 @@ func encodeSASL(b []byte) string {
 	return base64.StdEncoding.EncodeToString(b)
 }
 
-// loginAllowed refuses banned accounts, whatever the mechanism.
+// loginAllowed refuses banned accounts, and those the licence does not
+// cover, whatever the mechanism.
 func (ss *session) loginAllowed(local string) error {
 	if b := ss.srv.banned(local, ss.domain); b != nil {
 		ss.log.Info("login refused: account banned", "user", local+"@"+ss.domain, "ban", b.ID)
@@ -391,6 +392,16 @@ func (ss *session) loginAllowed(local string) error {
 			text += " " + b.Reason
 		}
 		return failed("account-disabled", text)
+	}
+	if lm := ss.srv.Licence; lm != nil {
+		account := strings.ToLower(local + "@" + ss.domain)
+		if ok, why := lm.Allow(context.Background(), account); !ok {
+			ss.log.Warn("login refused: not covered by the licence", "user", account, "licence", lm.Status().State)
+			if ss.srv.Audit != nil {
+				ss.srv.Audit(account, "licence.login_refused", account, map[string]any{"reason": why})
+			}
+			return failed("account-disabled", why)
+		}
 	}
 	return nil
 }

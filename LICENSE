@@ -1,0 +1,32 @@
+xmppd
+Copyright (c) 2026 Angus Clarke. All rights reserved.
+
+This software, including its source code, object code, documentation and
+web clients (the "Software"), is proprietary. It is licensed, not sold.
+
+1. No licence is granted by this file. You may use, copy, install, modify
+   or distribute the Software only under a written licence agreement with
+   the copyright owner, and only within the terms of that agreement and of
+   the licence file issued with it.
+
+2. Without such an agreement you must not use, copy, modify, distribute,
+   sublicense, sell, rent, host for others, reverse engineer, decompile or
+   disassemble the Software, except to the extent the law allows despite
+   this restriction (including under the Copyright Act 1968 (Cth)).
+
+3. You must not remove or alter copyright notices, this file, or the
+   licence checks in the Software, or use the Software beyond the users,
+   period or domains its licence file covers.
+
+4. Third-party components included in the Software are licensed under their
+   own terms, listed in THIRD_PARTY_NOTICES.txt. Nothing here limits your
+   rights under those licences for those components.
+
+5. Nothing in this file excludes, restricts or modifies any guarantee,
+   right or remedy you have under the Australian Consumer Law or any other
+   law that cannot lawfully be excluded. Subject to that, and to any written
+   agreement, the Software is provided "as is", without other warranties,
+   and the copyright owner's liability is limited to the extent the law
+   allows.
+
+For licensing enquiries, contact the copyright owner.

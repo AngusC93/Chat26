@@ -114,3 +114,11 @@ make ui-test           # admin UI and design system unit tests (Vitest)
 make e2e               # console end-to-end tests (Playwright) against make ui dev-run
 make fuzz              # tokenizer, JID and SASL fuzzing
 ```
+
+## Licence
+
+Proprietary: © 2026 Angus Clarke, all rights reserved (see [LICENSE](LICENSE)).
+Use needs a written licence agreement and a signed licence file; see
+[docs/licensing.md](docs/licensing.md). Third-party components keep their
+own licences, collected in the image at
+`/usr/share/doc/xmppd/THIRD_PARTY_NOTICES.txt` (`scripts/notices.sh`).

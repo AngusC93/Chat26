@@ -29,6 +29,14 @@ type Bootstrap struct {
 	Log        LogBootstrap        `toml:"log"`
 	TLS        TLSBootstrap        `toml:"tls"`
 	Security   SecurityBootstrap   `toml:"security"`
+	Licence    LicenceBootstrap    `toml:"licence"`
+}
+
+// LicenceBootstrap names the licence file (docs/licensing.md). It is read
+// from this file, not the runtime configuration, so the console cannot
+// change it. Without one the server runs in evaluation.
+type LicenceBootstrap struct {
+	File string `toml:"file"`
 }
 
 // SecurityBootstrap holds restrictions an admin in the console cannot lift,

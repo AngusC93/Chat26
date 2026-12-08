@@ -107,6 +107,21 @@ export interface Health {
   checked_at: string;
   checks: Check[];
 }
+/** GET /licence: the installed licence and how it stands (docs/licensing.md). */
+export interface LicenceStatus {
+  state: 'valid' | 'evaluation' | 'grace' | 'limited';
+  id?: string;
+  customer?: string;
+  expires?: string;
+  max_users: number;
+  domains?: string[];
+  seats: number;
+  directory_users: number;
+  days_left?: number;
+  grace_ends?: string;
+  problems?: string[];
+  warnings?: string[];
+}
 export interface Certificate {
   names: string[];
   issuer: string;
@@ -392,6 +407,9 @@ export class Api {
     return this.http
       .get<{ entries: AuditEntry[] }>(`${this.base}/audit`, { params })
       .pipe(map((r) => r.entries));
+  }
+  licence(): Observable<LicenceStatus> {
+    return this.http.get<LicenceStatus>(`${this.base}/licence`);
   }
   certificates(): Observable<Certificate[]> {
     return this.http

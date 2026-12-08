@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import {
   NavigationCancel,
   NavigationEnd,
@@ -15,6 +15,7 @@ import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { Session } from './session';
 import { Stats } from './stats';
+import { Licence, licenceNotice } from './licence';
 import { StatusBadge } from '@xmppd/design-system';
 
 type Theme = 'system' | 'light' | 'dark';
@@ -97,6 +98,16 @@ type Theme = 'system' | 'light' | 'dark';
               </button>
             </mat-menu>
           </header>
+          @if (licenceText(); as text) {
+            <div class="licence" [class.bad]="licence.status()?.state === 'limited'" role="status">
+              <span class="material-symbols-outlined" aria-hidden="true">{{
+                licence.status()?.state === 'limited' ? 'block' : 'license'
+              }}</span>
+              <span
+                ><strong>Licence: {{ licence.status()?.state }}.</strong> {{ text }}</span
+              >
+            </div>
+          }
           @if (navigating()) {
             <mat-progress-bar mode="indeterminate" class="nav-progress" />
           }
@@ -242,6 +253,28 @@ type Theme = 'system' | 'light' | 'dark';
       width: 100%;
       box-sizing: border-box;
     }
+    .licence {
+      display: flex;
+      gap: 12px;
+      align-items: flex-start;
+      margin: 8px 24px 0;
+      padding: 12px 16px;
+      border-radius: 12px;
+      background: color-mix(in srgb, var(--ds-warning) 16%, var(--mat-sys-surface));
+      border-left: 4px solid var(--ds-warning);
+      color: var(--mat-sys-on-surface);
+      font: var(--mat-sys-body-medium);
+    }
+    .licence .material-symbols-outlined {
+      color: var(--ds-warning);
+    }
+    .licence.bad {
+      background: color-mix(in srgb, var(--mat-sys-error) 12%, var(--mat-sys-surface));
+      border-left-color: var(--mat-sys-error);
+    }
+    .licence.bad .material-symbols-outlined {
+      color: var(--mat-sys-error);
+    }
     .nav-progress {
       position: fixed;
       top: 0;
@@ -284,6 +317,8 @@ type Theme = 'system' | 'light' | 'dark';
 export class App {
   protected readonly session = inject(Session);
   protected readonly stats = inject(Stats);
+  protected readonly licence = inject(Licence);
+  protected readonly licenceText = computed(() => licenceNotice(this.licence.status()));
   protected readonly navigating = signal(false);
   protected readonly theme = signal<Theme>(
     (localStorage.getItem('xmppd-theme') as Theme) || 'system',
@@ -310,7 +345,10 @@ export class App {
   constructor() {
     this.applyTheme(this.theme());
     void this.session.load().then(() => {
-      if (this.session.me()) this.stats.acquire(); // the header shows overall health on every page
+      if (this.session.me()) {
+        this.stats.acquire(); // the header shows overall health on every page
+        this.licence.start();
+      }
     });
     const router = inject(Router);
     router.events.subscribe((e) => {

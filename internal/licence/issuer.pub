@@ -1,0 +1,4 @@
+# Public keys licence files are checked against: one base64 Ed25519 key per
+# line. Generate your own with `xmpp-licence keygen` and replace the
+# development key below before selling (docs/licensing.md).
+JIoRDgwMUnOeEnthIO9wilQHCEo8miJP8aKB8nTWqPo= # development key, replace

@@ -245,6 +245,19 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Stats" }
 
+  /api/v1/licence:
+    get:
+      tags: [Monitoring]
+      summary: The installed licence and how it stands
+      description: "Role: viewer. See docs/licensing.md."
+      operationId: getLicence
+      responses:
+        "200":
+          description: Licence status.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LicenceStatus" }
+
   /api/v1/stats/stream:
     get:
       tags: [Monitoring]
@@ -873,6 +886,26 @@ components:
         db_conns: { type: integer }
         db_conns_in_use: { type: integer }
         config_version: { type: integer, format: int64 }
+
+    LicenceStatus:
+      type: object
+      required: [state, max_users, seats, directory_users]
+      properties:
+        state:
+          type: string
+          enum: [valid, evaluation, grace, limited]
+          description: "evaluation: no licence; grace: expired or over its users, still working; limited: sign-ins it does not cover are refused."
+        id: { type: string }
+        customer: { type: string }
+        expires: { type: string, format: date }
+        max_users: { type: integer }
+        domains: { type: array, items: { type: string } }
+        seats: { type: integer, description: Accounts that have signed in. }
+        directory_users: { type: integer }
+        days_left: { type: integer }
+        grace_ends: { type: string, format: date-time }
+        problems: { type: array, items: { type: string } }
+        warnings: { type: array, items: { type: string } }
 
     Stats:
       type: object

@@ -23,6 +23,7 @@ import (
 
 	"xmppd/internal/certs"
 	"xmppd/internal/config"
+	"xmppd/internal/licence"
 	"xmppd/internal/limits"
 	"xmppd/internal/reports"
 	"xmppd/internal/storage"
@@ -57,6 +58,8 @@ type Options struct {
 	Bans    *limits.Bans
 	Reports reports.Store
 	Stats   *Collector
+	// Licence is the installed licence; nil in tests.
+	Licence *licence.Manager
 	Log     *slog.Logger
 	// UI is the built admin UI. Nil serves a page explaining how to build it.
 	UI fs.FS
@@ -145,6 +148,7 @@ func (s *Server) routes() []route {
 		{"POST", "/api/v1/config/versions/{id}/activate", RoleAdmin, s.activateVersion},
 		{"GET", "/api/v1/audit", RoleOperator, s.listAudit},
 		{"GET", "/api/v1/stats", RoleViewer, s.getStats},
+		{"GET", "/api/v1/licence", RoleViewer, s.getLicence},
 		{"GET", "/api/v1/stats/stream", RoleViewer, s.streamStats},
 		{"GET", "/api/v1/health", RoleViewer, s.getHealth},
 		{"GET", "/api/v1/certificates", RoleViewer, s.listCertificates},

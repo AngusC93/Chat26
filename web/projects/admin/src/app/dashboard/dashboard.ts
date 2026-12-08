@@ -22,6 +22,7 @@ import {
 import { Api, Certificate, Sample, problemOf } from '../api';
 import { Session } from '../session';
 import { Stats } from '../stats';
+import { Licence } from '../licence';
 
 /** The live view: throughput, routing latency, health and certificates. */
 @Component({
@@ -61,6 +62,13 @@ import { Stats } from '../stats';
           window().dropped ? 'slow clients disconnected, last 60 s' : 'none in the last 60 s'
         "
       />
+      @if (licence.status(); as l) {
+        <ds-stat-tile
+          label="Licensed users"
+          [value]="l.seats + ' / ' + l.max_users"
+          [detail]="licenceDetail()"
+        />
+      }
     </section>
 
     <section class="charts">
@@ -276,6 +284,14 @@ export class Dashboard implements OnDestroy {
   protected readonly stats = inject(Stats);
   protected readonly session = inject(Session);
   private readonly api = inject(Api);
+  protected readonly licence = inject(Licence);
+  protected readonly licenceDetail = computed(() => {
+    const l = this.licence.status();
+    if (!l) return '';
+    if (l.state === 'evaluation') return 'evaluation, no licence installed';
+    if (l.state !== 'valid') return 'licence ' + l.state;
+    return l.customer + (l.days_left !== undefined ? ` · ${l.days_left} days left` : '');
+  });
   private readonly snack = inject(MatSnackBar);
 
   protected readonly certs = signal<Certificate[]>([]);

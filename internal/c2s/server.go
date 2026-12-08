@@ -31,6 +31,7 @@ import (
 	"xmppd/internal/chat"
 	"xmppd/internal/component"
 	"xmppd/internal/config"
+	"xmppd/internal/licence"
 	"xmppd/internal/limits"
 	"xmppd/internal/obs"
 	"xmppd/internal/relay"
@@ -99,6 +100,8 @@ type Server struct {
 	Directory *directory.Directory
 	Router    *router.Router
 	Log       *slog.Logger
+	// Licence, when set, decides who may sign in (docs/licensing.md).
+	Licence *licence.Manager
 
 	Metrics Metrics
 

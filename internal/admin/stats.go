@@ -519,6 +519,19 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 		metric("xmppd_relay_refused_total", "counter", "Relay connections refused (ticket, ban, destination or connect failure).",
 			fmt.Sprintf("xmppd_relay_refused_total %d", r.Refused.Value()))
 	}
+	if s.Licence != nil {
+		st := s.Licence.Status()
+		days := -1
+		if st.DaysLeft != nil {
+			days = *st.DaysLeft
+		}
+		metric("xmppd_licence_days_left", "gauge", "Days until the licence expires; -1 without one or once expired.",
+			fmt.Sprintf("xmppd_licence_days_left %d", days))
+		metric("xmppd_licence_users", "gauge", "Accounts that have signed in (seats) and the licence's cap.",
+			fmt.Sprintf(`xmppd_licence_users{kind="seats"} %d`, st.Seats), fmt.Sprintf(`xmppd_licence_users{kind="cap"} %d`, st.MaxUsers))
+		metric("xmppd_licence_state", "gauge", "1 for the licence's current state.",
+			fmt.Sprintf(`xmppd_licence_state{state=%q} 1`, st.State))
+	}
 	metric("xmppd_delivery_dropped_total", "counter", "Stanzas dropped because a recipient's queue was full.",
 		fmt.Sprintf("xmppd_delivery_dropped_total %d", src.Dropped.Value()))
 	summary("xmppd_ingress_latency_seconds", "From reading a stanza to queuing it for its recipients.", src.Ingress.Snapshot())

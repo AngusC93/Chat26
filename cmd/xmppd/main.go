@@ -53,7 +53,7 @@ import (
 func main() {
 	cfgPath := flag.String("config", "/etc/xmppd/xmppd.toml", "bootstrap configuration file")
 	flag.Usage = func() {
-		fmt.Fprintf(os.Stderr, "usage: xmppd [-config FILE] [serve | migrate | init -domain D | config import -f FILE | config export [-redact] |\n\tadmin login -reason TEXT [-role R] | admin versions | admin rollback -to N | audit verify | secrets rotate | data seal]\n")
+		fmt.Fprintf(os.Stderr, "usage: xmppd [-config FILE] [serve | migrate | init -domain D | config import -f FILE | config export [-redact] |\n\tadmin login -reason TEXT [-role R] | admin versions | admin rollback -to N | audit verify | secrets rotate | data seal | licence show]\n")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
@@ -82,7 +82,7 @@ func run(ctx context.Context, cfgPath, cmd string, args []string) error {
 	}
 
 	switch cmd {
-	case "serve", "migrate", "init", "config", "admin", "audit", "secrets", "data":
+	case "serve", "migrate", "init", "config", "admin", "audit", "secrets", "data", "licence":
 	default:
 		return fmt.Errorf("unknown command %q", cmd)
 	}
@@ -117,6 +117,8 @@ func run(ctx context.Context, cfgPath, cmd string, args []string) error {
 		return secretsCmd(ctx, boot, pool, store, args)
 	case "data":
 		return dataCmd(ctx, boot, pool, store, args)
+	case "licence":
+		return licenceCmd(ctx, boot, pool, store, args)
 	}
 	return serve(ctx, boot, pool, store)
 }
@@ -221,6 +223,12 @@ func serve(ctx context.Context, boot *config.Bootstrap, pool *pgxpool.Pool, stor
 			}
 		}}
 	go syncer.Run(ctx)
+	lic := newLicence(boot, pool, holder, dir)
+	if err := lic.Load(ctx); err != nil {
+		return err
+	}
+	srv.Licence = lic
+	go watchLicence(ctx, lic)
 	fed, err := s2s.New(holder, cs, srv.Router, slog.Default())
 	if err != nil {
 		return fmt.Errorf("federation: %w", err)
@@ -271,7 +279,7 @@ func serve(ctx context.Context, boot *config.Bootstrap, pool *pgxpool.Pool, stor
 		Boot: boot, Config: holder, Store: store, Audit: auditStore,
 		Sessions: adminSessions, Sealer: sealer, Pool: pool, Certs: cs, LDAP: authn,
 		Directory: syncer, DirectoryData: dir, Rooms: srv.MUC, XMPP: srv, Bans: srv.Bans, Reports: srv.Reports,
-		Federation: fed, Stats: stats, Log: slog.Default(), UI: ui.FS(),
+		Federation: fed, Stats: stats, Licence: lic, Log: slog.Default(), UI: ui.FS(),
 	})
 	if err != nil {
 		return err

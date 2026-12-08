@@ -53,3 +53,8 @@ enabled = false
 level  = "info"   # debug | info | warn | error
 format = "json"   # json | text
 # host = ""       # this server's name in log lines and audit entries; default: the host name
+
+[licence]
+# The signed licence file you were issued (docs/licensing.md). Without one
+# the server runs in evaluation, for up to 10 users.
+# file = "/etc/xmppd/licence.json"
