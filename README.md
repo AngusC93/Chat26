@@ -20,7 +20,7 @@ The image is distroless, runs as uid 65532, and exposes 5222, 5223, 5269, 5270, 
 bootstrap file at `/etc/chat26/chat26.toml` (see `deploy/chat26.example.toml`), plus the secrets key and
 certificates it names, and a volume at `/var/lib/chat26` if `file_transfer.storage_path` points there.
 To run it on the dev stack instead of `make dev-run`, use `make dev-app` (after `make dev-init` once). It is
-the `Chat26` service in `deploy/compose.yaml`, profile `app`, with host networking because the dev config
+the `chat26` service in `deploy/compose.yaml`, profile `app`, with host networking because the dev config
 reaches Postgres, LDAP and Dex on localhost. It uses the same ports as `dev-run`, so stop one before starting
 the other. `make dev-down` stops it. Uploads in this setup live in a tmpfs and are lost on restart.
 

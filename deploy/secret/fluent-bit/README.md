@@ -90,6 +90,6 @@ with the `cri` parser instead of `forward`, and keep the rest.
 curl -s http://127.0.0.1:2020/api/v1/health     # Fluent Bit is up
 ```
 
-Then sign in to the admin console and change a setting: an `chat26-audit`
+Then sign in to the admin console and change a setting: a `chat26-audit`
 document with `action: config.update` and the same `audit_id` as the
 console's Audit page should appear within a few seconds.
