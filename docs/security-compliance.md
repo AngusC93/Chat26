@@ -183,16 +183,16 @@ Status: **Met**, **Partial**, **Not met**, **Deployment** (depends on how it is 
 | 1616, 1755, 1756, 1717 | Vulnerability disclosure programme, policy, and `security.txt` | **Met** (policy) / *Deployment* | `SECURITY.md` is the disclosure policy: private reporting through GitHub, acknowledgement in 5 business days, coordinated disclosure, safe harbour. `/.well-known/security.txt` (RFC 9116) is served once `web.security_contacts` is set (`chat/chat.go`); point its `Policy` at `SECURITY.md`. Running the programme is organisational. |
 | 1754, 1908, 1909 | Vulnerabilities fixed in a timely way, disclosed, root-caused | **Deployment** | |
 | 2044 | No default credentials | **Met** | There are none. Dev credentials are in `deploy/dev` only. |
-| 2210, 2211 | Pipeline definitions are version-controlled, reviewed like code, and protected from change before and during a run | **Partial** | `.github/workflows/ci.yml` is in the repo. Review of changes to it needs branch protection on `main` (2222), and `.github/CODEOWNERS` covers `.github/`, the Dockerfile and the Makefile, so a code owner's review is needed once that is on. |
-| 2212, 2213 | Runs start only from authorised identities or events; pipelines with secrets, signing keys or deployment access run only on reviewed code | **Partial** | Pull requests run with a read-only token and no secrets (`pull_request`, not `pull_request_target`). Signing and pushing run only on `v*` tags (`release` job). Who may push tags is a repository setting: add a tag ruleset. |
-| 2214, 2215 | Enforced stage order, no unauthorised bypass; emergency bypass authorised, time-limited, logged | **Partial** | `release` needs every check job (`needs:`). Bypass is possible for repository admins and is not logged by the pipeline. Rulesets with required checks and no bypass list close this. |
+| 2210, 2211 | Pipeline definitions are version-controlled, reviewed like code, and protected from change before and during a run | **Partial** | `.github/workflows/ci.yml` is in the repo. The `main` ruleset requires a pull request with a code owner's approval, and `.github/CODEOWNERS` covers `.github/`, the Dockerfile and the Makefile. With one maintainer, the owner can bypass (see §6). |
+| 2212, 2213 | Runs start only from authorised identities or events; pipelines with secrets, signing keys or deployment access run only on reviewed code | **Partial** | Pull requests run with a read-only token and no secrets (`pull_request`, not `pull_request_target`). Signing and pushing run only on `v*` tags (`release` job). A tag ruleset lets only the repository admin create, move or delete `v*` tags, and the `release` environment accepts only `v*` tags. |
+| 2214, 2215 | Enforced stage order, no unauthorised bypass; emergency bypass authorised, time-limited, logged | **Partial** | `release` needs every check job (`needs:`). Rulesets require the checks on `main`. The repository admin can bypass them (one maintainer); GitHub records each bypass in the ruleset insights, not the pipeline. |
 | 2216, 2217 | Ephemeral, isolated build environments | **Met** | GitHub-hosted runners: a fresh VM per job, destroyed afterwards. |
 | 2218 | Build environments restricted to the network access each step needs | **Met in the pipeline** | Every job runs `step-security/harden-runner` with `egress-policy: block` and its own allow-list (`.github/workflows/ci.yml`). Check the first run after a change: a blocked host fails the job. |
 | 2219 | Boundaries between activities at different trust levels | **Met** | Only the `release` job has `packages: write` and `id-token: write`. Other jobs have `contents: read`. |
 | 2220, 2221 | Third-party actions authorised, pinned so content cannot change, re-verified regularly | **Partial** | Every action is pinned to a commit SHA with its tag in a comment, and `govulncheck` to a version. Dependabot raises action updates for review (`.github/dependabot.yml`). Regular re-verification is a process. |
-| 2222 | Changes merged into release or integration branches are reviewed by someone other than the author | **Not met** | Nothing requires review on `main`: a direct push to it was accepted on 7 December 2026. The repository settings were not inspected. Turn on a ruleset requiring a pull request with one approval from someone other than the author. |
+| 2222 | Changes merged into release or integration branches are reviewed by someone other than the author | **Partial** | A `main` ruleset requires a pull request with one approval (stale approvals dismissed, last push approved), the CI checks, and no force-push or deletion. With one maintainer there is nobody else to approve, so the owner can bypass (see §6). |
 | 2223 | Release signing operations centrally logged and monitored for anomalies | **Met in the pipeline** | Keyless cosign signing is recorded in the Rekor transparency log. `.github/workflows/rekor-monitor.yml` runs Sigstore's rekor-monitor hourly for any certificate issued to this repository's workflows, and opens an issue for each entry. Close each issue once it matches an expected release; anything else is an incident. |
-| 2224 | A production deployment cannot be authorised only by its initiator or an author of the changes | **Partial** | The `release` job runs in the `release` environment. Add required reviewers and "prevent self-review" to it in the repository settings. Deployment itself is outside this repository. |
+| 2224 | A production deployment cannot be authorised only by its initiator or an author of the changes | **Partial** | The `release` job runs in the `release` environment, which needs the owner's approval. "Prevent self-review" waits for a second maintainer (see §6). Deployment itself is outside this repository. |
 | 2225, 2226, 2227 | Least-privilege, short-lived pipeline credentials, given only to the tasks that need them, constrained to approved environments | **Met** | Only the automatic `GITHUB_TOKEN` (per job, expires with it) and the OIDC token for keyless signing. Both are scoped per job by `permissions:`. |
 | 2228 | Stored pipeline secrets rotated every 90 days | **N/A** | No stored secrets. |
 | 2229 | Pipeline logs and artefacts do not disclose secrets | **Met** | GitHub masks the tokens. No step prints credentials. gitleaks scans the source. |
@@ -253,10 +253,10 @@ Everything else is recorded as met in the tables above.
 - Turn on `chat_client.refuse_omemo` (§2, finding 2).
 - Penetration test before deployment and every six months (ISM-2118, 2209; `docs/pentest-plan.md`).
 
-**Repository settings (deferred by choice)**
-- Branch protection with independent review on `main` (ISM-2222, 2210).
-- A tag ruleset and a release environment with required reviewers (ISM-2212, 2224).
-- No bypass of those rules (ISM-2214).
+**Independent review (one maintainer)**
+- The `main` and tag rulesets and the `release` environment are on, but the owner can bypass them and approve
+  releases alone (ISM-2222, 2210, 2214, 2224). Closing this needs a second maintainer: add them as a reviewer,
+  turn on "prevent self-review" for `release`, then remove the admin bypass from both rulesets.
 
 ## 7. Unverified
 
