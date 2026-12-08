@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "description": "<xmpp-chat-widget>: an XMPP chat (with OMEMO) for any web page",
-  "license": "MIT",
+  "license": "UNLICENSED",
   "type": "module",
   "main": "widget.js",
   "module": "widget.esm.js",
