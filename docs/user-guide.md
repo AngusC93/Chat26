@@ -49,6 +49,13 @@ restart. Every save is a new version: **history** shows who changed what, and le
 **Before you turn the relay on, know this:** the relay can read relayed messages that aren't end-to-end encrypted
 (OMEMO). Turn it on only for servers your organisation trusts. See [relay.md](relay.md) for the technical details.
 
+### Calls (STUN and TURN servers)
+
+Under **Call relays (STUN/TURN)**, list the STUN and TURN servers that apps should use for audio and video calls.
+For each, give the type (STUN, TURN, or TURNS for TURN over TLS), the host, and optionally the port and transport.
+For a TURN server, also enter its shared secret (the `static-auth-secret` in coturn). Users' apps then get
+short-lived TURN credentials from this server; **TURN credential lifetime** sets how long they last (default 1 hour).
+
 ### Security labels
 
 Every message can carry a protective marking (for example OFFICIAL or PROTECTED), and the server only delivers a
@@ -102,6 +109,10 @@ From the **⋮** menu on a row, an operator can:
 - **Sign the user out everywhere:** every session closes, and every device must sign in again.
 
 Banning an account or an address (**Moderation**) also closes its sessions and relayed connections straight away.
+
+Users can do this for themselves. In the web client, **Signed-in apps** in the menu lists the apps signed in to
+their account. **Sign out** next to one ends it and cancels its saved sign-in. An app that signed in with the
+password can come back with it, so the dialog suggests changing the password too.
 
 ## Checking that things work
 
