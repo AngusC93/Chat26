@@ -102,7 +102,7 @@ export function parseXml(src: string, outer: Record<string, string> = {}): XmlEl
     if (pos < 2) fail('bad declaration');
   }
 
-  const parseElement = (scope: Record<string, string>): XmlElement => {
+  const parseElement = (scope: Map<string, string>): XmlElement => {
     skipWs();
     if (src[pos] !== '<') fail('expected <');
     pos++;
@@ -119,24 +119,25 @@ export function parseXml(src: string, outer: Record<string, string> = {}): XmlEl
       raw.push([m![1]!, unescape(m![2] ?? m![3] ?? '')]);
       pos += m![0].length;
     }
-    // Prototype-less, so attribute names such as __proto__ are plain keys.
-    const sc: Record<string, string> = Object.assign(Object.create(null), scope);
-    const attrs: Record<string, string> = Object.create(null);
+    // A Map and Object.fromEntries, so names such as __proto__ stay plain keys.
+    const sc = new Map(scope);
     for (const [k, v] of raw) {
-      if (k === 'xmlns') sc[''] = v;
-      else if (k.startsWith('xmlns:')) sc[k.slice(6)] = v;
+      if (k === 'xmlns') sc.set('', v);
+      else if (k.startsWith('xmlns:')) sc.set(k.slice(6), v);
     }
+    const kept: [string, string][] = [];
     for (const [k, v] of raw) {
       if (k === 'xmlns' || k.startsWith('xmlns:')) continue;
       const colon = k.indexOf(':');
-      if (colon >= 0 && k.slice(0, colon) !== 'xml' && sc[k.slice(0, colon)] === undefined)
+      if (colon >= 0 && k.slice(0, colon) !== 'xml' && !sc.has(k.slice(0, colon)))
         fail(`unbound prefix in ${k}`);
-      attrs[k] = v;
+      kept.push([k, v]);
     }
+    const attrs: Record<string, string> = Object.fromEntries(kept);
     const colon = qname.indexOf(':');
     const prefix = colon >= 0 ? qname.slice(0, colon) : '';
     const local = colon >= 0 ? qname.slice(colon + 1) : qname;
-    const ns = prefix === 'xml' ? XML_NS : sc[prefix];
+    const ns = prefix === 'xml' ? XML_NS : sc.get(prefix);
     if (ns === undefined) fail(`unbound prefix ${prefix}`);
     const el = new XmlElement(local, ns!, attrs);
     if (src.startsWith('/>', pos)) {
@@ -172,7 +173,7 @@ export function parseXml(src: string, outer: Record<string, string> = {}): XmlEl
     }
   };
 
-  const root = parseElement({ ...outer });
+  const root = parseElement(new Map(Object.entries(outer)));
   skipWs();
   if (pos !== src.length) fail('trailing data');
   return root;

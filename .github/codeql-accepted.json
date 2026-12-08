@@ -38,5 +38,10 @@
     "rule": "go/weak-sensitive-data-hashing",
     "path": "internal/c2s/sasl2.go",
     "reason": "SHA-256 of the client's agent id to derive a stable resource suffix; not a password."
+  },
+  {
+    "rule": "go/weak-sensitive-data-hashing",
+    "path": "internal/component/component.go",
+    "reason": "Component handshake is SHA-1(stream id + secret) as XEP-0114 requires; compared in constant time."
   }
 ]
