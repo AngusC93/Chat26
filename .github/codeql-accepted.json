@@ -43,5 +43,10 @@
     "rule": "go/weak-sensitive-data-hashing",
     "path": "internal/component/component.go",
     "reason": "Component handshake is SHA-1(stream id + secret) as XEP-0114 requires; compared in constant time."
+  },
+  {
+    "rule": "go/weak-sensitive-data-hashing",
+    "path": "internal/c2s/cam.go",
+    "reason": "SHA-256 of the bare JID and the client's agent id, to give each signed-in app an opaque id in the XEP-0494 list; not a password."
   }
 ]
