@@ -21,9 +21,9 @@ Include what you can of:
 - Acknowledgement within **5 business days** (Australian Eastern time).
 - An assessment and a planned fix date within **10 business days**.
 - Updates at least every two weeks until it's fixed.
-- Coordinated disclosure: we publish an advisory once a fix is released, within
-  **90 days** of your report unless we agree otherwise. We credit you if you
-  want to be.
+- Coordinated disclosure: we aim to fix within **90 days** of your report and
+  then notify supported customers. Please don't disclose publicly before then
+  unless we agree otherwise. We credit you if you want to be.
 
 ## Scope
 
@@ -45,5 +45,8 @@ you for your research.
 
 ## Supported versions
 
-Security fixes go into the latest release. Customers under a licence agreement
-get fixes as that agreement says.
+Security fixes and advisories are provided only to customers with an active
+support contract, as that contract sets out. Without one, no fixes or
+updates are provided, for any version.
+
+We welcome reports from anyone, whether or not they are a customer.
