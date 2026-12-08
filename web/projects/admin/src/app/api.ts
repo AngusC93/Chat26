@@ -181,7 +181,7 @@ export interface Directory {
   status: DirectoryStatus;
   shared_group_max_size: number;
   sync_interval: string;
-  groups: { name: string; dn: string; members: number; shared: boolean }[];
+  groups: { name: string; dn: string; members: number; shared: boolean; clearance?: string }[];
 }
 export interface RoomSummary {
   jid: string;

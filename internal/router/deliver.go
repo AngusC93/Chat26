@@ -59,6 +59,25 @@ type Router struct {
 	// delivered or stored, and returns it as it should be delivered (with a
 	// stanza-id, XEP-0359, when it is archived).
 	Archive func(s *stanza.Stanza) *stanza.Stanza
+	// Check, if set, vets every message routed or delivered (security
+	// labels). It returns ok, or the text to bounce s with as
+	// policy-violation; with empty text s is dropped silently.
+	Check func(s *stanza.Stanza) (ok bool, text string)
+}
+
+// refused applies Check, bouncing or dropping s.
+func (r *Router) refused(s *stanza.Stanza) bool {
+	if r.Check == nil || s.Name != "message" {
+		return false
+	}
+	ok, text := r.Check(s)
+	if ok {
+		return false
+	}
+	if text != "" {
+		r.BounceText(s, stanza.PolicyViolation, text)
+	}
+	return true
 }
 
 // Route delivers s. s.To must be set; stanzas without 'to' are handled by the
@@ -66,6 +85,9 @@ type Router struct {
 func (r *Router) Route(s *stanza.Stanza) {
 	if r.Filter != nil && r.Filter(s) {
 		r.BounceText(s, stanza.NotAllowed, r.FilterText)
+		return
+	}
+	if r.refused(s) {
 		return
 	}
 	to := s.To
@@ -225,6 +247,13 @@ func (r *Router) BounceText(s *stanza.Stanza, condition, text string) {
 // DeliverTo sends a server-generated stanza straight to a local full JID (or
 // all resources of a bare JID), bypassing the bounce logic.
 func (r *Router) DeliverTo(to jid.JID, s *stanza.Stanza) {
+	if r.Check != nil && s.Name == "message" {
+		c := *s
+		c.To = to
+		if ok, _ := r.Check(&c); !ok {
+			return // server-generated (archive results): dropped
+		}
+	}
 	if !r.IsLocal(to.Domain()) {
 		if r.Remote != nil {
 			r.Remote.Send(s)

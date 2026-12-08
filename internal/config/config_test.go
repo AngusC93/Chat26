@@ -355,7 +355,7 @@ func TestSchema(t *testing.T) {
 	if err := json.Unmarshal(b, &s); err != nil {
 		t.Fatal(err)
 	}
-	if s.Order[0] != "server" || len(s.Order) != 14 {
+	if s.Order[0] != "server" || len(s.Order) != 15 {
 		t.Fatalf("order = %v", s.Order)
 	}
 	ldap := s.Properties["ldap"].Properties
@@ -519,5 +519,32 @@ func TestSealerRotation(t *testing.T) {
 	r.LDAP.BindPassword, _ = other.Seal("x", "ldap.bind_password")
 	if _, err := r.ResealSecrets(both); err == nil {
 		t.Fatal("unopenable secret not reported")
+	}
+}
+
+func TestSecurityLabelsValidate(t *testing.T) {
+	r := Defaults("example.com")
+	r.Labels.Enabled = true
+	if err := r.Validate(); err != nil {
+		t.Fatalf("defaults: %v", err)
+	}
+	bad := map[string]func(c *SecurityLabelsConfig){
+		"unknown default":  func(c *SecurityLabelsConfig) { c.Default = "secret" },
+		"unknown group":    func(c *SecurityLabelsConfig) { c.ClearanceGroups = map[string]string{"g": "x"} },
+		"duplicate id":     func(c *SecurityLabelsConfig) { c.Labels = append(c.Labels, c.Labels[0]) },
+		"bad colour":       func(c *SecurityLabelsConfig) { c.Labels[0].BG = "red" },
+		"quote in id":      func(c *SecurityLabelsConfig) { c.Labels[0].ID = "a'b" },
+		"empty catalogue":  func(c *SecurityLabelsConfig) { c.Labels = nil },
+		"unknown fed max":  func(c *SecurityLabelsConfig) { c.FederationMax = "nope" },
+		"default too high": func(c *SecurityLabelsConfig) { c.DefaultClearance = "unofficial" },
+	}
+	for name, f := range bad {
+		r := Defaults("example.com")
+		r.Labels.Enabled = true
+		r.Labels.Labels = append([]SecurityLabel(nil), r.Labels.Labels...)
+		f(&r.Labels)
+		if err := r.Validate(); err == nil || !strings.Contains(err.Error(), "security_labels") {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
 }

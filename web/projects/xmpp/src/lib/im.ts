@@ -269,6 +269,85 @@ export interface ChatMessage {
   encrypted?: EncryptedElement;
   /** Set once an encrypted message was decrypted (or could not be). */
   encryption?: 'verified' | 'blind' | 'untrusted' | 'failed';
+  /** Its protective marking (XEP-0258), as the server set it. */
+  label?: SecurityLabel;
+}
+
+// --- security labels (XEP-0258) ---
+
+export const NS_LABEL = {
+  label: 'urn:xmpp:sec-label:0',
+  catalog: 'urn:xmpp:sec-label:catalog:2',
+  pspf: 'urn:xmppd:pspf:0',
+};
+
+/** A protective marking from the server's catalogue. */
+export interface SecurityLabel {
+  id: string;
+  marking: string;
+  fg?: string;
+  bg?: string;
+}
+
+export interface LabelCatalogue {
+  labels: SecurityLabel[];
+  /** The id the server gives unmarked messages. */
+  defaultId?: string;
+}
+
+const COLOUR = /^#[0-9a-fA-F]{6}$/;
+
+/** Reads a securitylabel element; colours that are not #rrggbb are dropped. */
+export function parseLabel(sl: XmlElement | undefined): SecurityLabel | undefined {
+  if (!sl) return undefined;
+  const id = sl.child('label', NS_LABEL.label)?.child('pspf', NS_LABEL.pspf)?.attr('id');
+  const dm = sl.child('displaymarking', NS_LABEL.label);
+  if (!id || !dm) return undefined;
+  const fg = dm.attr('fgcolor');
+  const bg = dm.attr('bgcolor');
+  return {
+    id,
+    marking: dm.text(),
+    fg: fg && COLOUR.test(fg) ? fg : undefined,
+    bg: bg && COLOUR.test(bg) ? bg : undefined,
+  };
+}
+
+/** The element that asks for marking id (the server fills in the rest). */
+export function labelElement(l: SecurityLabel): XmlElement {
+  return x(
+    'securitylabel',
+    NS_LABEL.label,
+    {},
+    x('displaymarking', NS_LABEL.label, {}, l.marking),
+    x('label', NS_LABEL.label, {}, x('pspf', NS_LABEL.pspf, { id: l.id })),
+  );
+}
+
+/** The markings this user may use; empty when the server has none. */
+export async function fetchLabelCatalogue(c: Connection, domain: string): Promise<LabelCatalogue> {
+  try {
+    const r = await c.iq(
+      x(
+        'iq',
+        NS.client,
+        { type: 'get', to: domain },
+        x('catalog', NS_LABEL.catalog, { to: domain }),
+      ),
+    );
+    const cat = r.child('catalog', NS_LABEL.catalog);
+    const out: LabelCatalogue = { labels: [] };
+    for (const item of cat?.elements().filter((e) => e.name === 'item') ?? []) {
+      const l = parseLabel(item.child('securitylabel', NS_LABEL.label));
+      if (!l) continue;
+      out.labels.push(l);
+      if (item.attr('default') === 'true') out.defaultId = l.id;
+    }
+    return out;
+  } catch (e) {
+    if (e instanceof IqRefusal) return { labels: [] };
+    throw e;
+  }
 }
 
 const STATES: ChatState[] = ['active', 'composing', 'paused', 'inactive', 'gone'];
@@ -335,6 +414,7 @@ export function parseMessage(
         ? m.child('occupant-id', 'urn:xmpp:occupant-id:0')?.attr('id')
         : undefined,
     encrypted,
+    label: parseLabel(m.child('securitylabel', NS_LABEL.label)),
   };
 }
 
@@ -342,7 +422,7 @@ export function parseMessage(
 export function chatMessage(
   to: string,
   body: string,
-  opts: { id?: string; replaces?: string; type?: 'chat' | 'groupchat' } = {},
+  opts: { id?: string; replaces?: string; type?: 'chat' | 'groupchat'; label?: SecurityLabel } = {},
 ): XmlElement {
   const id = opts.id ?? crypto.randomUUID();
   const type = opts.type ?? 'chat';
@@ -355,6 +435,7 @@ export function chatMessage(
     type === 'chat' && x('request', NS_MSG.receipts),
     type === 'chat' && x('active', NS_MSG.chatStates),
     opts.replaces && x('replace', NS_MSG.correct, { id: opts.replaces }),
+    opts.label && labelElement(opts.label),
   );
 }
 

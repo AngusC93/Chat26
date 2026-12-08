@@ -113,6 +113,17 @@ const WINDOW = 200;
         <button mat-button type="button" (click)="inviting.set(false)">Cancel</button>
       </form>
     }
+    @if (classification(); as c) {
+      <div
+        class="classification"
+        role="note"
+        [attr.aria-label]="'Highest classification in this conversation: ' + c.marking"
+        [style.color]="c.fg"
+        [style.background]="c.bg"
+      >
+        {{ c.marking }}
+      </div>
+    }
     <div class="body">
       <!-- Focusable, so the history can be scrolled with the keyboard. -->
       <div
@@ -200,7 +211,19 @@ const WINDOW = 200;
                 } @else {
                   <xc-styled-text [body]="m.body" />
                 }
+                @if (m.error) {
+                  <span class="refused" role="alert">Not delivered: {{ m.error }}</span>
+                }
                 <span class="meta">
+                  @if (m.label; as l) {
+                    <span
+                      class="marking"
+                      [style.color]="l.fg"
+                      [style.background]="l.bg"
+                      [attr.aria-label]="'Classification ' + l.marking"
+                      >{{ l.marking }}</span
+                    >
+                  }
                   @if (m.encryption && m.encryption !== 'failed') {
                     <span
                       class="material-symbols-outlined lock"
@@ -341,6 +364,22 @@ const WINDOW = 200;
           <span class="material-symbols-outlined">{{ encrypted() ? 'lock' : 'lock_open' }}</span>
         </button>
       }
+      @if (labels().length) {
+        <select
+          class="label-picker"
+          name="label"
+          aria-label="Classification of your next message"
+          matTooltip="Classification"
+          [ngModel]="selectedLabel()"
+          (ngModelChange)="chooseLabel($event)"
+          [style.color]="selectedStyle()?.fg"
+          [style.background]="selectedStyle()?.bg"
+        >
+          @for (l of labels(); track l.id) {
+            <option [value]="l.id">{{ l.marking }}</option>
+          }
+        </select>
+      }
       <textarea
         (paste)="paste($event)"
         #box
@@ -356,8 +395,39 @@ const WINDOW = 200;
         <span class="material-symbols-outlined">send</span>
       </button>
     </form>
+    @if (classification(); as c) {
+      <div class="classification" aria-hidden="true" [style.color]="c.fg" [style.background]="c.bg">
+        {{ c.marking }}
+      </div>
+    }
   `,
   styles: `
+    .classification {
+      text-align: center;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      padding: 2px var(--ds-space-2);
+      background: var(--mat-sys-surface-variant);
+      color: var(--mat-sys-on-surface-variant);
+    }
+    .marking {
+      font-size: 0.7rem;
+      font-weight: 700;
+      padding: 0 4px;
+      border-radius: 3px;
+      border: 1px solid currentColor;
+    }
+    .refused {
+      display: block;
+      color: var(--mat-sys-error);
+      font-size: 0.8rem;
+    }
+    .label-picker {
+      max-width: 12rem;
+      font-weight: 700;
+      border-radius: 4px;
+      padding: 4px;
+    }
     :host {
       display: flex;
       flex-direction: column;
@@ -837,6 +907,39 @@ export class ConversationView {
     () => (this.chat.tick(), !!this.account().omemoReady.value),
   );
   protected readonly encrypted = computed(() => (this.chat.tick(), this.conv().encrypt.value));
+  /** The markings this account may use (XEP-0258); empty without labels. */
+  protected readonly labels = computed(
+    () => (this.chat.tick(), this.account().labels.value.labels),
+  );
+  protected readonly selectedLabel = computed(
+    () => (this.chat.tick(), this.conv().selectedLabel()?.id ?? ''),
+  );
+  protected readonly selectedStyle = computed(() =>
+    this.labels().find((l) => l.id === this.selectedLabel()),
+  );
+  /**
+   * The highest marking among the messages shown and the one chosen for the
+   * next message, shown at the top and bottom of the conversation.
+   */
+  protected readonly classification = computed(() => {
+    const cat = this.labels();
+    if (!cat.length) return undefined;
+    const rank = (id?: string) => cat.findIndex((l) => l.id === id);
+    let best = this.selectedStyle();
+    for (const m of this.shown()) {
+      if (!m.label) continue;
+      const r = rank(m.label.id);
+      // A marking outside our catalogue is above anything we may use.
+      if (r < 0 || r > rank(best?.id)) best = r < 0 ? m.label : cat[r];
+      if (r < 0) break;
+    }
+    return best;
+  });
+
+  protected chooseLabel(id: string): void {
+    this.conv().label.set(id || undefined);
+    this.chat.tick.update((n) => n + 1);
+  }
   /** Encryption can be switched on: our keys are ready, and it is 1:1 or an eligible room. */
   protected readonly canEncrypt = computed(() => {
     this.chat.tick();

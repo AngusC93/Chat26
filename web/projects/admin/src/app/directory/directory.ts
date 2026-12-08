@@ -153,6 +153,7 @@ import { Session } from '../session';
                   <th>Group</th>
                   <th class="num">Members</th>
                   <th>Roster</th>
+                  <th>Clearance</th>
                 </tr>
               </thead>
               <tbody>
@@ -172,10 +173,17 @@ import { Session } from '../session';
                         <span class="ds-muted">Not shared</span>
                       }
                     </td>
+                    <td>
+                      @if (g.clearance) {
+                        <strong>{{ g.clearance }}</strong>
+                      } @else {
+                        <span class="ds-muted">Default</span>
+                      }
+                    </td>
                   </tr>
                 } @empty {
                   <tr>
-                    <td colspan="3" class="ds-muted">
+                    <td colspan="4" class="ds-muted">
                       @if (filter() || sharedOnly()) {
                         No groups match.
                       } @else {

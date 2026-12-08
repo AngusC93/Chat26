@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Connection } from './connection';
-import { parseMessage, parsePresence, PresenceMap } from './im';
+import { chatMessage, parseMessage, parsePresence, PresenceMap } from './im';
 import { parseXml } from './xml';
 
 const c = { address: 'me@x/web' } as Connection;
@@ -61,5 +61,33 @@ describe('im', () => {
       kind: 'subscribe',
       from: 'b@x',
     });
+  });
+});
+
+describe('security labels', () => {
+  it('reads the marking and drops colours that are not #rrggbb', () => {
+    const m = parseMessage(
+      c,
+      parseXml(`<message xmlns='jabber:client' from='them@x/p' to='me@x/web' type='chat' id='m1'>
+        <body>hi</body>
+        <securitylabel xmlns='urn:xmpp:sec-label:0'>
+          <displaymarking fgcolor='#ffffff' bgcolor='red;background:url(x)'>PROTECTED</displaymarking>
+          <label><pspf xmlns='urn:xmppd:pspf:0' id='protected'/></label>
+        </securitylabel></message>`),
+    );
+    expect(m?.label).toEqual({
+      id: 'protected',
+      marking: 'PROTECTED',
+      fg: '#ffffff',
+      bg: undefined,
+    });
+  });
+
+  it('sends the chosen label', () => {
+    const el = chatMessage('them@x', 'hi', { label: { id: 'official', marking: 'OFFICIAL' } });
+    const sl = el.child('securitylabel', 'urn:xmpp:sec-label:0');
+    expect(
+      sl?.child('label', 'urn:xmpp:sec-label:0')?.child('pspf', 'urn:xmppd:pspf:0')?.attr('id'),
+    ).toBe('official');
   });
 });

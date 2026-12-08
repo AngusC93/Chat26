@@ -12,6 +12,8 @@ import {
   uploadFile,
   parseMessage,
   queryArchive,
+  LabelCatalogue,
+  SecurityLabel,
 } from '@xmppd/xmpp';
 import { aesgcmLink, encryptFile } from '@xmppd/omemo';
 import { State } from './store';
@@ -42,6 +44,10 @@ export interface Entry {
   transfer?: Transfer;
   /** OMEMO: how the sender's key is trusted, or 'failed' if it could not be decrypted. */
   encryption?: ChatMessage['encryption'];
+  /** Its protective marking (XEP-0258). */
+  label?: SecurityLabel;
+  /** Why the server refused it (outgoing, delivery 'failed'). */
+  error?: string;
 }
 
 /** What a conversation needs for end-to-end encryption (OMEMO). */
@@ -76,10 +82,26 @@ export class Conversation {
   /** Why the last encrypted send failed (cleared on the next send). */
   readonly encryptError = new State<unknown>(undefined);
   crypto?: ConversationCrypto;
+  /** The marking chosen for the next message; undefined means the default. */
+  readonly label = new State<string | undefined>(undefined);
+  /** The markings this account may use. */
+  catalogue: () => LabelCatalogue = () => ({ labels: [] });
   /** Pending while the default for encrypt is being worked out: sends wait for it. */
   private undecided?: Promise<void>;
   private oldest?: string;
   private composing = false;
+
+  /** The marking the next message will carry, or undefined without labels. */
+  selectedLabel(): SecurityLabel | undefined {
+    const cat = this.catalogue();
+    const id = this.label.value ?? cat.defaultId;
+    return cat.labels.find((l) => l.id === id);
+  }
+
+  /** Marks a sent message as refused by the server. */
+  refused(id: string, text: string): void {
+    this.patch((e) => e.outgoing && e.id === id, { delivery: 'failed', error: text });
+  }
 
   constructor(
     readonly peer: string,
@@ -104,6 +126,7 @@ export class Conversation {
         me: m.me,
         edited: true,
         encryption: m.encryption,
+        label: m.label,
       });
       if (done) return false;
     }
@@ -119,6 +142,7 @@ export class Conversation {
         this.patch((e) => e.id === m.id && e.from === m.from && !e.stanzaId, {
           stanzaId: m.stanzaId,
           delivery: 'sent',
+          label: m.label,
         });
       return false;
     }
@@ -136,6 +160,7 @@ export class Conversation {
       file: m.file,
       occupantId: m.occupantId,
       encryption: m.encryption,
+      label: m.label,
     };
     this.messages.set([...list, e]);
     if (!m.outgoing && !opts.archived) this.unread.update((n) => n + 1);
@@ -157,6 +182,7 @@ export class Conversation {
       id,
       delivery: c?.status === 'online' ? 'sent' : 'sending',
       edited: false,
+      label: this.selectedLabel(),
     };
     const waiting = this.undecided;
     const secure = !waiting && this.encrypt.value && !!this.crypto;
@@ -169,8 +195,8 @@ export class Conversation {
       return;
     }
     // Never send in the clear just because the encryption default isn't known yet.
-    if (waiting) void waiting.then(() => this.dispatch(c, e.key, body, id));
-    else this.dispatch(c, e.key, body, id);
+    if (waiting) void waiting.then(() => this.dispatch(c, e.key, body, id, e.label));
+    else this.dispatch(c, e.key, body, id, e.label);
   }
 
   /**
@@ -186,7 +212,13 @@ export class Conversation {
     this.undecided = p;
   }
 
-  private dispatch(c: Connection, key: string, body: string, id: string): void {
+  private dispatch(
+    c: Connection,
+    key: string,
+    body: string,
+    id: string,
+    label?: SecurityLabel,
+  ): void {
     const type = this.kind === 'room' ? 'groupchat' : 'chat';
     if (this.encrypt.value && this.crypto) {
       this.patch((x) => x.key === key, { encryption: 'verified', delivery: 'sending' });
@@ -196,7 +228,7 @@ export class Conversation {
     if (c.status === 'online')
       this.patch((x) => x.key === key && x.delivery === 'sending', { delivery: 'sent' });
     // Stream management queues it while reconnecting and replays it on resume.
-    c.send(chatMessage(this.peer, body, { id, type }));
+    c.send(chatMessage(this.peer, body, { id, type, label }));
   }
 
   private async sendEncrypted(
@@ -335,6 +367,7 @@ export class Conversation {
       chatMessage(this.peer, body, {
         replaces: entry.id,
         type: this.kind === 'room' ? 'groupchat' : 'chat',
+        label: entry.label,
       }),
     );
     const me = body.startsWith('/me ');

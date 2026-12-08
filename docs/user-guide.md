@@ -49,6 +49,35 @@ restart. Every save is a new version: **history** shows who changed what, and le
 **Before you turn the relay on, know this:** the relay can read relayed messages that aren't end-to-end encrypted
 (OMEMO). Turn it on only for servers your organisation trusts. See [relay.md](relay.md) for the technical details.
 
+### Security labels
+
+Every message can carry a protective marking (for example OFFICIAL or PROTECTED), and the server only delivers a
+message to people cleared for its marking. Set it up under **Security labels**:
+
+| Setting | What it does |
+|---|---|
+| **Enabled** | Turns markings and clearance checks on. |
+| **Catalogue** | The markings users can choose, **lowest first**. The order is what counts: a user cleared for a marking may send and receive it and everything above it in the list. Each has an id (never change it once in use), the marking text and its colours. |
+| **Default marking** | Given to messages sent without one (OFFICIAL by default). |
+| **Clearances by directory group** | Directory group name → the highest marking its members may send and receive. Someone in several groups gets the highest. |
+| **Default clearance** | For everyone in none of those groups. Empty: the default marking. |
+| **Highest marking for other servers** | Messages above it are not sent to, or accepted from, other servers. Empty: none cross. |
+
+Clearances follow the directory: when someone leaves a group, the change applies from the next directory sync.
+The **Directory** page shows each group's clearance.
+
+**In the web chat**, a picker next to the message box sets the marking of your next message; it only offers markings
+you're cleared for. Each message shows its marking, and the conversation shows the highest marking on screen at the
+top and bottom. If someone isn't cleared, your message shows **Not delivered: Not cleared for … information** and
+they never receive it. In group chats, people without the clearance simply don't receive the message.
+
+The server decides the marking text and colours from the catalogue, so a client can't show a marking other than the
+one enforced. Messages stored offline or in the archive are checked again when they're delivered, so someone whose
+clearance was removed doesn't get them later.
+
+**Limits:** a file link inside a marked message works for anyone who has the link (uploads aren't marked yet).
+Other XMPP clients that don't support security labels can still send; their messages get the default marking.
+
 ### Embedding the client in other sites
 
 Under **Web clients**, add each site that embeds the chat client:

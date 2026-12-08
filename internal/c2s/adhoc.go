@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"xmppd/internal/seclabel"
 
 	"xmppd/internal/jid"
 	"xmppd/internal/relay"
@@ -47,6 +48,11 @@ func (srv *Server) serverInfo(q *xmlstream.Element) {
 	}
 	if srv.Relay.Enabled() {
 		q.Add(xmlstream.NewElement(nsDiscoInfo, "feature", "var", relay.NS))
+	}
+	if srv.labels().Enabled() {
+		for _, f := range []string{seclabel.NS, seclabel.NSCatalog} {
+			q.Add(xmlstream.NewElement(nsDiscoInfo, "feature", "var", f))
+		}
 	}
 	c := srv.Config.Load().Server.Contacts
 	x := xmlstream.NewElement(nsDataForms, "x", "type", "result").Add(

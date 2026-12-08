@@ -253,6 +253,14 @@ These do not break a control by themselves. They mean data leaves, or can enter 
 
 `deploy/secret/` has a bootstrap file and a checklist of runtime settings that turn these off.
 
+### Protective markings and need-to-know
+
+| Requirement | Status | Evidence and remediation |
+|---|---|---|
+| PSPF protective markings on information, shown to users | **Met when configured** | `security_labels` (XEP-0258). The server sets every message's marking from an admin-defined catalogue (default OFFICIAL), rewriting the display text so it cannot be spoofed (`internal/seclabel`, `TestNormalise`). The web client shows each message's marking and the highest marking in view at the top and bottom of the conversation. |
+| Access limited to users with the clearance | **Met when configured** | Clearances come from directory groups (`security_labels.clearance_groups`). Senders can't use markings above their clearance; messages are refused to recipients without it, including offline delivery, archive results, carbons and group chat history (`router.Check`, `TestSecurityLabels`, `TestSecurityLabelsOfflineAndRooms`). Federation is capped by `federation_max`. |
+| Marked attachments | **Not met** | Upload URLs are capabilities and carry no marking. Follow-up: store the marking on the upload slot and require sign-in and clearance to download. |
+
 ## 6. Remediation roadmap
 
 Done on 6 December 2026: FIPS build and mode, approved TLS curves, sealing, SCRAM, server-side password refusal and MFA claim checks, failed-login logging, UTC logs, Postgres TLS, `X-Frame-Options`, the CI pipeline, digest-pinned images, `security.txt`, and the SECRET settings in `deploy/secret/`. They are struck through below.

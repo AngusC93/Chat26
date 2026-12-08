@@ -4,6 +4,8 @@ import {
   block,
   fetchAvatar,
   fetchBlocklist,
+  fetchLabelCatalogue,
+  LabelCatalogue,
   fetchProfile,
   FileTransfers,
   fetchRosterSince,
@@ -95,6 +97,8 @@ export class AccountSession {
   readonly requests = new State<string[]>([]);
   readonly rooms = new State<Room[]>([]);
   readonly conversations = new State<Conversation[]>([]);
+  /** The protective markings this account may use (XEP-0258); empty without labels. */
+  readonly labels = new State<LabelCatalogue>({ labels: [] });
   /** Group chat invitations waiting for an answer. */
   readonly invitations = new State<Invitation[]>([]);
   /** The account's file upload service; undefined when there is none (or it is switched off). */
@@ -164,6 +168,7 @@ export class AccountSession {
     if (!c) {
       c = new Conversation(p, kind, () => this.conn);
       c.crypto = this.crypto;
+      c.catalogue = () => this.labels.value;
       this.conversations.update((l) => [...l, c!]);
       c.decideEncryption(this.defaultEncryption(c));
     }
@@ -520,6 +525,9 @@ export class AccountSession {
       ?.allowed()
       .then((ok) => this.directAllowed.set(ok))
       .catch(() => undefined);
+    void fetchLabelCatalogue(c, bare(c.address).split('@')[1] ?? '')
+      .then((cat) => this.labels.set(cat))
+      .catch(() => undefined);
     void fetchBlocklist(c)
       .then((b) => this.blocked.set(b))
       .catch(() => undefined);
@@ -669,6 +677,17 @@ export class AccountSession {
     const dev = parseDevicesEvent(s);
     if (dev) {
       if (dev.jid) this.omemo?.onDevices(c, dev.jid, dev.devices);
+      return;
+    }
+    if (s.name === 'message' && s.attr('type') === 'error' && s.attr('id')) {
+      const from = s.attr('from');
+      const conv = from && this.conversations.value.find((x) => x.peer === bare(from));
+      const err = s.child('error');
+      const text =
+        err?.child('text', 'urn:ietf:params:xml:ns:xmpp-stanzas')?.text() ??
+        err?.elements()[0]?.name ??
+        'Not delivered';
+      if (conv) conv.refused(s.attr('id')!, text);
       return;
     }
     const m = parseMessage(c, s);

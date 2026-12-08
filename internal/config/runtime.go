@@ -23,20 +23,51 @@ import (
 // The label, help, unit and enum tags feed the JSON Schema (Schema) that the
 // admin UI builds its forms from.
 type Runtime struct {
-	Server       ServerConfig       `json:"server" label:"Server" help:"Domains served and the addresses to listen on."`
-	TLS          TLSConfig          `json:"tls" label:"TLS" help:"Certificates. TLS 1.3 is always required; older versions are refused on every port."`
-	Limits       LimitsConfig       `json:"limits" label:"Limits" help:"Size and rate limits that protect the server from abusive or buggy clients."`
-	Federation   FederationConfig   `json:"federation" label:"Federation" help:"Connections to other XMPP servers."`
-	FileTransfer FileTransferConfig `json:"file_transfer" label:"File transfer" help:"HTTP upload and peer-to-peer file transfer."`
-	MUC          MUCConfig          `json:"muc" label:"Group chat" help:"Multi-user chat rooms (XEP-0045)."`
-	LDAP         LDAPConfig         `json:"ldap" label:"LDAP" help:"The directory that holds every account. Users sign in with their directory password."`
-	MAM          MAMConfig          `json:"mam" label:"Message archive" help:"Server-side message history (XEP-0313)."`
-	Stream       StreamConfig       `json:"stream" label:"Sessions" help:"Stream management, fast reconnects and client state indication."`
-	Web          WebConfig          `json:"web" label:"Web clients" help:"Browser clients and embedding."`
-	ChatClient   ChatClientConfig   `json:"chat_client" label:"Web chat client" help:"The browser chat client served at /chat/ on the HTTPS listener, and how its users sign in."`
-	Components   []ComponentConfig  `json:"components" label:"External components" help:"Services that connect to this server as a subdomain (XEP-0114), such as gateways and bots. Needs the component listener."`
-	MOTD         string             `json:"motd" label:"Message of the day" help:"Shown to users when they sign in. Leave empty for none." format:"multiline"`
-	Retention    RetentionConfig    `json:"retention" label:"Data retention" help:"How long stored data is kept. The message archive has its own setting."`
+	Server       ServerConfig         `json:"server" label:"Server" help:"Domains served and the addresses to listen on."`
+	TLS          TLSConfig            `json:"tls" label:"TLS" help:"Certificates. TLS 1.3 is always required; older versions are refused on every port."`
+	Limits       LimitsConfig         `json:"limits" label:"Limits" help:"Size and rate limits that protect the server from abusive or buggy clients."`
+	Federation   FederationConfig     `json:"federation" label:"Federation" help:"Connections to other XMPP servers."`
+	FileTransfer FileTransferConfig   `json:"file_transfer" label:"File transfer" help:"HTTP upload and peer-to-peer file transfer."`
+	MUC          MUCConfig            `json:"muc" label:"Group chat" help:"Multi-user chat rooms (XEP-0045)."`
+	LDAP         LDAPConfig           `json:"ldap" label:"LDAP" help:"The directory that holds every account. Users sign in with their directory password."`
+	MAM          MAMConfig            `json:"mam" label:"Message archive" help:"Server-side message history (XEP-0313)."`
+	Stream       StreamConfig         `json:"stream" label:"Sessions" help:"Stream management, fast reconnects and client state indication."`
+	Web          WebConfig            `json:"web" label:"Web clients" help:"Browser clients and embedding."`
+	ChatClient   ChatClientConfig     `json:"chat_client" label:"Web chat client" help:"The browser chat client served at /chat/ on the HTTPS listener, and how its users sign in."`
+	Components   []ComponentConfig    `json:"components" label:"External components" help:"Services that connect to this server as a subdomain (XEP-0114), such as gateways and bots. Needs the component listener."`
+	MOTD         string               `json:"motd" label:"Message of the day" help:"Shown to users when they sign in. Leave empty for none." format:"multiline"`
+	Retention    RetentionConfig      `json:"retention" label:"Data retention" help:"How long stored data is kept. The message archive has its own setting."`
+	Labels       SecurityLabelsConfig `json:"security_labels" label:"Security labels" help:"Protective markings on messages (XEP-0258), and who may receive each one."`
+}
+
+// SecurityLabelsConfig is the catalogue of protective markings and the
+// clearances that limit who may send and receive each one.
+type SecurityLabelsConfig struct {
+	Enabled bool `json:"enabled" label:"Enabled" help:"Every message carries a marking from the catalogue. Messages are only delivered to users cleared for their marking."`
+	// Labels are ordered lowest to highest; the position is the rank.
+	Labels           []SecurityLabel   `json:"labels" label:"Catalogue" help:"Markings users can choose, lowest first. A user cleared for a marking may send and receive it and every marking before it."`
+	Default          string            `json:"default" label:"Default marking" help:"Id of the marking given to messages sent without one."`
+	ClearanceGroups  map[string]string `json:"clearance_groups" label:"Clearances by directory group" help:"Directory group name to the id of the highest marking its members may send and receive. A user in several groups gets the highest."`
+	DefaultClearance string            `json:"default_clearance" label:"Default clearance" help:"Id of the highest marking for users in none of those groups. Empty: the default marking."`
+	FederationMax    string            `json:"federation_max" label:"Highest marking for other servers" help:"Messages marked above this are not sent to, or accepted from, other servers. Empty: no marked message crosses federation."`
+}
+
+// SecurityLabel is one protective marking.
+type SecurityLabel struct {
+	ID      string `json:"id" label:"Id" help:"Short stable name, e.g. protected."`
+	Marking string `json:"marking" label:"Marking" help:"Text shown on messages, e.g. PROTECTED."`
+	FG      string `json:"fg" label:"Text colour" help:"#rrggbb"`
+	BG      string `json:"bg" label:"Background colour" help:"#rrggbb"`
+}
+
+// Rank returns the position of id in the catalogue, or -1.
+func (c SecurityLabelsConfig) Rank(id string) int {
+	for i, l := range c.Labels {
+		if l.ID == id {
+			return i
+		}
+	}
+	return -1
 }
 
 // RetentionConfig bounds how long data is kept (ISM records retention).
@@ -340,6 +371,15 @@ func Defaults(domain string) *Runtime {
 		},
 		MAM:    MAMConfig{DefaultPolicy: "roster", FlushInterval: Duration(10 * time.Millisecond), FlushBatch: 500},
 		Stream: StreamConfig{SMResumeTimeout: Duration(5 * time.Minute), SMMaxQueue: 5000, FASTTokenTTL: Duration(14 * 24 * time.Hour), CSI: true},
+		Labels: SecurityLabelsConfig{
+			Labels: []SecurityLabel{
+				{ID: "unofficial", Marking: "UNOFFICIAL", FG: "#000000", BG: "#ffffff"},
+				{ID: "official", Marking: "OFFICIAL", FG: "#ffffff", BG: "#1b5e20"},
+				{ID: "official-sensitive", Marking: "OFFICIAL: Sensitive", FG: "#ffffff", BG: "#0d47a1"},
+				{ID: "protected", Marking: "PROTECTED", FG: "#ffffff", BG: "#1a237e"},
+			},
+			Default: "official",
+		},
 	}
 }
 
@@ -487,6 +527,8 @@ func (r *Runtime) Validate() error {
 		add("ldap.archive_on_removal: must be keep or purge")
 	}
 
+	validateLabels(r.Labels, add)
+
 	switch r.MUC.RoomCreation {
 	case "", "local", "anyone", "admins":
 	default:
@@ -597,5 +639,48 @@ func diffRestart(a, b reflect.Value, path string, restart bool, out *[]string) {
 	}
 	if restart && !reflect.DeepEqual(a.Interface(), b.Interface()) {
 		*out = append(*out, path)
+	}
+}
+
+var hexColour = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
+
+func validateLabels(c SecurityLabelsConfig, add func(string, ...any)) {
+	ids, marks := map[string]bool{}, map[string]bool{}
+	for i, l := range c.Labels {
+		switch {
+		case l.ID == "" || strings.ContainsAny(l.ID, " '\"<>&"):
+			add("security_labels.labels[%d]: id must be non-empty with no spaces, quotes or markup", i)
+		case ids[l.ID]:
+			add("security_labels.labels[%d]: duplicate id %q", i, l.ID)
+		}
+		if l.Marking == "" || marks[l.Marking] {
+			add("security_labels.labels[%d]: marking must be non-empty and unique", i)
+		}
+		ids[l.ID], marks[l.Marking] = true, true
+		for _, col := range []string{l.FG, l.BG} {
+			if col != "" && !hexColour.MatchString(col) {
+				add("security_labels.labels[%d]: colour %q is not #rrggbb", i, col)
+			}
+		}
+	}
+	if c.Enabled && len(c.Labels) == 0 {
+		add("security_labels.labels: at least one marking is needed when labels are enabled")
+	}
+	ref := func(field, id string, empty bool) {
+		if (id != "" || !empty) && c.Rank(id) < 0 && len(c.Labels) > 0 {
+			add("security_labels.%s: %q is not in the catalogue", field, id)
+		}
+	}
+	ref("default", c.Default, !c.Enabled)
+	ref("default_clearance", c.DefaultClearance, true)
+	ref("federation_max", c.FederationMax, true)
+	for g, id := range c.ClearanceGroups {
+		if g == "" {
+			add("security_labels.clearance_groups: group name is empty")
+		}
+		ref("clearance_groups."+g, id, false)
+	}
+	if c.DefaultClearance != "" && c.Rank(c.Default) > c.Rank(c.DefaultClearance) {
+		add("security_labels: the default marking is above the default clearance, so users without a clearance group could not send unmarked messages")
 	}
 }

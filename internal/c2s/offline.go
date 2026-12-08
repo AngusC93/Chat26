@@ -127,6 +127,11 @@ func (ss *session) flushOffline(user string) bool {
 				break // gone, or not reading: keep the rest
 			}
 			e, err := xmlstream.ParseElement(m.Stanza, xmlstream.NSClient, nil)
+			if err == nil && !srv.labelCleared(ss.jid.Bare(), m.Stanza) {
+				srv.Log.Info("security label withheld", "to", user, "stored", "offline")
+				last = m.ID
+				continue
+			}
 			if err == nil && !ss.Deliver(stanza.FromElement(e)) {
 				break
 			}

@@ -43,6 +43,8 @@ const ICONS: Record<string, string> = {
   chat_client: 'forum',
   components: 'extension',
   motd: 'campaign',
+  retention: 'auto_delete',
+  security_labels: 'verified_user',
 };
 
 /** The runtime configuration, edited section by section and saved as a new version. */

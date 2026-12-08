@@ -144,6 +144,7 @@ func New(cfg *config.Holder, cs *certs.Store, a auth.Authenticator, rs roster.St
 	s.Bans, s.Reports = &limits.Bans{Store: &limits.MemoryBans{}}, &reports.Memory{}
 	rand.Read(s.FASTKey)
 	s.Router.Archive = s.archiveIncoming
+	s.Router.Check = s.labelCheck
 	s.TransferFilter = &upload.Filter{Config: cfg}
 	s.Router.Filter, s.Router.FilterText = s.TransferFilter.Block, upload.Disabled
 	s.MUC = muc.New(cfg, s.Router, muc.NewMemory(), func(j jid.JID) bool { return j.Local() != "" && s.servesDomain(j.Domain()) }, log)

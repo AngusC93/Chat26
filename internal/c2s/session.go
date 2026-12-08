@@ -561,6 +561,11 @@ func (ss *session) onStanza(tok *xmlstream.Token, start time.Time) error {
 			srv.Metrics.Ingress.Since(start)
 			return nil
 		}
+		var ok bool
+		if st, ok = ss.labelOutgoing(st); !ok {
+			srv.Metrics.Ingress.Since(start)
+			return nil
+		}
 	case "presence":
 		if st.To.IsZero() {
 			ss.onBroadcastPresence(st)
@@ -584,6 +589,12 @@ func (ss *session) onStanza(tok *xmlstream.Token, start time.Time) error {
 		return nil
 	}
 	if st.Name == "message" {
+		// Refused messages must not reach the sender's archive as sent.
+		if ok, text := srv.labelCheck(st); !ok {
+			ss.replyText(st, stanza.PolicyViolation, text)
+			srv.Metrics.Ingress.Since(start)
+			return nil
+		}
 		srv.archiveOutgoing(st)
 	}
 	srv.Router.Route(st)

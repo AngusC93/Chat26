@@ -20,6 +20,8 @@ type directoryGroup struct {
 	DN      string `json:"dn"`
 	Members int    `json:"members"`
 	Shared  bool   `json:"shared"`
+	// Clearance is the marking members are cleared for (security labels).
+	Clearance string `json:"clearance,omitempty"`
 }
 
 type directoryResponse struct {
@@ -41,9 +43,14 @@ func (s *Server) getDirectory(w http.ResponseWriter, r *http.Request, p *Princip
 		resp.Status.Oversized = []string{}
 	}
 	if s.DirectoryData != nil {
+		labels := s.Config.Load().Labels
 		if snap := s.DirectoryData.Load(); snap != nil {
 			for _, g := range snap.Groups {
-				resp.Groups = append(resp.Groups, directoryGroup{Name: g.Name, DN: g.DN, Members: len(g.Members), Shared: g.Shared})
+				dg := directoryGroup{Name: g.Name, DN: g.DN, Members: len(g.Members), Shared: g.Shared}
+				if r := labels.Rank(labels.ClearanceGroups[g.Name]); labels.Enabled && r >= 0 {
+					dg.Clearance = labels.Labels[r].Marking
+				}
+				resp.Groups = append(resp.Groups, dg)
 			}
 		}
 	}

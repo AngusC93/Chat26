@@ -45,12 +45,14 @@ type Snapshot struct {
 	Users    map[string]*User // by localpart
 	Groups   []*Group         // sorted by name
 	memberOf map[string][]*Group
+	// groupsOf holds every group a user is in, shared or not.
+	groupsOf map[string][]string
 }
 
 // Build resolves raw groups against users. Groups with more than maxShared
 // members are not shared.
 func Build(domain string, users map[string]*User, groups []RawGroup, maxShared int) *Snapshot {
-	s := &Snapshot{Domain: domain, Users: users, memberOf: map[string][]*Group{}}
+	s := &Snapshot{Domain: domain, Users: users, memberOf: map[string][]*Group{}, groupsOf: map[string][]string{}}
 	byDN := make(map[string]string, len(users))
 	for _, u := range users {
 		byDN[CanonDN(u.DN)] = u.Local
@@ -76,6 +78,9 @@ func Build(domain string, users map[string]*User, groups []RawGroup, maxShared i
 		sort.Strings(g.Members)
 		g.Shared = len(g.Members) > 1 && len(g.Members) <= maxShared
 		s.Groups = append(s.Groups, g)
+		for _, m := range g.Members {
+			s.groupsOf[m] = append(s.groupsOf[m], g.Name)
+		}
 		if g.Shared {
 			for _, m := range g.Members {
 				s.memberOf[m] = append(s.memberOf[m], g)
@@ -254,4 +259,13 @@ func SharedDiff(old, cur *Snapshot) map[string][]string {
 		}
 	}
 	return out
+}
+
+// GroupsOf returns the names of every group local belongs to, shared or
+// not (clearances use it).
+func (s *Snapshot) GroupsOf(local string) []string {
+	if s == nil {
+		return nil
+	}
+	return s.groupsOf[local]
 }
