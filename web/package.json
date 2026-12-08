@@ -19,7 +19,7 @@
     "@angular/material": "^22.3.2",
     "@angular/platform-browser": "^22.3.0",
     "@angular/router": "^22.3.0",
-    "@noble/curves": "^2.4.0",
+    "@noble/curves": "^2.5.0",
     "@noble/hashes": "^2.5.0",
     "lit": "^3.3.3",
     "material-symbols": "^0.50.0",
