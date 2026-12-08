@@ -1,7 +1,6 @@
 # Security policy
 
-Chat26 is designed for sensitive and classified government information, so we take reports
-seriously and welcome them.
+Chat26 is designed for sensitive and classified government information, and reports are welcome.
 
 ## Reporting a vulnerability
 
@@ -18,20 +17,14 @@ Include what you can of:
 
 ## What to expect
 
-**Customers with an active support contract** get the response times in
-their contract. Unless it says otherwise:
+Reports are read, but there is **no commitment** to reply, assess, fix or
+publish anything, or to any timeframe.
 
-- acknowledgement within **5 business days** (Australian Eastern time)
-- an assessment and a planned fix date within **10 business days**
-- updates at least every two weeks until it's fixed
-- the fix and an advisory once it's released
+Response times, fixes and advisories are provided only to **customers with an
+active support contract**, as their contract sets out.
 
-**Everyone else:** we read every report, but we don't commit to replying,
-assessing, fixing or publishing anything. Any fix goes only to customers with
-an active support contract.
-
-Please don't disclose a report publicly for **90 days**, so supported
-customers can be fixed first. We credit you if you want to be.
+Please don't disclose a report publicly for **90 days**. We credit you if you
+want to be.
 
 ## Scope
 
