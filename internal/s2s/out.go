@@ -282,7 +282,10 @@ func (s *Server) negotiateOut(ctx context.Context, nc net.Conn, t target, p pair
 
 	method := ""
 	if hasMechanism(feats, "EXTERNAL") && s.Certs.Covers(p.local) {
-		ok, err := c.saslExternal()
+		ok, f, err := c.saslExternal()
+		if f != nil {
+			feats = f
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -301,6 +304,20 @@ func (s *Server) negotiateOut(ctx context.Context, nc net.Conn, t target, p pair
 	}
 	if method == "" {
 		return nil, errors.New("no usable authentication method (SASL EXTERNAL or dialback)")
+	}
+
+	// XEP-0198 acks, on links that carry stanzas one way only.
+	if !c.bidi && feats.Child(nsSM, "sm") != nil {
+		if err := c.writeNow([]byte("<enable xmlns='urn:xmpp:sm:3'/>")); err != nil {
+			return nil, err
+		}
+		el, err := c.nextElement()
+		if err != nil {
+			return nil, err
+		}
+		if el.Space == nsSM && el.Local == "enabled" {
+			c.sm = &smState{}
+		}
 	}
 
 	nc.SetDeadline(time.Time{})
@@ -445,27 +462,28 @@ func hasMechanism(feats *xmlstream.Element, name string) bool {
 
 // saslExternal authenticates with our certificate. It reports false when the
 // peer refuses, so dialback can be tried.
-func (c *conn) saslExternal() (bool, error) {
+func (c *conn) saslExternal() (bool, *xmlstream.Element, error) {
 	authz := base64.StdEncoding.EncodeToString([]byte(c.local))
 	if err := c.writeNow([]byte("<auth xmlns='urn:ietf:params:xml:ns:xmpp-sasl' mechanism='EXTERNAL'>" + authz + "</auth>")); err != nil {
-		return false, err
+		return false, nil, err
 	}
 	el, err := c.nextElement()
 	if err != nil {
-		return false, err
+		return false, nil, err
 	}
 	switch {
 	case el.Space == nsSASL && el.Local == "success":
 		c.dec.Restart()
-		if _, err := c.openOut(); err != nil {
-			return false, err
+		f, err := c.openOut()
+		if err != nil {
+			return false, nil, err
 		}
-		return true, nil
+		return true, f, nil
 	case el.Space == nsSASL && el.Local == "failure":
 		c.log.Info("SASL EXTERNAL refused; trying dialback")
-		return false, nil
+		return false, nil, nil
 	}
-	return false, fmt.Errorf("unexpected <%s/> during SASL", el.Local)
+	return false, nil, fmt.Errorf("unexpected <%s/> during SASL", el.Local)
 }
 
 // dialbackOut asks the peer to verify us by dialback (XEP-0220 §2.1).
@@ -578,6 +596,10 @@ func (c *conn) serveOut() {
 				err = c.onStanza(tok)
 			case tok.NS == nsDialback:
 				// Late dialback traffic: nothing to do.
+			case tok.NS == nsSM && tok.Local == "a":
+				err = c.onAck(tok)
+			case tok.NS == nsSM && tok.Local == "r":
+				err = c.reply(smAck(0)) // nothing arrives on a one-way link
 			case tok.NS == xmlstream.NSStream && tok.Local == "error":
 				c.log.Info("peer sent a stream error", "error", string(tok.Raw))
 				err = errAbort

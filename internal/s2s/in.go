@@ -150,6 +150,9 @@ func (c *conn) inFeatures() []byte {
 			b = append(b, "<bidi xmlns='urn:xmpp:features:bidi'/>"...)
 		}
 	}
+	if c.secure && !c.bidi {
+		b = append(b, smFeat...)
+	}
 	return append(b, "</stream:features>"...)
 }
 
@@ -163,7 +166,13 @@ func (c *conn) inElement(tok *xmlstream.Token) error {
 	case !c.secure:
 		return serr("policy-violation", "TLS is required")
 	case tok.NS == xmlstream.NSServer && stanza.IsStanza(tok.Local):
-		return c.onStanza(tok)
+		err := c.onStanza(tok)
+		if err == nil && c.smIn {
+			c.handled++
+		}
+		return err
+	case tok.NS == nsSM:
+		return c.inSM(tok)
 	case tok.NS == nsSASL:
 		return c.inSASL(tok)
 	case tok.NS == nsBidi && tok.Local == "bidi":

@@ -136,6 +136,12 @@ type conn struct {
 	lastWrite   atomic.Int64
 	stanzasIn   atomic.Uint64
 	stanzasOut  atomic.Uint64
+
+	// XEP-0198: sm is set on outbound links where acks are enabled;
+	// smIn and handled belong to inbound links' reader goroutine.
+	sm      *smState
+	smIn    bool
+	handled uint32
 }
 
 func newID() string {
@@ -401,6 +407,7 @@ func (c *conn) writer() {
 	defer close(c.writerDone)
 	var buf []byte
 	var stamps []time.Time
+	var sts []*stanza.Stanza
 	for {
 		var it outItem
 		select {
@@ -408,7 +415,7 @@ func (c *conn) writer() {
 		case <-c.done:
 			return
 		}
-		buf, stamps = buf[:0], stamps[:0]
+		buf, stamps, sts = buf[:0], stamps[:0], sts[:0]
 		closing := false
 		for {
 			switch {
@@ -418,6 +425,7 @@ func (c *conn) writer() {
 			case it.st != nil:
 				buf = append(buf, it.st.Raw...)
 				stamps = append(stamps, it.at)
+				sts = append(sts, it.st)
 			default:
 				buf = append(buf, it.raw...)
 			}
@@ -431,9 +439,18 @@ func (c *conn) writer() {
 			}
 			break
 		}
+		if c.sm != nil && len(sts) > 0 {
+			c.sm.sent(sts) // before writing: an ack may arrive at once
+			if !closing {
+				buf = append(buf, smReq...)
+			}
+		}
 		if err := c.writeNow(buf); err != nil {
 			c.closeConn()
 			return
+		}
+		if c.sm == nil {
+			c.srv.forgetRetry(sts)
 		}
 		now := time.Now()
 		for _, t := range stamps {
@@ -503,14 +520,26 @@ func (c *conn) cleanup() {
 	}
 	c.closeConn()
 	<-c.writerDone
-	for {
+	var left []*stanza.Stanza
+	if c.sm != nil {
+		left = c.sm.take() // unacknowledged: maybe never delivered
+	}
+	for drained := false; !drained; {
 		select {
 		case it := <-c.out:
 			if it.st != nil {
-				c.srv.Router.Bounce(it.st, stanza.RemoteServerTimeout)
+				left = append(left, it.st)
 			}
 		default:
-			return
+			drained = true
+		}
+	}
+	for _, st := range left {
+		if c.sm != nil {
+			c.srv.retry(st)
+		} else {
+			c.srv.forgetRetry([]*stanza.Stanza{st})
+			c.srv.Router.Bounce(st, stanza.RemoteServerTimeout)
 		}
 	}
 }

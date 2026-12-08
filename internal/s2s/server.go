@@ -85,7 +85,10 @@ type Server struct {
 
 	secret []byte // dialback keys; per process, since keys only need to outlive one handshake
 
-	mu      sync.RWMutex
+	mu sync.RWMutex
+
+	retryMu sync.Mutex
+	retried map[*stanza.Stanza]struct{} // resent after a link dropped (XEP-0198)
 	routes  map[pair]*conn
 	pending map[pair][]*stanza.Stanza
 	failed  map[string]time.Time // remote domain → do not retry before
@@ -105,7 +108,7 @@ func New(cfg *config.Holder, cs *certs.Store, r *router.Router, log *slog.Logger
 		Resolver: NewResolver(), Verifier: v, Dial: (&net.Dialer{KeepAlive: 30 * time.Second}).DialContext,
 		NegotiationTimeout: 30 * time.Second, ConnectTimeout: 30 * time.Second,
 		secret: make([]byte, 32),
-		routes: map[pair]*conn{}, pending: map[pair][]*stanza.Stanza{}, failed: map[string]time.Time{}, all: map[*conn]struct{}{},
+		routes: map[pair]*conn{}, retried: map[*stanza.Stanza]struct{}{}, pending: map[pair][]*stanza.Stanza{}, failed: map[string]time.Time{}, all: map[*conn]struct{}{},
 	}
 	rand.Read(s.secret)
 	r.Remote = s
@@ -486,6 +489,10 @@ type Link struct {
 	LastActive time.Time `json:"last_active"`
 	StanzasIn  uint64    `json:"stanzas_in"`
 	StanzasOut uint64    `json:"stanzas_out"`
+	// SM reports XEP-0198 acks on this link; Unacked counts stanzas sent
+	// but not yet acknowledged (outbound only).
+	SM      bool `json:"sm"`
+	Unacked int  `json:"unacked"`
 }
 
 // LinkDomain is a remote domain authenticated on a link.
@@ -510,6 +517,11 @@ func (s *Server) Links() []Link {
 			StanzasIn: c.stanzasIn.Load(), StanzasOut: c.stanzasOut.Load(), Domains: []LinkDomain{}}
 		c.mu.Lock()
 		l.Local, l.Remote, l.Bidi = c.local, c.remote, c.bidi
+		if c.sm != nil {
+			c.sm.mu.Lock()
+			l.SM, l.Unacked = true, len(c.sm.unacked)
+			c.sm.mu.Unlock()
+		}
 		secure, suite, method := c.secure, c.tls.CipherSuite, c.outMethod
 		for p, how := range c.authed {
 			l.Domains = append(l.Domains, LinkDomain{Local: p.local, Remote: p.remote, Method: how})

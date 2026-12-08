@@ -896,3 +896,85 @@ func TestFederatedMUC(t *testing.T) {
 		t.Fatalf("bob offline: %v %v", p, err)
 	}
 }
+
+func TestStreamManagementOutbound(t *testing.T) {
+	f := newFixture(t)
+	a := f.newNode(t, "a.example", nil, nil)
+	// a cannot verify b's certificate: its link is dialback, one-way, with acks.
+	b := f.newNode(t, "b.example", untrustedCA(t), nil)
+	a.route(t, b, false)
+	b.route(t, a, false)
+	alice := a.connect(t, "alice", "laptop")
+	bob := b.connect(t, "bob", "phone")
+
+	for i := 0; i < 3; i++ {
+		alice.Send(`<message to='bob@b.example' type='chat'><body>acked</body></message>`)
+		if _, err := bob.Expect(message(alice)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var out s2s.Link
+	waitFor(t, "all acked", func() bool {
+		for _, l := range a.s2s.Links() {
+			if l.Direction == "out" {
+				out = l
+				return l.SM && l.Unacked == 0 && l.StanzasOut == 3
+			}
+		}
+		return false
+	})
+	if out.Bidi {
+		t.Fatalf("link: %+v", out)
+	}
+}
+
+func TestStreamManagementInbound(t *testing.T) {
+	f := newFixture(t)
+	b := f.newNode(t, "b.example", nil, nil)
+	src, err := f.ca.WriteFiles(f.dir, "peer", "a.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, err := tls.LoadX509KeyPair(src.CertFile, src.KeyFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := dialRaw(t, b.s2sAddr)
+	r.secure(t, "a.example", "b.example", f.ca, &cert)
+	r.send(t, `<auth xmlns='urn:ietf:params:xml:ns:xmpp-sasl' mechanism='EXTERNAL'>`+base64.StdEncoding.EncodeToString([]byte("a.example"))+`</auth>`)
+	if e := r.next(t); e.Local != "success" {
+		t.Fatalf("got %s", e)
+	}
+	r.dec.Restart()
+	feats := r.open(t, "a.example", "b.example")
+	if !strings.Contains(feats.String(), "urn:xmpp:sm:3") {
+		t.Fatalf("sm not offered: %s", feats)
+	}
+	r.send(t, `<r xmlns='urn:xmpp:sm:3'/>`) // before enable: refused
+	if c := streamErrorOf(t, r); c != "unsupported-stanza-type" {
+		t.Fatal(c)
+	}
+
+	r = dialRaw(t, b.s2sAddr)
+	r.secure(t, "a.example", "b.example", f.ca, &cert)
+	r.send(t, `<auth xmlns='urn:ietf:params:xml:ns:xmpp-sasl' mechanism='EXTERNAL'>`+base64.StdEncoding.EncodeToString([]byte("a.example"))+`</auth>`)
+	r.next(t)
+	r.dec.Restart()
+	r.open(t, "a.example", "b.example")
+	r.send(t, `<enable xmlns='urn:xmpp:sm:3'/>`)
+	if e := r.next(t); e.Local != "enabled" || e.Attr("resume") != "" || e.Attr("id") != "" {
+		t.Fatalf("got %s", e)
+	}
+	r.send(t, `<message from='x@a.example' to='nobody@b.example' type='chat'><body>1</body></message>`)
+	r.send(t, `<presence from='x@a.example' to='bob@b.example' type='probe'/>`)
+	r.send(t, `<r xmlns='urn:xmpp:sm:3'/>`)
+	for {
+		e := r.next(t)
+		if e.Space == "urn:xmpp:sm:3" {
+			if e.Local != "a" || e.Attr("h") != "2" {
+				t.Fatalf("got %s", e)
+			}
+			return
+		}
+	}
+}
