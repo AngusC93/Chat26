@@ -422,6 +422,7 @@ func (ss *session) loginAllowed(local string) error {
 func (ss *session) authenticated(local string) {
 	ss.mech = nil
 	ss.authed, ss.local = true, local
+	ss.agent = clientAgent{Mech: ss.authMech}
 	ss.srv.Metrics.Logins.Inc()
 	ss.srv.signedIn(local + "@" + ss.domain)
 	ss.log = ss.log.With("user", local+"@"+ss.domain)

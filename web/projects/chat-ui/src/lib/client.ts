@@ -19,6 +19,7 @@ import { ConversationView } from './conversation-view';
 import {
   AddAccountDialog,
   AddressDialog,
+  AccessDialog,
   BlockedDialog,
   KeysDialog,
   PasswordDialog,
@@ -155,6 +156,9 @@ interface Row {
                   </button>
                   <button mat-menu-item (click)="blockedList(a)">
                     <span class="material-symbols-outlined">block</span> Blocked
+                  </button>
+                  <button mat-menu-item (click)="signedInApps(a)">
+                    <span class="material-symbols-outlined">devices</span> Signed-in apps
                   </button>
                   <button mat-menu-item (click)="ownKeys(a)">
                     <span class="material-symbols-outlined">key</span> Encryption keys
@@ -546,6 +550,10 @@ export class XcClient implements OnInit {
 
   protected profile(account: AccountSession, jid?: string): void {
     this.dialog.open(ProfileDialog, { data: { account, jid } });
+  }
+
+  protected signedInApps(account: AccountSession): void {
+    this.dialog.open(AccessDialog, { data: { account } });
   }
 
   protected blockedList(account: AccountSession): void {

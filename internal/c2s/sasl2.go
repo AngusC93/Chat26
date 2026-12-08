@@ -21,6 +21,8 @@ import (
 // sasl2Req is what the client asked for alongside authentication.
 type sasl2Req struct {
 	agentID      string
+	software     string // from <user-agent/>, for XEP-0494 listings
+	device       string
 	bind         *xmlstream.Element
 	resume       *xmlstream.Element
 	requestToken string // mechanism of a requested FAST token
@@ -41,6 +43,8 @@ func (ss *session) onSASL2(tok *xmlstream.Token) error {
 			if id := ua.Attr("id"); len(id) <= 128 {
 				req.agentID = id
 			}
+			req.software = clip(ua.Child(nsSASL2, "software"), 64)
+			req.device = clip(ua.Child(nsSASL2, "device"), 64)
 		}
 		if rt := el.Child(nsFAST, "request-token"); rt != nil {
 			req.requestToken = rt.Attr("mechanism")
@@ -105,6 +109,7 @@ func (ss *session) sasl2Success(additional []byte) error {
 		used = ht.token
 	}
 	ss.authenticated(ss.mech.local())
+	ss.agent.ID, ss.agent.Software, ss.agent.Device = req.agentID, req.software, req.device
 	ss.sasl2 = nil
 	bare := ss.local + "@" + ss.domain
 

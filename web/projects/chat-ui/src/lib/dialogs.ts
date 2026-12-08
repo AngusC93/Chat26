@@ -8,7 +8,16 @@ import { MatInputModule } from '@angular/material/input';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatSlideToggleModule } from '@angular/material/slide-toggle';
 import { AccountSession, DeviceInfo, formatFingerprint, Trust } from '@xmppd/chat-state';
-import { bare, isIP, Profile, publishAvatar, splitServer } from '@xmppd/xmpp';
+import {
+  AccessClient,
+  bare,
+  isIP,
+  listClients,
+  Profile,
+  publishAvatar,
+  revokeClient,
+  splitServer,
+} from '@xmppd/xmpp';
 import { Avatar } from './avatar';
 import { ChatService } from './chat.service';
 import { describeError } from './errors';
@@ -471,6 +480,133 @@ export class BlockedDialog {
   protected readonly data = inject<{ account: AccountSession }>(MAT_DIALOG_DATA);
   private readonly chat = inject(ChatService);
   protected readonly blocked = computed(() => (this.chat.tick(), this.data.account.blocked.value));
+}
+
+/** Apps signed in to this account (XEP-0494), with revoke. */
+@Component({
+  selector: 'xc-access-dialog',
+  imports: COMMON,
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `
+    <h2 mat-dialog-title>Signed-in apps</h2>
+    <mat-dialog-content>
+      @if (busy()) {
+        <mat-progress-bar mode="indeterminate" />
+      }
+      @if (error()) {
+        <p class="error" role="alert">{{ error() }}</p>
+      }
+      @if (clients(); as list) {
+        <ul>
+          @for (c of list; track c.id) {
+            <li>
+              <span class="what">
+                <strong>{{ c.software || 'Unnamed app' }}</strong>
+                @if (c.device) {
+                  <span> · {{ c.device }}</span>
+                }
+                <span class="meta">
+                  {{ c.connected ? 'Connected now' : 'Last used ' + when(c.lastSeen) }} ·
+                  {{ how(c) }}
+                </span>
+              </span>
+              <button mat-button (click)="revoke(c)" [disabled]="busy()">Sign out</button>
+            </li>
+          } @empty {
+            <li class="empty">No apps are signed in.</li>
+          }
+        </ul>
+      } @else if (!busy() && !error()) {
+        <p class="empty">This server doesn't list signed-in apps.</p>
+      }
+      @if (notice()) {
+        <p class="hint" role="status">{{ notice() }}</p>
+      }
+    </mat-dialog-content>
+    <mat-dialog-actions align="end">
+      <button mat-button mat-dialog-close>Close</button>
+    </mat-dialog-actions>
+  `,
+  styles: `
+    ul {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      min-width: min(420px, 80vw);
+    }
+    li {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 6px 0;
+    }
+    .what {
+      display: flex;
+      flex-direction: column;
+    }
+    .meta,
+    .empty,
+    .hint {
+      color: var(--ds-text-2);
+      font-size: 0.875rem;
+    }
+  `,
+})
+export class AccessDialog {
+  protected readonly data = inject<{ account: AccountSession }>(MAT_DIALOG_DATA);
+  protected readonly clients = signal<AccessClient[] | undefined>(undefined);
+  protected readonly busy = signal(true);
+  protected readonly error = signal('');
+  protected readonly notice = signal('');
+
+  constructor() {
+    void this.load();
+  }
+
+  private async load(): Promise<void> {
+    const c = this.data.account.connection;
+    this.busy.set(true);
+    try {
+      if (!c) throw new Error('not connected');
+      this.clients.set(await listClients(c));
+      this.error.set('');
+    } catch (e) {
+      this.error.set(describeError(e));
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  protected async revoke(client: AccessClient): Promise<void> {
+    const c = this.data.account.connection;
+    if (!c) return;
+    this.busy.set(true);
+    try {
+      const r = await revokeClient(c, client.id);
+      this.notice.set(
+        r === 'password'
+          ? `${client.software || 'The app'} is signed out, but it signed in with your password: change your password to keep it out.`
+          : `${client.software || 'The app'} is signed out.`,
+      );
+    } catch (e) {
+      this.error.set(describeError(e));
+    }
+    await this.load();
+  }
+
+  protected when(d?: Date): string {
+    return d ? d.toLocaleString() : 'unknown';
+  }
+
+  protected how(c: AccessClient): string {
+    const names: Record<string, string> = {
+      password: 'password',
+      grant: 'single sign-on',
+      fast: 'saved sign-in',
+    };
+    return c.auth.map((a) => names[a] ?? a).join(', ') || 'unknown sign-in';
+  }
 }
 
 /**

@@ -134,6 +134,8 @@ type session struct {
 
 	// Set at bind; immutable afterwards.
 	jid jid.JID
+	// agent is who signed in and how (XEP-0494), set at authentication.
+	agent clientAgent
 
 	priority        atomic.Int32
 	available       atomic.Bool

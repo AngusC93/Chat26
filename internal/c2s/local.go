@@ -24,7 +24,7 @@ const (
 )
 
 // serverFeatures are advertised in disco#info on each served domain.
-var serverFeatures = []string{nsDiscoInfo, nsDiscoItems, nsPing, vcard.NS, nsOffline, nsCarbons, nsBlocking}
+var serverFeatures = []string{nsDiscoInfo, nsDiscoItems, nsPing, vcard.NS, nsOffline, nsCarbons, nsBlocking, nsCAM}
 
 // --- presence ---
 
@@ -195,6 +195,8 @@ func (srv *Server) Account(st *stanza.Stanza) {
 		return
 	}
 	switch {
+	case child.Space == nsCAM && owner:
+		srv.camIQ(st, child)
 	case child.Space == nsRoster && owner:
 		srv.rosterIQ(st, child)
 	case child.Space == nsSession && owner && st.Type == "set":
