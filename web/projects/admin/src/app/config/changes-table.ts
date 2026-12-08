@@ -47,7 +47,7 @@ import { labelFor, show } from './schema';
     .label {
       display: inline-flex;
       align-items: center;
-      gap: 6px;
+      gap: var(--ds-space-2);
     }
     .path {
       font-family: var(--ds-font-mono);

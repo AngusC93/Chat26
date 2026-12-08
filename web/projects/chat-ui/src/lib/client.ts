@@ -345,7 +345,9 @@ interface Row {
     .list header {
       display: flex;
       align-items: center;
-      padding: var(--ds-space-3) var(--ds-space-2) var(--ds-space-3) var(--ds-space-4);
+      padding: var(--ds-space-3) var(--ds-space-2) var(--ds-space-3) var(--ds-space-5);
+      min-height: 64px;
+      box-sizing: border-box;
       border-bottom: 1px solid var(--ds-border);
     }
     .me {
@@ -374,15 +376,16 @@ interface Row {
     ul {
       list-style: none;
       margin: 0;
-      padding: var(--ds-space-1) 0;
+      padding: var(--ds-space-2);
     }
     .row {
       display: flex;
       align-items: center;
       gap: var(--ds-space-3);
       width: 100%;
-      padding: var(--ds-space-2) var(--ds-space-4);
+      padding: 10px var(--ds-space-3);
       border: 0;
+      border-radius: var(--ds-radius-sm);
       background: none;
       color: inherit;
       font: inherit;
@@ -425,7 +428,7 @@ interface Row {
     }
     .last {
       color: var(--ds-text-2);
-      font-size: 12px;
+      font: var(--ds-small);
     }
     .empty,
     .placeholder {

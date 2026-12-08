@@ -36,5 +36,7 @@ make omemo-interop   # OMEMO interop with python-omemo
 make packages        # the libraries packed into dist/packages (private)
 ```
 
+The look and layout rules are in the [style guide](projects/design-system/README.md).
+
 See [docs/compliance.md](../docs/compliance.md) for what the client implements, and
 [docs/use-cases.md](../docs/use-cases.md) for what is tested.

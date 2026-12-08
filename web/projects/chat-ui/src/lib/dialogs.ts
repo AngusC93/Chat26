@@ -538,7 +538,7 @@ export class BlockedDialog {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 12px;
+      gap: var(--ds-space-4);
       padding: 6px 0;
     }
     .what {
@@ -724,7 +724,7 @@ export class AccessDialog {
     .trust {
       display: inline-flex;
       align-items: center;
-      gap: 4px;
+      gap: var(--ds-space-2);
       font-size: 13px;
       flex: 1;
     }

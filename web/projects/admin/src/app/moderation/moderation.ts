@@ -213,20 +213,20 @@ const durations = [
     .head {
       display: flex;
       align-items: center;
-      gap: 16px;
-      margin: 8px 0 20px;
+      gap: var(--ds-space-5);
+      margin: var(--ds-space-3) 0 var(--ds-space-5);
     }
     h1 {
-      font: var(--mat-sys-headline-small);
+      font: var(--ds-h1);
       margin: 0;
     }
     h2 {
-      font: var(--mat-sys-title-medium);
-      margin: 0 0 4px;
+      font: var(--ds-h3);
+      margin: 0 0 var(--ds-space-1);
     }
     .block {
       position: relative;
-      margin-bottom: 16px;
+      margin-bottom: var(--ds-space-5);
     }
     .bar {
       position: absolute;
@@ -237,9 +237,9 @@ const durations = [
     .list-head {
       display: flex;
       align-items: flex-start;
-      gap: 16px;
+      gap: var(--ds-space-5);
       flex-wrap: wrap;
-      margin-bottom: 12px;
+      margin-bottom: var(--ds-space-4);
     }
     .list-head > div {
       flex: 1;
@@ -247,7 +247,7 @@ const durations = [
     }
     .report {
       border-top: 1px solid var(--mat-sys-outline-variant);
-      padding: 12px 0;
+      padding: var(--ds-space-3) 0;
     }
     .report.resolved {
       opacity: 0.7;
@@ -255,7 +255,7 @@ const durations = [
     .report-head {
       display: flex;
       align-items: center;
-      gap: 12px;
+      gap: var(--ds-space-4);
       flex-wrap: wrap;
     }
     .spacer {
@@ -263,7 +263,7 @@ const durations = [
     }
     .tag {
       font: var(--mat-sys-label-medium);
-      padding: 2px 8px;
+      padding: 2px var(--ds-space-2);
       border-radius: 8px;
       background: var(--mat-sys-secondary-container);
       color: var(--mat-sys-on-secondary-container);
@@ -273,10 +273,10 @@ const durations = [
       color: var(--mat-sys-on-error-container);
     }
     .text {
-      margin: 8px 0 0;
+      margin: var(--ds-space-3) 0 0;
     }
     details {
-      margin-top: 8px;
+      margin-top: var(--ds-space-3);
     }
     summary {
       cursor: pointer;
@@ -286,17 +286,17 @@ const durations = [
       white-space: pre-wrap;
       word-break: break-word;
       background: var(--mat-sys-surface-container);
-      padding: 8px;
+      padding: var(--ds-space-2);
       border-radius: 8px;
-      margin: 6px 0 0;
+      margin: var(--ds-space-2) 0 0;
       font-size: 12px;
     }
     .ban-form {
       display: flex;
-      gap: 12px;
+      gap: var(--ds-space-4);
       align-items: center;
       flex-wrap: wrap;
-      margin: 16px 0;
+      margin: var(--ds-space-5) 0;
     }
     .target {
       width: 240px;
@@ -322,8 +322,8 @@ const durations = [
     .broadcast {
       display: flex;
       flex-direction: column;
-      gap: 12px;
-      margin-top: 12px;
+      gap: var(--ds-space-4);
+      margin-top: var(--ds-space-4);
       max-width: 720px;
     }
   `,

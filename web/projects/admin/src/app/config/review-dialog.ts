@@ -109,10 +109,10 @@ export type ReviewResult =
       background: color-mix(in srgb, var(--ds-critical) 10%, transparent);
       border-radius: 8px;
       padding: 10px 14px;
-      margin-bottom: 12px;
+      margin-bottom: var(--ds-space-4);
     }
     .problem ul {
-      margin: 6px 0 0;
+      margin: var(--ds-space-2) 0 0;
       padding-left: 20px;
     }
     .path {
@@ -121,14 +121,14 @@ export type ReviewResult =
     }
     .note {
       display: flex;
-      gap: 8px;
+      gap: var(--ds-space-3);
       align-items: center;
       color: var(--ds-text-2);
-      margin: 12px 0;
+      margin: var(--ds-space-4) 0;
     }
     .comment {
       width: 100%;
-      margin-top: 8px;
+      margin-top: var(--ds-space-3);
     }
   `,
 })

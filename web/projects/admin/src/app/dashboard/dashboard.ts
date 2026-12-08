@@ -184,17 +184,17 @@ import { Licence } from '../licence';
     .head {
       display: flex;
       align-items: center;
-      gap: 16px;
-      margin: 8px 0 20px;
+      gap: var(--ds-space-5);
+      margin: var(--ds-space-3) 0 var(--ds-space-5);
     }
     h1 {
-      font: var(--mat-sys-headline-small);
+      font: var(--ds-h1);
       margin: 0;
     }
     .live {
       display: inline-flex;
       align-items: center;
-      gap: 6px;
+      gap: var(--ds-space-2);
       font: var(--mat-sys-label-medium);
       color: var(--ds-text-2);
     }
@@ -212,36 +212,36 @@ import { Licence } from '../licence';
     .tiles {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-      gap: 16px;
-      margin-bottom: 16px;
+      gap: var(--ds-space-5);
+      margin-bottom: var(--ds-space-5);
     }
     .charts {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(420px, 1fr));
-      gap: 16px;
-      margin-bottom: 16px;
+      gap: var(--ds-space-5);
+      margin-bottom: var(--ds-space-5);
     }
     .cards {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
-      gap: 16px;
+      gap: var(--ds-space-5);
     }
     .card-head {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      margin-bottom: 8px;
+      margin-bottom: var(--ds-space-3);
     }
     .card-head h2 {
       margin: 0;
-      font: var(--mat-sys-title-medium);
+      font: var(--ds-h3);
     }
     .checks {
       list-style: none;
       margin: 0;
       padding: 0;
       display: grid;
-      gap: 12px;
+      gap: var(--ds-space-4);
     }
     .checks li {
       display: grid;
@@ -253,14 +253,14 @@ import { Licence } from '../licence';
     .checks .detail {
       color: var(--ds-text-2);
       font: var(--mat-sys-body-small);
-      padding-left: 24px;
+      padding-left: var(--ds-space-5);
       overflow-wrap: anywhere;
     }
     .facts {
       display: grid;
       grid-template-columns: auto 1fr;
-      gap: 10px 16px;
-      margin: 8px 0 0;
+      gap: var(--ds-space-3) var(--ds-space-5);
+      margin: var(--ds-space-3) 0 0;
     }
     .facts dt {
       color: var(--ds-text-2);

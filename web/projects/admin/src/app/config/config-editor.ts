@@ -189,11 +189,11 @@ const ICONS: Record<string, string> = {
     .head {
       display: flex;
       align-items: baseline;
-      gap: 16px;
-      margin: 8px 0 16px;
+      gap: var(--ds-space-5);
+      margin: var(--ds-space-3) 0 var(--ds-space-5);
     }
     h1 {
-      font: var(--mat-sys-headline-small);
+      font: var(--ds-h1);
       margin: 0;
     }
     .version {
@@ -202,11 +202,11 @@ const ICONS: Record<string, string> = {
     }
     .banner {
       display: flex;
-      gap: 10px;
+      gap: var(--ds-space-3);
       align-items: center;
       padding: 10px 14px;
       border-radius: 12px;
-      margin-bottom: 12px;
+      margin-bottom: var(--ds-space-4);
       background: color-mix(in srgb, var(--mat-sys-primary) 8%, transparent);
     }
     .banner.warn {
@@ -221,7 +221,7 @@ const ICONS: Record<string, string> = {
     .layout {
       display: grid;
       grid-template-columns: 240px 1fr;
-      gap: 16px;
+      gap: var(--ds-space-5);
       align-items: start;
       padding-bottom: 80px;
     }
@@ -236,7 +236,7 @@ const ICONS: Record<string, string> = {
       box-sizing: border-box;
       display: flex;
       align-items: center;
-      gap: 12px;
+      gap: var(--ds-space-4);
       padding: 10px 14px;
       border-radius: 28px;
       cursor: pointer;
@@ -272,23 +272,23 @@ const ICONS: Record<string, string> = {
       font: 700 12px var(--ds-font);
     }
     .form {
-      padding: 24px 28px 16px 32px;
+      padding: var(--ds-space-5) 28px var(--ds-space-4) var(--ds-space-6);
     }
     .form-head {
       display: flex;
       justify-content: space-between;
-      gap: 16px;
+      gap: var(--ds-space-5);
       align-items: flex-start;
     }
     .form-head h2 {
-      font: var(--mat-sys-title-large);
-      margin: 0 0 4px;
+      font: var(--ds-h2);
+      margin: 0 0 var(--ds-space-1);
     }
     .fields {
       max-width: 720px;
       display: grid;
-      gap: 4px;
-      margin-top: 8px;
+      gap: var(--ds-space-2);
+      margin-top: var(--ds-space-3);
     }
     .savebar {
       position: fixed;
@@ -297,8 +297,8 @@ const ICONS: Record<string, string> = {
       transform: translateX(-50%);
       display: flex;
       align-items: center;
-      gap: 12px;
-      padding: 8px 8px 8px 20px;
+      gap: var(--ds-space-4);
+      padding: var(--ds-space-2) var(--ds-space-2) var(--ds-space-2) 20px;
       border-radius: 28px;
       background: var(--mat-sys-inverse-surface);
       color: var(--mat-sys-inverse-on-surface);
@@ -307,7 +307,7 @@ const ICONS: Record<string, string> = {
     }
     .savebar .count {
       font: var(--mat-sys-label-large);
-      margin-right: 8px;
+      margin-right: var(--ds-space-3);
     }
     .savebar .mat-mdc-button {
       color: var(--mat-sys-inverse-primary);

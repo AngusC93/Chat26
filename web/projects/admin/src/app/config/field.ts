@@ -380,25 +380,25 @@ let uid = 0;
     }
     mat-form-field {
       width: 100%;
-      margin-bottom: 4px;
+      margin-bottom: var(--ds-space-3);
     }
     fieldset {
       border: 1px solid var(--ds-border);
-      border-radius: 12px;
-      padding: 12px 16px 8px;
-      margin: 4px 0 12px;
+      border-radius: var(--ds-radius);
+      padding: var(--ds-space-4) var(--ds-space-5) var(--ds-space-3);
+      margin: var(--ds-space-2) 0 var(--ds-stack-loose);
       display: grid;
-      gap: 4px;
+      gap: var(--ds-space-2);
     }
     legend {
       font: var(--mat-sys-title-small);
       padding: 0 6px;
       display: inline-flex;
       align-items: center;
-      gap: 6px;
+      gap: var(--ds-space-2);
     }
     .help {
-      margin: 0 0 8px;
+      margin: 0 0 var(--ds-space-3);
       color: var(--ds-text-2);
       font: var(--mat-sys-body-small);
     }
@@ -406,13 +406,13 @@ let uid = 0;
       font: var(--mat-sys-body-large);
       display: inline-flex;
       align-items: center;
-      gap: 6px;
+      gap: var(--ds-space-2);
     }
     .toggle-row {
       display: flex;
       align-items: center;
-      gap: 24px;
-      padding: 6px 0 14px;
+      gap: var(--ds-space-6);
+      padding: var(--ds-space-2) 0 var(--ds-space-5);
     }
     .toggle-row .text {
       flex: 1;
@@ -424,8 +424,8 @@ let uid = 0;
       display: flex;
       flex-wrap: wrap;
       align-items: center;
-      gap: 8px 12px;
-      padding: 4px 0 16px;
+      gap: var(--ds-space-3) var(--ds-space-4);
+      padding: var(--ds-space-1) 0 var(--ds-space-4);
     }
     .secret .label {
       flex-basis: 100%;
@@ -433,9 +433,9 @@ let uid = 0;
     .secret-state {
       display: inline-flex;
       align-items: center;
-      gap: 6px;
+      gap: var(--ds-space-2);
       color: var(--ds-text-2);
-      margin-right: 8px;
+      margin-right: var(--ds-space-3);
     }
     .secret .grow {
       flex: 1;
@@ -443,20 +443,20 @@ let uid = 0;
     }
     .item {
       display: flex;
-      gap: 8px;
+      gap: var(--ds-space-3);
       align-items: flex-start;
       border-bottom: 1px dashed var(--ds-border);
-      padding-top: 8px;
+      padding-top: var(--ds-space-2);
     }
     .item-fields {
       flex: 1;
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-      gap: 0 12px;
+      gap: 0 var(--ds-space-4);
     }
     .pair {
       display: flex;
-      gap: 8px;
+      gap: var(--ds-space-3);
       align-items: flex-start;
     }
     .pair .key {
@@ -476,10 +476,10 @@ let uid = 0;
     .error {
       display: flex;
       align-items: center;
-      gap: 6px;
+      gap: var(--ds-space-2);
       color: var(--ds-critical-text);
       font: var(--mat-sys-body-small);
-      margin: -2px 0 10px;
+      margin: -2px 0 var(--ds-space-3);
     }
     .error .material-symbols-outlined {
       font-size: 16px;

@@ -106,16 +106,16 @@ const ACTIONS: Record<string, { label: string; icon: string }> = {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 16px;
+      gap: var(--ds-space-5);
       flex-wrap: wrap;
-      margin: 8px 0 16px;
+      margin: var(--ds-space-3) 0 var(--ds-space-5);
     }
     h1 {
-      font: var(--mat-sys-headline-small);
+      font: var(--ds-h1);
       margin: 0;
     }
     .list {
-      padding: 8px;
+      padding: var(--ds-space-2);
       position: relative;
     }
     .bar {
@@ -130,9 +130,9 @@ const ACTIONS: Record<string, { label: string; icon: string }> = {
     .entry summary {
       display: grid;
       grid-template-columns: 24px 1fr auto auto;
-      gap: 16px;
+      gap: var(--ds-space-5);
       align-items: center;
-      padding: 12px 16px;
+      padding: var(--ds-space-3) var(--ds-space-4);
       cursor: pointer;
       list-style: none;
       border-radius: 12px;
@@ -150,7 +150,7 @@ const ACTIONS: Record<string, { label: string; icon: string }> = {
       color: var(--mat-sys-primary);
     }
     .body {
-      padding: 0 16px 16px 56px;
+      padding: 0 var(--ds-space-4) var(--ds-space-4) 56px;
     }
     .small {
       font: var(--mat-sys-body-small);
@@ -165,7 +165,7 @@ const ACTIONS: Record<string, { label: string; icon: string }> = {
       margin: 0;
     }
     .empty {
-      padding: 16px;
+      padding: var(--ds-space-4);
     }
     @media (max-width: 720px) {
       .entry summary {
