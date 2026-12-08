@@ -54,6 +54,9 @@ func (srv *Server) serverInfo(q *xmlstream.Element) {
 			q.Add(xmlstream.NewElement(nsDiscoInfo, "feature", "var", f))
 		}
 	}
+	if len(srv.Config.Load().External.Services) > 0 {
+		q.Add(xmlstream.NewElement(nsDiscoInfo, "feature", "var", nsExtDisco))
+	}
 	c := srv.Config.Load().Server.Contacts
 	x := xmlstream.NewElement(nsDataForms, "x", "type", "result").Add(
 		xmlstream.NewElement(nsDataForms, "field", "var", "FORM_TYPE", "type", "hidden").Add(

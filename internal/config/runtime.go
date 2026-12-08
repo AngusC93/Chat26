@@ -38,6 +38,25 @@ type Runtime struct {
 	MOTD         string               `json:"motd" label:"Message of the day" help:"Shown to users when they sign in. Leave empty for none." format:"multiline"`
 	Retention    RetentionConfig      `json:"retention" label:"Data retention" help:"How long stored data is kept. The message archive has its own setting."`
 	Labels       SecurityLabelsConfig `json:"security_labels" label:"Security labels" help:"Protective markings on messages (XEP-0258), and who may receive each one."`
+	External     ExternalConfig       `json:"external_services" label:"Call relays (STUN/TURN)" help:"STUN and TURN servers offered to clients for voice and video calls (XEP-0215)."`
+}
+
+// ExternalConfig lists STUN and TURN servers offered to clients (XEP-0215).
+type ExternalConfig struct {
+	Services []ExternalService `json:"services" label:"Servers" help:"Offered to signed-in users only."`
+	// CredentialTTL is how long TURN credentials work.
+	CredentialTTL Duration `json:"credential_ttl" label:"TURN credential lifetime" help:"How long the TURN username and password given to a client work."`
+}
+
+// ExternalService is one STUN or TURN server.
+type ExternalService struct {
+	Type      string `json:"type" enum:"stun,turn,turns" label:"Type"`
+	Host      string `json:"host" key:"true" label:"Host" help:"Host name or IP address."`
+	Port      int    `json:"port" label:"Port" help:"0 for the default: 3478, or 5349 for turns."`
+	Transport string `json:"transport" enum:",udp,tcp" label:"Transport" help:"Empty offers both."`
+	// Secret is the TURN server's shared secret (TURN REST API, as coturn's
+	// use-auth-secret): credentials are derived from it and expire.
+	Secret Secret `json:"secret" label:"Shared secret" help:"The TURN server's shared secret (coturn: static-auth-secret). Needed for turn and turns."`
 }
 
 // SecurityLabelsConfig is the catalogue of protective markings and the
@@ -443,6 +462,31 @@ func (r *Runtime) Validate() error {
 		}
 		seenComp[c.Domain] = true
 	}
+	turnHosts := map[string]bool{}
+	for i, e := range r.External.Services {
+		switch {
+		case e.Type != "stun" && turnHosts[e.Host]:
+			add("external_services.services[%d]: TURN on %s is listed twice; use one entry per host", i, e.Host)
+		case e.Type != "stun" && e.Type != "turn" && e.Type != "turns":
+			add("external_services.services[%d].type: must be stun, turn or turns", i)
+		case !validHost(e.Host):
+			add("external_services.services[%d].host: %q is not a host name or IP address", i, e.Host)
+		case e.Port < 0 || e.Port > 65535:
+			add("external_services.services[%d].port: out of range", i)
+		case e.Transport != "" && e.Transport != "udp" && e.Transport != "tcp":
+			add("external_services.services[%d].transport: must be udp, tcp or empty", i)
+		case e.Type == "turns" && e.Transport == "udp":
+			add("external_services.services[%d]: turns runs over TCP", i)
+		case e.Type != "stun" && !e.Secret.IsSet():
+			add("external_services.services[%d].secret: TURN needs the server's shared secret", i)
+		}
+		if e.Type != "stun" {
+			turnHosts[e.Host] = true
+		}
+	}
+	if t := time.Duration(r.External.CredentialTTL); t < 0 || t > 7*24*time.Hour {
+		add("external_services.credential_ttl: between 0 (the default, 1 hour) and 7 days")
+	}
 	for i, c := range r.TLS.Certificates {
 		if c.CertFile == "" || c.KeyFile == "" {
 			add("tls.certificates[%d]: cert_file and key_file are required", i)
@@ -685,4 +729,31 @@ func validateLabels(c SecurityLabelsConfig, add func(string, ...any)) {
 	if c.DefaultClearance != "" && c.Rank(c.Default) > c.Rank(c.DefaultClearance) {
 		add("security_labels: the default marking is above the default clearance, so users without a clearance group could not send unmarked messages")
 	}
+}
+
+// validHost reports whether h is an IP address or a host name.
+func validHost(h string) bool {
+	if _, err := netip.ParseAddr(h); err == nil {
+		return true
+	}
+	return h != "" && hostPattern.MatchString(h)
+}
+
+// TTL is how long TURN credentials work: one hour unless set.
+func (e ExternalConfig) TTL() time.Duration {
+	if e.CredentialTTL <= 0 {
+		return time.Hour
+	}
+	return time.Duration(e.CredentialTTL)
+}
+
+// DefaultPort is the service's port, 3478 or 5349 for turns unless set.
+func (e ExternalService) DefaultPort() int {
+	switch {
+	case e.Port > 0:
+		return e.Port
+	case e.Type == "turns":
+		return 5349
+	}
+	return 3478
 }

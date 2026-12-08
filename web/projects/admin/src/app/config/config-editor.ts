@@ -45,6 +45,7 @@ const ICONS: Record<string, string> = {
   motd: 'campaign',
   retention: 'auto_delete',
   security_labels: 'verified_user',
+  external_services: 'call',
 };
 
 /** The runtime configuration, edited section by section and saved as a new version. */

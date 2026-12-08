@@ -172,6 +172,7 @@ func serve(ctx context.Context, boot *config.Bootstrap, pool *pgxpool.Pool, stor
 	authn := &auth.LDAP{Config: holder, Secrets: sealer}
 	dir := &directory.Directory{}
 	srv := c2s.New(holder, cs, authn, roster.Merged{Store: rosterStore, Shared: dir}, slog.Default())
+	srv.Sealer = sealer
 	srv.UserData, srv.Directory, srv.OfflineStore = userData, dir, offlineStore
 	srv.PEP = pepStore
 	mucStore := storage.NewMUCStore(pool)

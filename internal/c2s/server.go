@@ -59,6 +59,8 @@ type Metrics struct {
 // Server accepts client connections.
 type Server struct {
 	Config *config.Holder
+	// Sealer opens secrets in the runtime configuration (TURN shared secrets).
+	Sealer *config.Sealer
 	Certs  *certs.Store
 	Auth   auth.Authenticator
 	Roster roster.Store

@@ -166,6 +166,8 @@ func (srv *Server) Server(st *stanza.Stanza) {
 		srv.Router.DeliverTo(st.From, stanza.IQResult(st, st.To, nil))
 	case child.Space == seclabel.NSCatalog && child.Local == "catalog" && st.Type == "get" && srv.labels().Enabled():
 		srv.Router.DeliverTo(st.From, stanza.IQResult(st, st.To, srv.labels().Catalog(st.From.Bare(), child.Attr("to"))))
+	case child.Space == nsExtDisco && st.Type == "get":
+		srv.extDisco(st, child)
 	case child.Space == relay.NS && srv.Relay != nil:
 		srv.relayTicket(st, child)
 	default:
