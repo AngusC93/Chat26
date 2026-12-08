@@ -18,12 +18,20 @@ Include what you can of:
 
 ## What to expect
 
-- Acknowledgement within **5 business days** (Australian Eastern time).
-- An assessment and a planned fix date within **10 business days**.
-- Updates at least every two weeks until it's fixed.
-- Coordinated disclosure: we aim to fix within **90 days** of your report and
-  then notify supported customers. Please don't disclose publicly before then
-  unless we agree otherwise. We credit you if you want to be.
+**Customers with an active support contract** get the response times in
+their contract. Unless it says otherwise:
+
+- acknowledgement within **5 business days** (Australian Eastern time)
+- an assessment and a planned fix date within **10 business days**
+- updates at least every two weeks until it's fixed
+- the fix and an advisory once it's released
+
+**Everyone else:** we read every report, but we don't commit to replying,
+assessing, fixing or publishing anything. Any fix goes only to customers with
+an active support contract.
+
+Please don't disclose a report publicly for **90 days**, so supported
+customers can be fixed first. We credit you if you want to be.
 
 ## Scope
 
