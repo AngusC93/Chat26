@@ -37,7 +37,7 @@ type Theme = 'system' | 'light' | 'dark';
     @if (session.me(); as me) {
       <div class="layout">
         <nav class="rail" aria-label="Main">
-          <a class="brand" routerLink="/" aria-label="xmppd admin, dashboard">
+          <a class="brand" routerLink="/" aria-label="Chat26 admin, dashboard">
             <img src="favicon.svg" alt="" width="32" height="32" />
           </a>
           @for (item of nav; track item.path) {
@@ -62,7 +62,7 @@ type Theme = 'system' | 'light' | 'dark';
         <div class="main">
           <header class="top">
             <div class="title">
-              <span class="product">xmppd</span>
+              <span class="product">Chat26</span>
               @if (stats.health(); as h) {
                 <a routerLink="/" class="health" [matTooltip]="healthSummary()"
                   ><ds-status [status]="h.status"

@@ -1,6 +1,6 @@
-# xmppd user guide
+# Chat26 user guide
 
-This guide is for people who run xmppd. It covers the admin console, the settings for the web chat client, signing in
+This guide is for people who run Chat26. It covers the admin console, the settings for the web chat client, signing in
 with single sign-on, and the relay to other servers. The browser chat client itself is still being built; this guide
 will grow when it ships.
 

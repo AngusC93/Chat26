@@ -1,6 +1,6 @@
 /**
  * Profiles and avatars: vCard (XEP-0054), avatars in PEP (XEP-0084), and
- * the vCard photo hash in presence (XEP-0153), which xmppd keeps in step
+ * the vCard photo hash in presence (XEP-0153), which Chat26 keeps in step
  * with PEP (XEP-0398). Avatars are fetched by hash and cached, so each
  * picture is loaded once.
  */

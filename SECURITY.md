@@ -1,6 +1,6 @@
 # Security policy
 
-xmppd is designed for sensitive and classified government information, so we take reports
+Chat26 is designed for sensitive and classified government information, so we take reports
 seriously and welcome them.
 
 ## Reporting a vulnerability

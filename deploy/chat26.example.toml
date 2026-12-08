@@ -1,4 +1,4 @@
-# xmppd bootstrap configuration.
+# Chat26 bootstrap configuration.
 #
 # Only what is needed to start and to let admins sign in lives here.
 # Everything else is runtime configuration, managed through the admin API/UI
@@ -6,20 +6,20 @@
 
 [database]
 # Prefer dsn_file (mode 0600) so credentials stay out of this file. Off this
-# host use sslmode=verify-full: xmppd then holds the connection to TLS 1.3.
+# host use sslmode=verify-full: Chat26 then holds the connection to TLS 1.3.
 dsn = "postgres://xmppd:xmppd-dev-only@127.0.0.1:55432/xmppd?sslmode=disable"
-# dsn_file = "/etc/xmppd/db.dsn"
+# dsn_file = "/etc/chat26/db.dsn"
 max_conns = 16
 
 [admin]
 listen = "127.0.0.1:8443"
-# tls_cert_file = "/etc/xmppd/admin.crt"
-# tls_key_file  = "/etc/xmppd/admin.key"
+# tls_cert_file = "/etc/chat26/admin.crt"
+# tls_key_file  = "/etc/chat26/admin.key"
 
 [admin.oidc]
 # issuer             = "https://id.example.com/realms/main"
 # client_id          = "xmppd-admin"
-# client_secret_file = "/etc/xmppd/oidc-client-secret"
+# client_secret_file = "/etc/chat26/oidc-client-secret"
 # redirect_url       = "https://admin.chat.example.com/auth/callback"
 # role_claim         = "groups"
 # Require MFA: one of these acr values, all of these amr values in the ID token.
@@ -34,14 +34,14 @@ listen = "127.0.0.1:8443"
 
 [secrets]
 # 32 random bytes, raw or base64, mode 0600:
-#   head -c32 /dev/urandom | base64 > /etc/xmppd/secrets.key && chmod 600 /etc/xmppd/secrets.key
-key_file = "/etc/xmppd/secrets.key"
+#   head -c32 /dev/urandom | base64 > /etc/chat26/secrets.key && chmod 600 /etc/chat26/secrets.key
+key_file = "/etc/chat26/secrets.key"
 # previous_key_file = ""  # only while rotating the key: see docs/key-rotation.md
 
 [break_glass]
-# Emergency access that bypasses the identity provider: `xmppd admin login`
-# (one-time console sign-in links), `xmppd admin versions` and
-# `xmppd admin rollback`, and the /auth/break-glass page. Off by default.
+# Emergency access that bypasses the identity provider: `chat26 admin login`
+# (one-time console sign-in links), `chat26 admin versions` and
+# `chat26 admin rollback`, and the /auth/break-glass page. Off by default.
 enabled = false
 
 [tls]
@@ -57,4 +57,4 @@ format = "json"   # json | text
 [licence]
 # The signed licence file you were issued (docs/licensing.md). Without one
 # the server runs in evaluation, for up to 10 users.
-# file = "/etc/xmppd/licence.json"
+# file = "/etc/chat26/licence.json"

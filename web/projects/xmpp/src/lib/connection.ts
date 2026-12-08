@@ -236,7 +236,7 @@ export class Connection {
         'user-agent',
         NS.sasl2,
         { id: this.o.agentId },
-        x('software', NS.sasl2, {}, this.o.software ?? 'xmppd web client'),
+        x('software', NS.sasl2, {}, this.o.software ?? 'Chat26 web client'),
       ),
       usingFast &&
         x('fast', NS.fast, {
@@ -564,7 +564,7 @@ export class Connection {
       x('identity', NS.disco, {
         category: 'client',
         type: 'web',
-        name: this.o.software ?? 'xmppd web client',
+        name: this.o.software ?? 'Chat26 web client',
       }),
     );
     for (const f of this.discoFeatures()) q.append(x('feature', NS.disco, { var: f }));

@@ -1,6 +1,6 @@
 # Embedding examples
 
-These are host pages that embed `<xmpp-chat-widget>` the way another site would: on a different origin from the XMPP server. They are for development only and are not part of the xmppd build.
+These are host pages that embed `<xmpp-chat-widget>` the way another site would: on a different origin from the XMPP server. They are for development only and are not part of the Chat26 build.
 
 | Page     | Shows                                                                                                                                                                                                                                       |
 | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -10,7 +10,7 @@ These are host pages that embed `<xmpp-chat-widget>` the way another site would:
 ## Run against the dev stack
 
 ```sh
-make dev-up dev-init ui    # dev stack, users, and the client built into xmppd
+make dev-up dev-init ui    # dev stack, users, and the client built into Chat26
 make dev-run               # in another terminal: https://localhost:5443
 
 cd web

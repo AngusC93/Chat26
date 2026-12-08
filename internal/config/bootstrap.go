@@ -20,7 +20,7 @@ import (
 	"github.com/BurntSushi/toml"
 )
 
-// Bootstrap is the on-disk startup configuration (xmppd.toml).
+// Bootstrap is the on-disk startup configuration (chat26.toml).
 type Bootstrap struct {
 	Database   DatabaseBootstrap   `toml:"database"`
 	Admin      AdminBootstrap      `toml:"admin"`
@@ -110,13 +110,13 @@ type SecretsBootstrap struct {
 	KeyFile string `toml:"key_file"`
 	// PreviousKeyFile is the key being rotated out (ISM-0507): values sealed
 	// under it still open and FAST tokens made with it still work, while
-	// everything new uses KeyFile. `xmppd secrets rotate` re-seals stored
+	// everything new uses KeyFile. `chat26 secrets rotate` re-seals stored
 	// values; remove this once it has run and tokens have expired.
 	PreviousKeyFile string `toml:"previous_key_file"`
 }
 
 // BreakGlassBootstrap controls emergency access that bypasses the identity
-// provider: the `xmppd admin` commands (one-time console sign-in links,
+// provider: the `chat26 admin` commands (one-time console sign-in links,
 // listing and rolling back config versions from the shell) and the
 // /auth/break-glass sign-in page. Off by default.
 type BreakGlassBootstrap struct {

@@ -251,7 +251,7 @@ A1-A5 were fixed on 7 December 2026:
 
 - A1: both handlers refuse unknown fields.
 - A2: only PNG, JPEG, GIF, WebP and AVIF images (and audio and video) are shown inline. SVG is an attachment (`upload.inline`, `TestInline`).
-- A3: `xmppd admin login` prints the page address and the code separately. The page asks for the code and ignores any query string.
+- A3: `chat26 admin login` prints the page address and the code separately. The page asks for the code and ignores any query string.
 - A4: 5 failed codes per address in 15 minutes, then 429 (`failLimiter`, `TestAdminBreakGlass`).
 - A5: `/metrics` needs a viewer session or the token in `[admin] metrics_token_file` (`metricsGuard`, `TestAdminStatsStream`). `/readyz` stays open: it says only ok or database unavailable, which an orchestrator's probe needs.
 

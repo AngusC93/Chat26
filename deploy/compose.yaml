@@ -78,10 +78,10 @@ services:
   # with `make dev-run` (same ports). Bootstrap file: deploy/dev/xmppd.container.toml
   # (the repo is mounted at /work, so the runtime config's relative paths resolve).
   # Runs as your user so it can read the mode-0600 dev keys: UID and GID must be set.
-  xmppd:
+  chat26:
     build:
       context: ..
-    image: xmppd:dev
+    image: chat26:dev
     profiles: [app]
     network_mode: host
     user: "${UID:-1000}:${GID:-1000}"

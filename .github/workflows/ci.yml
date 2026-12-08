@@ -203,7 +203,7 @@ jobs:
         with:
           path: .
           format: spdx-json
-          artifact-name: xmppd-source.spdx.json
+          artifact-name: chat26-source.spdx.json
 
   # DAST: the ZAP baseline scan against the server with the dev stack.
   dast:
@@ -252,9 +252,9 @@ jobs:
       - run: make dev-init ui NODE_BIN=$(dirname "$(which node)")
       - name: Start the server
         run: |
-          make dev-run > xmppd.log 2>&1 &
-          for i in $(seq 1 120); do grep -q 'admin listening' xmppd.log && exit 0; sleep 1; done
-          cat xmppd.log; exit 1
+          make dev-run > chat26.log 2>&1 &
+          for i in $(seq 1 120); do grep -q 'admin listening' chat26.log && exit 0; sleep 1; done
+          cat chat26.log; exit 1
       - run: make dast
 
   # Release: the image, pushed by digest, signed (keyless, Sigstore) with
@@ -323,7 +323,7 @@ jobs:
           image: ghcr.io/${{ github.repository }}@${{ steps.build.outputs.digest }}
           format: spdx-json
           output-file: image.spdx.json
-          artifact-name: xmppd-image.spdx.json
+          artifact-name: chat26-image.spdx.json
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - name: Sign the image and attest its SBOM
         env:

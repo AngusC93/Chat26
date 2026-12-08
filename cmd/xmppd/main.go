@@ -1,11 +1,11 @@
-// Command xmppd is a low-latency XMPP server.
+// Command xmppd (installed as chat26) is a low-latency XMPP server.
 //
-//	xmppd [-config FILE] serve                     run the server (default)
-//	xmppd [-config FILE] migrate                   apply database migrations and exit
-//	xmppd [-config FILE] init -domain DOMAIN       store a default runtime config (first run only)
-//	xmppd [-config FILE] config import -f FILE     replace the runtime config from a JSON file
-//	xmppd [-config FILE] config export [-redact]   print the active runtime config as JSON
-//	xmppd [-config FILE] audit verify              check the audit log's hash chain
+//	chat26 [-config FILE] serve                     run the server (default)
+//	chat26 [-config FILE] migrate                   apply database migrations and exit
+//	chat26 [-config FILE] init -domain DOMAIN       store a default runtime config (first run only)
+//	chat26 [-config FILE] config import -f FILE     replace the runtime config from a JSON file
+//	chat26 [-config FILE] config export [-redact]   print the active runtime config as JSON
+//	chat26 [-config FILE] audit verify              check the audit log's hash chain
 //
 // It runs in FIPS 140-3 mode (fips140=on): crypto/tls then negotiates only
 // approved versions, ciphers and curves, and the approved algorithms run in
@@ -51,9 +51,9 @@ import (
 )
 
 func main() {
-	cfgPath := flag.String("config", "/etc/xmppd/xmppd.toml", "bootstrap configuration file")
+	cfgPath := flag.String("config", "/etc/chat26/chat26.toml", "bootstrap configuration file")
 	flag.Usage = func() {
-		fmt.Fprintf(os.Stderr, "usage: xmppd [-config FILE] [serve | migrate | init -domain D | config import -f FILE | config export [-redact] |\n\tadmin login -reason TEXT [-role R] | admin versions | admin rollback -to N | audit verify | secrets rotate | data seal | licence show]\n")
+		fmt.Fprintf(os.Stderr, "usage: chat26 [-config FILE] [serve | migrate | init -domain D | config import -f FILE | config export [-redact] |\n\tadmin login -reason TEXT [-role R] | admin versions | admin rollback -to N | audit verify | secrets rotate | data seal | licence show]\n")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
@@ -130,14 +130,14 @@ func serve(ctx context.Context, boot *config.Bootstrap, pool *pgxpool.Pool, stor
 	}
 	version, rt, err := store.Active(ctx)
 	if errors.Is(err, storage.ErrNoConfig) {
-		return errors.New("no runtime configuration stored yet; run `xmppd init -domain example.com` first")
+		return errors.New("no runtime configuration stored yet; run `chat26 init -domain example.com` first")
 	}
 	if err != nil {
 		return err
 	}
 	holder, err := config.NewHolder(version, rt)
 	if err != nil {
-		return fmt.Errorf("stored config version %d is invalid: %w (roll back with `xmppd admin rollback` if [break_glass] is enabled, or restore the config_versions table)", version, err)
+		return fmt.Errorf("stored config version %d is invalid: %w (roll back with `chat26 admin rollback` if [break_glass] is enabled, or restore the config_versions table)", version, err)
 	}
 	slog.Info("configuration loaded", "version", version, "domains", rt.Server.Domains)
 

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Prints the licence and notice texts of the third-party code shipped in
-# xmppd, as their licences require (MIT, BSD, ISC and Apache-2.0 all ask
+# Chat26, as their licences require (MIT, BSD, ISC and Apache-2.0 all ask
 # for their notices to go with copies of the software).
 #
 #   scripts/notices.sh go  > notices-go.txt    # from the repository root

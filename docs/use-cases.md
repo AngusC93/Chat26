@@ -185,7 +185,7 @@ Use a separate browser profile or incognito window for each user.
 | C18 | Open Moderation after A18. | The report is listed. | GAP |
 | C19 | Send an announcement. | All online users receive it. | go |
 | C20 | Change federation settings. Fetch `/metrics`. | Changes apply. `xmppd_relay_*` metrics appear. | GAP |
-| C21 | Run `xmppd config export`, then `import`. Run break-glass `admin rollback` (enabled). | Config round-trips. Rollback works. | go |
+| C21 | Run `chat26 config export`, then `import`. Run break-glass `admin rollback` (enabled). | Config round-trips. Rollback works. | go |
 | C22 | Connect through the relay to a private, loopback or link-local address. Exceed `max_per_user`. | Refused unless a range allows it. | go |
 | C23 | Add a TURN server under Call relays (STUN/TURN). A user's app asks for services (XEP-0215). | STUN and TURN are listed; TURN credentials expire after the set lifetime. | go |
 | C24 | Stop the remote server while messages to it are unacknowledged, then start it. | Unacknowledged messages are sent once more over the new link, then bounced if it fails again. | go (acks), GAP (drop and resend) |

@@ -10,7 +10,7 @@
 
 You can get it in two ways:
 
-- **From the XMPP server.** xmppd serves the script at `/chat/widget.js`, and it updates with the server. The element connects to the server it was loaded from, unless the `server` attribute names another.
+- **From the XMPP server.** Chat26 serves the script at `/chat/widget.js`, and it updates with the server. The element connects to the server it was loaded from, unless the `server` attribute names another.
 - **From npm.** Install `@xmppd/chat-widget`, then `import '@xmppd/chat-widget'` in your bundle (`widget.esm.js`), or copy `widget.js` and load it as a classic script. Set the `server` attribute, because the script can't tell which server you mean.
 
 The bundle includes everything it needs (Lit, the XMPP library and OMEMO). The build fails if it grows past 80 KiB gzipped.
@@ -107,7 +107,7 @@ xmpp-chat-widget {
 }
 ```
 
-The element also accepts the design-system tokens of the xmppd consoles (`--ds-surface`, `--ds-text`, `--ds-border` and so on). The defaults use `light-dark()`, so each token covers both themes. Give the element a height. It fills its box and scrolls inside.
+The element also accepts the design-system tokens of the Chat26 consoles (`--ds-surface`, `--ds-text`, `--ds-border` and so on). The defaults use `light-dark()`, so each token covers both themes. Give the element a height. It fills its box and scrolls inside.
 
 ## The iframe protocol
 
@@ -128,4 +128,4 @@ The frame accepts commands only from its parent window, with the origin given in
 
 ## Examples
 
-`web/examples/` in the xmppd repository has two working host pages: a plain HTML page (inline and `?mode=isolated`) and a Vite + React app. `web/examples/README.md` explains how to run them against the dev stack.
+`web/examples/` in the Chat26 repository has two working host pages: a plain HTML page (inline and `?mode=isolated`) and a Vite + React app. `web/examples/README.md` explains how to run them against the dev stack.

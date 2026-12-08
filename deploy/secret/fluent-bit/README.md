@@ -1,6 +1,6 @@
 # Central logging with Fluent Bit and Elasticsearch
 
-xmppd writes JSON lines to stderr (UTC times). Each audit-log entry (admin
+Chat26 writes JSON lines to stderr (UTC times). Each audit-log entry (admin
 sign-ins, configuration changes and rollbacks, bans, announcements) is also
 written as a line with `"msg":"audit"` once it is committed, with its
 `audit_id` from the `audit_log` table. [fluent-bit.yaml](fluent-bit.yaml)
@@ -16,20 +16,20 @@ without limit, so an Elasticsearch outage delays them but does not lose them.
 
 ## Run Fluent Bit
 
-On the xmppd host, next to the server. The image is pinned by digest:
+On the Chat26 host, next to the server. The image is pinned by digest:
 
 ```sh
 docker run -d --name fluent-bit --restart unless-stopped --network host \
-  --env-file /etc/xmppd/fluent-bit.env \
+  --env-file /etc/chat26/fluent-bit.env \
   -e HOSTNAME="$(hostname)" \
-  -v /etc/xmppd/fluent-bit.yaml:/fluent-bit/etc/fluent-bit.yaml:ro \
-  -v /etc/xmppd/es-ca.crt:/etc/fluent-bit/es-ca.crt:ro \
+  -v /etc/chat26/fluent-bit.yaml:/fluent-bit/etc/fluent-bit.yaml:ro \
+  -v /etc/chat26/es-ca.crt:/etc/fluent-bit/es-ca.crt:ro \
   -v /var/lib/fluent-bit:/var/lib/fluent-bit \
   fluent/fluent-bit:4.2@sha256:6806769c10acf11b41d14083b3101a24433b4ca113a1ab7a6b1a1b7cad86a7e8 \
   -c /fluent-bit/etc/fluent-bit.yaml
 ```
 
-`/etc/xmppd/fluent-bit.env` (mode 0600, owned by root) holds the settings the
+`/etc/chat26/fluent-bit.env` (mode 0600, owned by root) holds the settings the
 config reads, so the password is not on a command line:
 
 ```sh
@@ -39,16 +39,16 @@ ES_USER=xmppd-shipper
 ES_PASSWORD=...
 ```
 
-## Send xmppd's logs to it
+## Send Chat26's logs to it
 
-Give the xmppd container the `fluentd` log driver (Docker and Podman both
+Give the Chat26 container the `fluentd` log driver (Docker and Podman both
 have it):
 
 ```sh
 docker run ... \
   --log-driver fluentd \
   --log-opt fluentd-address=127.0.0.1:24224 \
-  --log-opt tag=xmppd.{{.Name}} \
+  --log-opt tag=Chat26.{{.Name}} \
   --log-opt fluentd-async=true \
   xmppd:...
 ```
@@ -62,14 +62,14 @@ services:
       driver: fluentd
       options:
         fluentd-address: 127.0.0.1:24224
-        tag: xmppd.{{.Name}}
+        tag: Chat26.{{.Name}}
         fluentd-async: "true"
 ```
 
-`fluentd-async` keeps xmppd running if Fluent Bit restarts. The tag must start
+`fluentd-async` keeps Chat26 running if Fluent Bit restarts. The tag must start
 with `xmppd.`.
 
-On Kubernetes, use Fluent Bit's `tail` input on `/var/log/containers/*xmppd*.log`
+On Kubernetes, use Fluent Bit's `tail` input on `/var/log/containers/*Chat26*.log`
 with the `cri` parser instead of `forward`, and keep the rest.
 
 ## Elasticsearch side

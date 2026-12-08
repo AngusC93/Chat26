@@ -8,7 +8,7 @@ import (
 	"xmppd/internal/storage"
 )
 
-// auditCmd checks the audit log: `xmppd audit verify` recomputes its hash
+// auditCmd checks the audit log: `chat26 audit verify` recomputes its hash
 // chain and fails, naming the first bad entry, if an entry was changed or
 // removed. Read-only, so it needs no break-glass access; run it on a
 // schedule and alert on failure.
