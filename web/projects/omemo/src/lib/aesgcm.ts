@@ -47,9 +47,16 @@ export async function decryptFile(ciphertext: Bytes, link: string): Promise<Byte
   }
 }
 
-/** Fetches and decrypts a shared encrypted file. */
-export async function fetchEncryptedFile(link: string, signal?: AbortSignal): Promise<Bytes> {
-  const r = await fetch(aesgcmSource(link), { signal, credentials: 'omit' });
+/**
+ * Fetches and decrypts a shared encrypted file. resolve turns the https
+ * source into the URL to fetch (a download ticket for a marked file).
+ */
+export async function fetchEncryptedFile(
+  link: string,
+  signal?: AbortSignal,
+  resolve: (url: string) => Promise<string> = async (u) => u,
+): Promise<Bytes> {
+  const r = await fetch(await resolve(aesgcmSource(link)), { signal, credentials: 'omit' });
   if (!r.ok) throw new Error(`The file could not be fetched (${r.status}).`);
   return decryptFile(new Uint8Array(await r.arrayBuffer()), link);
 }

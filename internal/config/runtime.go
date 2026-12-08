@@ -50,6 +50,8 @@ type SecurityLabelsConfig struct {
 	ClearanceGroups  map[string]string `json:"clearance_groups" label:"Clearances by directory group" help:"Directory group name to the id of the highest marking its members may send and receive. A user in several groups gets the highest."`
 	DefaultClearance string            `json:"default_clearance" label:"Default clearance" help:"Id of the highest marking for users in none of those groups. Empty: the default marking."`
 	FederationMax    string            `json:"federation_max" label:"Highest marking for other servers" help:"Messages marked above this are not sent to, or accepted from, other servers. Empty: no marked message crosses federation."`
+	// PublicDownloads turns off download tickets for marked uploads.
+	PublicDownloads bool `json:"public_downloads" label:"Unprotected downloads" help:"Off (recommended): a marked file can only be downloaded by a signed-in user cleared for its marking, with a short-lived ticket. On: anyone with the link can download it, as other XMPP clients expect."`
 }
 
 // SecurityLabel is one protective marking.

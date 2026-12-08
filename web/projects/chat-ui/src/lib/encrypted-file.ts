@@ -10,6 +10,7 @@ import {
 } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
 import { fetchEncryptedFile } from '@xmppd/omemo';
+import { ChatService } from './chat.service';
 
 const IMAGE = /\.(png|jpe?g|gif|webp|avif)$/i;
 const TYPES: Record<string, string> = {
@@ -73,6 +74,7 @@ const TYPES: Record<string, string> = {
   `,
 })
 export class EncryptedFile {
+  private readonly chat = inject(ChatService);
   readonly link = input.required<string>();
   protected readonly url = signal<string | undefined>(undefined);
   protected readonly busy = signal(false);
@@ -102,7 +104,10 @@ export class EncryptedFile {
     this.busy.set(true);
     this.problem.set('');
     try {
-      const bytes = await fetchEncryptedFile(this.link());
+      const account = this.chat.selected()?.account;
+      const bytes = await fetchEncryptedFile(this.link(), undefined, (u) =>
+        account ? account.fileUrl(u) : Promise.resolve(u),
+      );
       const ext = this.name().split('.').pop()?.toLowerCase() ?? '';
       const blob = new Blob([bytes as BlobPart], {
         type: TYPES[ext] ?? 'application/octet-stream',

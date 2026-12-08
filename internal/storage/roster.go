@@ -2,7 +2,9 @@ package storage
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -29,9 +31,52 @@ func (s *RosterStore) Get(ctx context.Context, owner string) ([]roster.Item, err
 	}
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (roster.Item, error) {
 		var it roster.Item
-		err := r.Scan(&it.JID, &it.Name, &it.Subscription, &it.Ask, &it.Groups)
-		return it, err
+		if err := r.Scan(&it.JID, &it.Name, &it.Subscription, &it.Ask, &it.Groups); err != nil {
+			return it, err
+		}
+		return it, s.open(owner, &it)
 	})
+}
+
+// The contact's name and groups are sealed (ISM-1080): the name on its own,
+// the groups as one JSON list in a one-element array. owner and contact
+// stay in the clear: they are the keys, and presence fan-out looks rows up
+// by contact. Rows written before sealing are read as they are.
+func (s *RosterStore) seal(owner, contact, name string, groups []string) (string, []string) {
+	if s.Cipher == nil {
+		return name, groups
+	}
+	if name != "" {
+		name = string(s.Cipher.Seal([]byte(name), "roster-name", owner, contact))
+	}
+	if len(groups) > 0 {
+		j, _ := json.Marshal(groups)
+		groups = []string{string(s.Cipher.Seal(j, "roster-groups", owner, contact))}
+	}
+	return name, groups
+}
+
+func (s *RosterStore) open(owner string, it *roster.Item) error {
+	name, err := s.Cipher.open([]byte(it.Name), "roster-name", owner, it.JID)
+	if err != nil {
+		return err
+	}
+	it.Name = string(name)
+	if len(it.Groups) == 1 && strings.HasPrefix(it.Groups[0], cipherPrefix) {
+		j, err := s.Cipher.open([]byte(it.Groups[0]), "roster-groups", owner, it.JID)
+		if err != nil {
+			return err
+		}
+		var gs []string
+		if err := json.Unmarshal(j, &gs); err != nil {
+			return err
+		}
+		it.Groups = gs
+	}
+	if it.Groups == nil {
+		it.Groups = []string{}
+	}
+	return nil
 }
 
 func (s *RosterStore) SetNameGroups(ctx context.Context, owner, contact, name string, groups []string) (roster.Item, error) {
@@ -39,11 +84,13 @@ func (s *RosterStore) SetNameGroups(ctx context.Context, owner, contact, name st
 		groups = []string{}
 	}
 	it := roster.Item{JID: contact}
+	sn, sg := s.seal(owner, contact, name, groups)
 	err := s.pool.QueryRow(ctx, `
 		INSERT INTO roster_items (owner, contact, name, groups) VALUES ($1, $2, $3, $4)
 		ON CONFLICT (owner, contact) DO UPDATE SET name = EXCLUDED.name, groups = EXCLUDED.groups, updated_at = now()
-		RETURNING name, subscription, ask, groups`, owner, contact, name, groups).
-		Scan(&it.Name, &it.Subscription, &it.Ask, &it.Groups)
+		RETURNING subscription, ask`, owner, contact, sn, sg).
+		Scan(&it.Subscription, &it.Ask)
+	it.Name, it.Groups = name, groups
 	return it, err
 }
 
@@ -55,6 +102,9 @@ func (s *RosterStore) Item(ctx context.Context, owner, contact string) (roster.I
 	if errors.Is(err, pgx.ErrNoRows) {
 		return roster.Item{}, false, nil
 	}
+	if err == nil {
+		err = s.open(owner, &it)
+	}
 	return it, err == nil, err
 }
 
@@ -63,11 +113,12 @@ func (s *RosterStore) Put(ctx context.Context, owner string, it roster.Item) err
 	if groups == nil {
 		groups = []string{}
 	}
+	name, groups := s.seal(owner, it.JID, it.Name, groups)
 	_, err := s.pool.Exec(ctx, `
 		INSERT INTO roster_items (owner, contact, name, subscription, ask, groups) VALUES ($1, $2, $3, $4, $5, $6)
 		ON CONFLICT (owner, contact) DO UPDATE SET name = EXCLUDED.name, subscription = EXCLUDED.subscription,
 			ask = EXCLUDED.ask, groups = EXCLUDED.groups, updated_at = now()`,
-		owner, it.JID, it.Name, it.Subscription, it.Ask, groups)
+		owner, it.JID, name, it.Subscription, it.Ask, groups)
 	return err
 }
 

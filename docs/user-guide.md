@@ -62,6 +62,7 @@ message to people cleared for its marking. Set it up under **Security labels**:
 | **Clearances by directory group** | Directory group name → the highest marking its members may send and receive. Someone in several groups gets the highest. |
 | **Default clearance** | For everyone in none of those groups. Empty: the default marking. |
 | **Highest marking for other servers** | Messages above it are not sent to, or accepted from, other servers. Empty: none cross. |
+| **Unprotected downloads** | Off (recommended): a marked file can only be downloaded by a signed-in user cleared for its marking. On: anyone with the link can download it, as other XMPP clients expect. |
 
 Clearances follow the directory: when someone leaves a group, the change applies from the next directory sync.
 The **Directory** page shows each group's clearance.
@@ -75,8 +76,14 @@ The server decides the marking text and colours from the catalogue, so a client 
 one enforced. Messages stored offline or in the archive are checked again when they're delivered, so someone whose
 clearance was removed doesn't get them later.
 
-**Limits:** a file link inside a marked message works for anyone who has the link (uploads aren't marked yet).
-Other XMPP clients that don't support security labels can still send; their messages get the default marking.
+**Files** carry the marking chosen for the message that shares them. You can't share a file in a message marked
+lower than the file. Opening a marked file needs a short-lived download ticket, which the server gives only to signed-in
+users cleared for its marking, so a forwarded or copied link doesn't open for anyone else. Someone not cleared sees
+**not cleared for its marking** instead of the file.
+
+**Limits:** other XMPP clients that don't support security labels can still send; their messages and files get the
+default marking. They can't open marked files unless **Unprotected downloads** is on. Encrypted (OMEMO) messages
+carry the default marking.
 
 ### Embedding the client in other sites
 

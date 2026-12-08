@@ -12,6 +12,8 @@ import (
 	"xmppd/internal/mam"
 	"xmppd/internal/muc"
 	"xmppd/internal/pep"
+	"xmppd/internal/roster"
+	"xmppd/internal/upload"
 )
 
 // Rows written in plaintext are sealed by SealData, read back through the
@@ -40,12 +42,18 @@ func TestSealData(t *testing.T) {
 	mu := NewMUCStore(pool)
 	const room = "r@conference.example.com"
 	mu.Save(ctx, muc.Stored{JID: room, Config: muc.Config{Password: "secret seven"}, Subject: "secret eight", Secret: []byte("salt"), Created: time.Now()})
+	rs.Put(ctx, u, roster.Item{JID: "bob@x", Name: "secret nine", Subscription: "both", Groups: []string{"secret ten", "Team"}})
+	up := NewUploadStore(pool)
+	up.Add(ctx, upload.File{ID: "0123456789abcdef0123456789abcdef", Owner: u, Name: "secret eleven.txt", Size: 3,
+		ContentType: "text/secret", Created: time.Now()})
 
 	plaintext := func() []string {
 		var found []string
 		for _, q := range []string{`SELECT stanza FROM mam_messages`, `SELECT stanza FROM offline_messages`,
 			`SELECT convert_from(value, 'UTF8') FROM user_data`, `SELECT payload FROM pep_items`, `SELECT stanza FROM presence_pending`,
-			`SELECT config->>'password' FROM muc_rooms`, `SELECT subject FROM muc_rooms`} {
+			`SELECT config->>'password' FROM muc_rooms`, `SELECT subject FROM muc_rooms`,
+			`SELECT name FROM roster_items`, `SELECT array_to_string(groups, ',') FROM roster_items`,
+			`SELECT name FROM uploads`, `SELECT content_type FROM uploads`} {
 			var v string
 			if err := pool.QueryRow(ctx, q).Scan(&v); err != nil {
 				t.Fatal(q, err)
@@ -56,7 +64,7 @@ func TestSealData(t *testing.T) {
 		}
 		return found
 	}
-	if len(plaintext()) != 7 {
+	if len(plaintext()) != 11 {
 		t.Fatal("setup")
 	}
 	got, err := SealData(ctx, pool, co)
@@ -64,7 +72,8 @@ func TestSealData(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tb := range sealedTables {
-		if want := map[bool]int64{true: 2, false: 1}[tb.name == "muc_rooms"]; got[tb.name] != want {
+		two := tb.name == "muc_rooms" || tb.name == "roster_items" || tb.name == "uploads"
+		if want := map[bool]int64{true: 2, false: 1}[two]; got[tb.name] != want {
 			t.Fatalf("sealed %v", got)
 		}
 	}
@@ -104,7 +113,21 @@ func TestSealData(t *testing.T) {
 	if rooms, err := mu.All(ctx); err != nil || len(rooms) != 1 || rooms[0].Config.Password != "secret seven" || rooms[0].Subject != "secret eight" {
 		t.Fatalf("muc: %+v %v", rooms, err)
 	}
+	if items, err := rs.Get(ctx, u); err != nil || len(items) != 1 || items[0].Name != "secret nine" ||
+		strings.Join(items[0].Groups, ",") != "secret ten,Team" {
+		t.Fatalf("roster: %+v %v", items, err)
+	}
+	up.Cipher = cn
+	if f, ok, err := up.Get(ctx, "0123456789abcdef0123456789abcdef"); err != nil || !ok || f.Name != "secret eleven.txt" || f.ContentType != "text/secret" {
+		t.Fatalf("upload: %+v %v", f, err)
+	}
 	// New writes through the stores are sealed too.
+	rs.Put(ctx, u, roster.Item{JID: "carol@x", Name: "secret twelve", Subscription: "none", Groups: []string{"g"}})
+	var rn, rg string
+	pool.QueryRow(ctx, `SELECT name, groups[1] FROM roster_items WHERE contact = 'carol@x'`).Scan(&rn, &rg)
+	if !strings.HasPrefix(rn, cipherPrefix) || !strings.HasPrefix(rg, cipherPrefix) {
+		t.Fatalf("roster write not sealed: %q %q", rn, rg)
+	}
 	us.Put(ctx, u, "private", "ns y", []byte("<y>secret six</y>"))
 	var raw string
 	pool.QueryRow(ctx, `SELECT convert_from(value, 'UTF8') FROM user_data WHERE key = 'ns y'`).Scan(&raw)

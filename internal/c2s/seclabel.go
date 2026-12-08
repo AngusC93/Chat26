@@ -1,6 +1,8 @@
 package c2s
 
 import (
+	"context"
+
 	"xmppd/internal/jid"
 	"xmppd/internal/seclabel"
 	"xmppd/internal/stanza"
@@ -32,7 +34,33 @@ func (ss *session) labelOutgoing(st *stanza.Stanza) (*stanza.Stanza, bool) {
 		ss.srv.Log.Warn("security label refused", "user", ss.jid.Bare().String(), "marking", p.Marking(rank), "reason", "sender not cleared")
 		return nil, false
 	}
+	if rank >= 0 && ss.srv.Upload != nil {
+		// A link to a file marked higher than the message would carry the
+		// file to people cleared only for the message's marking.
+		ctx, cancel := context.WithTimeout(context.Background(), storeTimeout)
+		defer cancel()
+		for _, id := range ss.srv.Upload.FileIDs(st.Raw) {
+			f, ok, err := ss.srv.Upload.Meta.Get(ctx, id)
+			if err != nil || !ok {
+				continue
+			}
+			if fr := p.IDRank(f.Label); fr > rank {
+				m := p.Marking(fr)
+				if m == "" {
+					m = "with a marking no longer in use"
+				}
+				ss.replyText(st, stanza.PolicyViolation, "The attachment is marked "+m+": mark the message at least as high")
+				return nil, false
+			}
+		}
+	}
 	return out, true
+}
+
+// DownloadProtected reports whether downloads of a file marked label need
+// a ticket (upload.Service.Protected).
+func (srv *Server) DownloadProtected(label string) bool {
+	return label != "" && srv.labels().ProtectDownloads()
 }
 
 // labelCheck is the router's Check: the sender (unless it is this server's

@@ -15,6 +15,9 @@ type File struct {
 	Size        int64
 	ContentType string
 	Created     time.Time
+	// Label is the security label catalogue id the file was marked with;
+	// "" for none.
+	Label string
 }
 
 // MetaStore records uploads, for quotas and the content type served.

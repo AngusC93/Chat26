@@ -118,6 +118,9 @@ make fuzz              # tokenizer, JID and SASL fuzzing
 ## Licence
 
 Proprietary: © 2026 Angus Clarke, all rights reserved (see [LICENSE](LICENSE)).
+The source is published for reference only. It is not open source: you may not
+use, copy or deploy it without a licence agreement. Security reports: see
+[SECURITY.md](SECURITY.md).
 Use needs a written licence agreement and a signed licence file; see
 [docs/licensing.md](docs/licensing.md). Third-party components keep their
 own licences, collected in the image at

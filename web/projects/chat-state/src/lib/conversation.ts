@@ -13,6 +13,7 @@ import {
   parseMessage,
   queryArchive,
   LabelCatalogue,
+  labelElement,
   SecurityLabel,
 } from '@xmppd/xmpp';
 import { aesgcmLink, encryptFile } from '@xmppd/omemo';
@@ -270,6 +271,10 @@ export class Conversation {
       this.patch((x) => x.key === e.key, { delivery: 'failed', uploading: undefined });
       return;
     }
+    // The file is marked like the message that shares it.
+    const sl = this.selectedLabel();
+    const mark = sl ? labelElement(sl) : undefined;
+    this.patch((x) => x.key === e.key, { label: sl });
     await this.undecided;
     if (this.encrypt.value && this.crypto) {
       // Encrypted conversations share files encrypted: the server stores ciphertext only.
@@ -283,7 +288,7 @@ export class Conversation {
             name: file.name ?? 'file',
           },
         );
-        const link = aesgcmLink(await uploadFile(c, service, sealed), fragment);
+        const link = aesgcmLink(await uploadFile(c, service, sealed, fetch, mark), fragment);
         const id = crypto.randomUUID();
         this.patch((x) => x.key === e.key, {
           body: link,
@@ -306,8 +311,8 @@ export class Conversation {
       return;
     }
     try {
-      const url = await uploadFile(c, service, file);
-      const msg = fileMessage(this.peer, url, this.kind === 'room' ? 'groupchat' : 'chat');
+      const url = await uploadFile(c, service, file, fetch, mark);
+      const msg = fileMessage(this.peer, url, this.kind === 'room' ? 'groupchat' : 'chat', mark);
       this.patch((x) => x.key === e.key, {
         body: url,
         file: url,

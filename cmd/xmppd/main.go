@@ -203,8 +203,11 @@ func serve(ctx context.Context, boot *config.Bootstrap, pool *pgxpool.Pool, stor
 	if err := srv.MUC.Load(ctx); err != nil {
 		return fmt.Errorf("loading rooms: %w", err)
 	}
-	srv.Upload = upload.New(holder, storage.NewUploadStore(pool), uploadBaseURL(holder), slog.Default().With("component", "upload"))
+	uploadStore := storage.NewUploadStore(pool)
+	uploadStore.Cipher = dc
+	srv.Upload = upload.New(holder, uploadStore, uploadBaseURL(holder), slog.Default().With("component", "upload"))
 	srv.Upload.Keys = fileKeys
+	srv.Upload.Protected = srv.DownloadProtected
 	syncer := &directory.Syncer{Dir: dir, Source: authn, Config: holder, Log: slog.Default().With("component", "directory"),
 		OnChange: func(ch directory.Changes) {
 			for _, l := range ch.Removed {

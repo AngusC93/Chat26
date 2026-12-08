@@ -22,6 +22,7 @@ import type { Transfer } from '@xmppd/xmpp';
 import { ChatService } from './chat.service';
 import { StyledText } from './styled-text';
 import { EncryptedFile } from './encrypted-file';
+import { ServerFile } from './server-file';
 import { nameHue } from '@xmppd/xmpp';
 
 const WINDOW = 200;
@@ -31,6 +32,7 @@ const WINDOW = 200;
   imports: [
     DatePipe,
     EncryptedFile,
+    ServerFile,
     FormsModule,
     MatButtonModule,
     MatMenuModule,
@@ -194,16 +196,11 @@ const WINDOW = 200;
                 } @else if (m.file && m.file.startsWith('aesgcm://')) {
                   <xc-encrypted-file [link]="m.file" />
                 } @else if (m.file) {
-                  @if (isImage(m.file)) {
-                    <a [href]="m.file" target="_blank" rel="noopener noreferrer"
-                      ><img [src]="m.file" alt="Image" loading="lazy"
-                    /></a>
-                  } @else {
-                    <a class="file" [href]="m.file" target="_blank" rel="noopener noreferrer"
-                      ><span class="material-symbols-outlined">description</span>
-                      {{ fileName(m.file) }}</a
-                    >
-                  }
+                  <xc-server-file
+                    [url]="m.file"
+                    [image]="isImage(m.file)"
+                    [name]="fileName(m.file)"
+                  />
                 } @else if (m.encryption === 'failed') {
                   <em class="undecryptable">{{ m.body }}</em>
                 } @else if (m.me) {

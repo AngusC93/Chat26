@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -53,6 +54,10 @@ func TestHostileStreams(t *testing.T) {
 			cl := e.connect(t, e.opts("alice", "alice-pw", fmt.Sprintf("h%d", i)))
 			online(t, cl)
 			if err := cl.Send(c.send); err != nil {
+				// The server may close the stream before a large write finishes.
+				if errors.Is(err, syscall.EPIPE) || errors.Is(err, syscall.ECONNRESET) {
+					return
+				}
 				t.Fatal(err)
 			}
 			for {

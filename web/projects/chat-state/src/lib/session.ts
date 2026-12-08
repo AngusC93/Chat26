@@ -18,6 +18,8 @@ import {
   bookmarkStore,
   fetchBookmarks,
   findUploadService,
+  downloadTicket,
+  isServerFile,
   Invitation,
   invite,
   Occupant,
@@ -103,6 +105,8 @@ export class AccountSession {
   readonly invitations = new State<Invitation[]>([]);
   /** The account's file upload service; undefined when there is none (or it is switched off). */
   readonly upload = new State<UploadService | undefined>(undefined);
+  /** Download URLs with tickets, by link, until shortly before they expire. */
+  private tickets = new Map<string, { url: Promise<string>; until: number }>();
   readonly blocked = new State<string[]>([]);
   /** Whether the server lets files go straight between clients (its file-transfer switch); undefined until known. */
   readonly directAllowed = new State<boolean | undefined>(undefined);
@@ -138,6 +142,28 @@ export class AccountSession {
     public relayed = false,
     private readonly omemoStore: (account: string) => OmemoStore = () => new MemoryOmemoStore(),
   ) {}
+
+  /**
+   * The URL to download a shared file from. A marked file on this server's
+   * upload service needs a ticket, which the server gives only to users
+   * cleared for its marking: it is fetched here, and cached for four minutes.
+   * Other links are returned as they are.
+   */
+  fileUrl(link: string): Promise<string> {
+    const svc = this.upload.value;
+    const c = this.conn;
+    if (!svc?.tickets || !c || !isServerFile(link)) return Promise.resolve(link);
+    const hit = this.tickets.get(link);
+    if (hit && hit.until > Date.now()) return hit.url;
+    const url = downloadTicket(c, svc.jid, link).catch((e: unknown) => {
+      this.tickets.delete(link);
+      // Another server's file, or one this server no longer has: try the link.
+      if (/item-not-found/.test(String(e))) return link;
+      throw e;
+    });
+    this.tickets.set(link, { url, until: Date.now() + 4 * 60 * 1000 });
+    return url;
+  }
 
   get connection(): Connection | undefined {
     return this.conn;

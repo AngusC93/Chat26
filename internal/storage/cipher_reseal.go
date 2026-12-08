@@ -37,7 +37,21 @@ var sealedTables = []sealedTable{
 	{name: "muc_rooms", keys: []string{"jid"}, content: "config->>'password'", label: "muc-password",
 		set: "config = jsonb_set(config, '{password}', to_jsonb($1::text))", match: "config->>'password' = $2", skip0: true,
 		ad: func(k []string) []string { return k }},
+	{name: "roster_items", keys: []string{"owner", "contact"}, content: "name", label: "roster-name", skip0: true,
+		ad: func(k []string) []string { return k }},
+	// Groups are sealed as one JSON list in a one-element array; plaintext
+	// rows are read as their JSON list.
+	{name: "roster_items", keys: []string{"owner", "contact"}, content: rosterGroups, label: "roster-groups", skip0: true,
+		set: "groups = ARRAY[$1::text]", match: rosterGroups + " = $2",
+		ad: func(k []string) []string { return k }},
+	{name: "uploads", keys: []string{"id"}, content: "name", label: "upload-name",
+		ad: func(k []string) []string { return k }},
+	{name: "uploads", keys: []string{"id"}, content: "content_type", label: "upload-type", skip0: true,
+		ad: func(k []string) []string { return k }},
 }
+
+const rosterGroups = `(CASE WHEN cardinality(groups) = 0 THEN '' WHEN cardinality(groups) = 1 AND groups[1] LIKE '` +
+	cipherPrefix + `%' THEN groups[1] ELSE array_to_json(groups)::text END)`
 
 // SealData seals every row of the user-data tables that is not yet sealed
 // under c's current key: plaintext written before encryption, and rows

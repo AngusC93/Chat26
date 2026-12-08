@@ -25,7 +25,7 @@ func TestHandlerEncrypts(t *testing.T) {
 	s := New(h, NewMemory(), "https://example.com", slog.New(slog.NewTextHandler(io.Discard, nil)))
 	s.Keys, _ = NewFileKeys(old)
 	content := bytes.Repeat([]byte("confidential "), 10000)
-	slot, err := s.RequestSlot(context.Background(), "alice@example.com", "notes.txt", int64(len(content)), "text/plain")
+	slot, err := s.RequestSlot(context.Background(), "alice@example.com", "notes.txt", int64(len(content)), "text/plain", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +56,7 @@ func TestHandlerEncrypts(t *testing.T) {
 		t.Fatalf("range: %d %q", rec.Code, rec.Body)
 	}
 	// Too long a body is refused.
-	slot2, _ := s.RequestSlot(context.Background(), "alice@example.com", "b.txt", 5, "text/plain")
+	slot2, _ := s.RequestSlot(context.Background(), "alice@example.com", "b.txt", 5, "text/plain", "")
 	put2, _ := url.Parse(slot2.PutURL)
 	req = httptest.NewRequest("PUT", put2.RequestURI(), bytes.NewReader([]byte("123456")))
 	req.Header.Set("Content-Type", "text/plain")

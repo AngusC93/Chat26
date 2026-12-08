@@ -50,6 +50,7 @@ func sealUserData(ctx context.Context, sealer *config.Sealer, pool *pgxpool.Pool
 		return err
 	}
 	meta := storage.NewUploadStore(pool)
+	meta.Cipher = dc
 	enc, rewrapped, err := upload.SealFiles(rt.FileTransfer.StoragePath, keys, func(id string) (int64, bool) {
 		f, ok, err := meta.Get(ctx, id)
 		return f.Size, ok && err == nil

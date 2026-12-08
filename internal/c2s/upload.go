@@ -16,6 +16,11 @@ import (
 
 const uploadPrefix = "upload."
 
+// nsUploadAuth is the download ticket request for marked files: an IQ get
+// to the upload service, <download xmlns='urn:xmppd:upload:auth:0'
+// url='…'/>, answered with the same element carrying a URL with a ticket.
+const nsUploadAuth = "urn:xmppd:upload:auth:0"
+
 // uploadHost reports whether domain is the upload service of a served domain.
 func (srv *Server) uploadHost(domain string) bool {
 	base, ok := strings.CutPrefix(domain, uploadPrefix)
@@ -55,6 +60,9 @@ func (srv *Server) uploadIQ(st *stanza.Stanza) {
 			xmlstream.NewElement(nsDiscoInfo, "feature", "var", upload.NS),
 			xmlstream.NewElement(nsDiscoInfo, "feature", "var", nsDiscoInfo),
 			form)
+		if srv.labels().ProtectDownloads() {
+			q.Add(xmlstream.NewElement(nsDiscoInfo, "feature", "var", nsUploadAuth))
+		}
 		srv.Router.DeliverTo(st.From, stanza.IQResult(st, st.To, q))
 	case child.Space == nsDiscoItems:
 		srv.Router.DeliverTo(st.From, stanza.IQResult(st, st.To, xmlstream.NewElement(nsDiscoItems, "query")))
@@ -68,9 +76,20 @@ func (srv *Server) uploadIQ(st *stanza.Stanza) {
 			srv.replyError(st, stanza.BadRequest)
 			return
 		}
+		// The file's marking (XEP-0258 label in the request), or the default.
+		p := srv.labels()
+		rank, err := p.ElementRank(child)
+		if err != nil {
+			srv.replyErrorText(st, stanza.BadRequest, "Security label refused: "+err.Error())
+			return
+		}
+		if !p.Cleared(st.From.Bare(), rank) {
+			srv.replyErrorText(st, stanza.NotAllowed, "You are not cleared to send "+p.Marking(rank)+" information")
+			return
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), storeTimeout)
 		defer cancel()
-		slot, err := srv.Upload.RequestSlot(ctx, st.From.Bare().String(), child.Attr("filename"), size, child.Attr("content-type"))
+		slot, err := srv.Upload.RequestSlot(ctx, st.From.Bare().String(), child.Attr("filename"), size, child.Attr("content-type"), p.ID(rank))
 		var se *upload.SlotError
 		switch {
 		case errors.As(err, &se):
@@ -89,9 +108,42 @@ func (srv *Server) uploadIQ(st *stanza.Stanza) {
 				xmlstream.NewElement(upload.NS, "get", "url", slot.GetURL))
 			srv.Router.DeliverTo(st.From, stanza.IQResult(st, st.To, res))
 		}
+	case child.Space == nsUploadAuth && child.Local == "download":
+		srv.downloadTicket(st, child)
 	default:
 		srv.replyError(st, stanza.ServiceUnavailable)
 	}
+}
+
+// downloadTicket answers a ticket request: the user must be one of this
+// server's, and cleared for the file's marking unless they uploaded it.
+func (srv *Server) downloadTicket(st *stanza.Stanza, child *xmlstream.Element) {
+	user := st.From.Bare()
+	if !srv.servesDomain(user.Domain()) || user.Local() == "" {
+		srv.replyError(st, stanza.Forbidden)
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), storeTimeout)
+	defer cancel()
+	link := child.Attr("url")
+	f, ok, err := srv.Upload.Lookup(ctx, link)
+	switch {
+	case err != nil:
+		srv.Log.Error("download ticket", "err", err)
+		srv.replyError(st, stanza.InternalServerError)
+		return
+	case !ok:
+		srv.replyError(st, stanza.ItemNotFound)
+		return
+	}
+	p := srv.labels()
+	if rank := p.IDRank(f.Label); f.Owner != user.String() && !p.Cleared(user, rank) {
+		srv.Log.Info("download ticket refused", "user", user.String(), "file", f.ID, "label", f.Label)
+		srv.replyErrorText(st, stanza.Forbidden, p.RefusalText(rank))
+		return
+	}
+	res := xmlstream.NewElement(nsUploadAuth, "download", "url", srv.Upload.Ticket(link, f.ID, user.String()))
+	srv.Router.DeliverTo(st.From, stanza.IQResult(st, st.To, res))
 }
 
 func (srv *Server) replyErrorText(st *stanza.Stanza, cond, text string) {

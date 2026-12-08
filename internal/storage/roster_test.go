@@ -2,9 +2,12 @@ package storage
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 
+	"xmppd/internal/config"
 	"xmppd/internal/roster"
 )
 
@@ -89,3 +92,11 @@ func testRosterStore(t *testing.T, s roster.Store) {
 
 func TestRosterMemory(t *testing.T)   { testRosterStore(t, roster.NewMemory()) }
 func TestRosterPostgres(t *testing.T) { testRosterStore(t, NewRosterStore(testPool(t))) }
+func TestRosterPostgresSealed(t *testing.T) {
+	k := filepath.Join(t.TempDir(), "key")
+	os.WriteFile(k, []byte("0123456789abcdef0123456789abcdef"), 0o600)
+	sl, _ := config.LoadSealer(k)
+	s := NewRosterStore(testPool(t))
+	s.Cipher, _ = NewCipher(sl)
+	testRosterStore(t, s)
+}

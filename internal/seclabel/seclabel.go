@@ -272,6 +272,45 @@ func (p *Policy) Catalog(bare jid.JID, to string) *xmlstream.Element {
 	return cat
 }
 
+// ElementRank returns the rank of the label e carries directly (an upload
+// request, say), or the default's when it has none; -1 when markings are off.
+func (p *Policy) ElementRank(e *xmlstream.Element) (int, error) {
+	c := p.cfg()
+	if !c.Enabled {
+		return -1, nil
+	}
+	return rankOf(c, e)
+}
+
+// IDRank returns the rank of catalogue id: -1 when markings are off or id
+// is empty, and len(catalogue) (above every clearance) for an id no longer
+// in the catalogue.
+func (p *Policy) IDRank(id string) int {
+	c := p.cfg()
+	if !c.Enabled || id == "" {
+		return -1
+	}
+	if r := c.Rank(id); r >= 0 {
+		return r
+	}
+	return len(c.Labels)
+}
+
+// ID returns the catalogue id of rank, or "".
+func (p *Policy) ID(rank int) string {
+	c := p.cfg()
+	if rank < 0 || rank >= len(c.Labels) {
+		return ""
+	}
+	return c.Labels[rank].ID
+}
+
+// ProtectDownloads reports whether marked uploads need a download ticket.
+func (p *Policy) ProtectDownloads() bool {
+	c := p.cfg()
+	return c.Enabled && !c.PublicDownloads
+}
+
 // rankOf returns the rank of e's own label, or the default's when it has none.
 func rankOf(c config.SecurityLabelsConfig, e *xmlstream.Element) (int, error) {
 	sl, err := find(e)

@@ -8,6 +8,8 @@ import { x, XmlElement } from './xml';
 
 export const NS_UPLOAD = 'urn:xmpp:http:upload:0';
 export const NS_OOB = 'jabber:x:oob';
+/** xmppd's download tickets for marked files (docs/security-compliance.md). */
+export const NS_UPLOAD_AUTH = 'urn:xmppd:upload:auth:0';
 const DISCO_INFO = 'http://jabber.org/protocol/disco#info';
 const DISCO_ITEMS = 'http://jabber.org/protocol/disco#items';
 
@@ -15,6 +17,8 @@ export interface UploadService {
   jid: string;
   /** Largest file the service takes, in bytes, if it says. */
   maxSize?: number;
+  /** Marked files need a download ticket (downloadTicket). */
+  tickets?: boolean;
 }
 
 /**
@@ -45,7 +49,9 @@ export async function findUploadService(c: Connection): Promise<UploadService | 
     } catch {
       continue;
     }
-    if (!q?.elements().some((f) => f.name === 'feature' && f.attr('var') === NS_UPLOAD)) continue;
+    const has = (v: string) =>
+      !!q?.elements().some((f) => f.name === 'feature' && f.attr('var') === v);
+    if (!q || !has(NS_UPLOAD)) continue;
     let maxSize: number | undefined;
     for (const form of q.elements().filter((e) => e.name === 'x' && e.ns === NS_IM.data)) {
       const fields = form.elements();
@@ -62,7 +68,7 @@ export async function findUploadService(c: Connection): Promise<UploadService | 
         ?.text();
       if (v) maxSize = Number(v);
     }
-    return { jid, maxSize };
+    return { jid, maxSize, tickets: has(NS_UPLOAD_AUTH) };
   }
   return undefined;
 }
@@ -78,17 +84,23 @@ export async function requestSlot(
   c: Connection,
   service: string,
   file: { name: string; size: number; type?: string },
+  label?: XmlElement,
 ): Promise<Slot> {
   const r = await c.iq(
     x(
       'iq',
       NS.client,
       { type: 'get', to: service },
-      x('request', NS_UPLOAD, {
-        filename: file.name,
-        size: file.size,
-        'content-type': file.type || undefined,
-      }),
+      x(
+        'request',
+        NS_UPLOAD,
+        {
+          filename: file.name,
+          size: file.size,
+          'content-type': file.type || undefined,
+        },
+        label,
+      ),
     ),
   );
   const slot = r.child('slot', NS_UPLOAD);
@@ -113,14 +125,16 @@ export async function uploadFile(
   service: UploadService,
   file: Blob & { name?: string },
   fetchFn: typeof fetch = fetch,
+  label?: XmlElement,
 ): Promise<string> {
   if (service.maxSize !== undefined && file.size > service.maxSize)
     throw new Error(`upload: file larger than ${service.maxSize} bytes`);
-  const slot = await requestSlot(c, service.jid, {
-    name: file.name || 'file',
-    size: file.size,
-    type: file.type,
-  });
+  const slot = await requestSlot(
+    c,
+    service.jid,
+    { name: file.name || 'file', size: file.size, type: file.type },
+    label,
+  );
   const r = await fetchFn(slot.put, {
     method: 'PUT',
     body: file,
@@ -135,6 +149,7 @@ export function fileMessage(
   to: string,
   url: string,
   type: 'chat' | 'groupchat' = 'chat',
+  label?: XmlElement,
 ): XmlElement {
   const id = crypto.randomUUID();
   return x(
@@ -145,5 +160,25 @@ export function fileMessage(
     x('x', NS_OOB, {}, x('url', NS_OOB, {}, url)),
     x('origin-id', 'urn:xmpp:sid:0', { id }),
     type === 'chat' && x('request', 'urn:xmpp:receipts'),
+    label,
   );
+}
+
+/** Whether url looks like a download link of an xmppd upload service. */
+export function isServerFile(url: string): boolean {
+  return /^https:\/\/[^/]+\/upload\/[0-9a-f]{32}\//.test(url);
+}
+
+/**
+ * Asks the upload service for a short-lived download URL for a marked file.
+ * The server refuses (forbidden) when this account isn't cleared for the
+ * file's marking.
+ */
+export async function downloadTicket(c: Connection, service: string, url: string): Promise<string> {
+  const r = await c.iq(
+    x('iq', NS.client, { type: 'get', to: service }, x('download', NS_UPLOAD_AUTH, { url })),
+  );
+  const u = r.child('download', NS_UPLOAD_AUTH)?.attr('url');
+  if (!u || !u.startsWith('https://')) throw new Error('upload: no download ticket');
+  return u;
 }

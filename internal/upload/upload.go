@@ -20,6 +20,8 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -43,7 +45,11 @@ type Service struct {
 	// Keys encrypts files at rest (ISM-1080); nil writes plaintext.
 	Keys *FileKeys
 
-	key []byte // signs slot URLs; per process, so slots die with a restart (they last minutes)
+	key []byte // signs slot URLs and download tickets; per process, so both die with a restart (they last minutes)
+
+	// Protected, if set, reports whether downloads of a file with this
+	// security label need a ticket (Ticket); nil: none do.
+	Protected func(label string) bool
 
 	Uploads, Downloads obs.Counter
 }
@@ -94,14 +100,80 @@ func cleanName(name string) string {
 	return name
 }
 
-func (s *Service) sign(id, name, owner, ctype string, size, exp int64) string {
+func (s *Service) sign(id, name, owner, ctype, label string, size, exp int64) string {
 	m := hmac.New(sha256.New, s.key)
-	fmt.Fprintf(m, "%s\x00%s\x00%s\x00%s\x00%d\x00%d", id, name, owner, ctype, size, exp)
+	fmt.Fprintf(m, "slot\x00%s\x00%s\x00%s\x00%s\x00%s\x00%d\x00%d", id, name, owner, ctype, label, size, exp)
 	return hex.EncodeToString(m.Sum(nil))
 }
 
+// TicketTTL is how long a download ticket lasts.
+const TicketTTL = 5 * time.Minute
+
+func (s *Service) ticketSig(id, user string, exp int64) string {
+	m := hmac.New(sha256.New, s.key)
+	fmt.Fprintf(m, "download\x00%s\x00%s\x00%d", id, user, exp)
+	return hex.EncodeToString(m.Sum(nil))
+}
+
+// Ticket returns getURL with a ticket that lets user download file id for
+// TicketTTL. The caller has checked that user may.
+func (s *Service) Ticket(getURL, id, user string) string {
+	exp := time.Now().Add(TicketTTL).Unix()
+	q := url.Values{"t": {strconv.FormatInt(exp, 10) + "." + s.ticketSig(id, user, exp)}, "u": {user}}
+	if i := strings.IndexAny(getURL, "?#"); i >= 0 {
+		getURL = getURL[:i]
+	}
+	return getURL + "?" + q.Encode()
+}
+
+func (s *Service) ticketValid(r *http.Request, id string) bool {
+	q := r.URL.Query()
+	expS, sig, ok := strings.Cut(q.Get("t"), ".")
+	exp, err := strconv.ParseInt(expS, 10, 64)
+	if !ok || err != nil || time.Now().Unix() > exp {
+		return false
+	}
+	return hmac.Equal([]byte(sig), []byte(s.ticketSig(id, q.Get("u"), exp)))
+}
+
+// fileRef matches this service's download paths: /upload/<id>/<name>.
+var fileRef = regexp.MustCompile(`https://([^/\s"'<>]+)/upload/([0-9a-f]{32})/`)
+
+// Hosts returns the host[:port]s download links of this service use.
+func (s *Service) Hosts() []string {
+	var hs []string
+	for _, b := range []string{s.BaseURL, s.Config.Load().FileTransfer.PublicURL} {
+		if u, err := url.Parse(b); err == nil && u.Host != "" {
+			hs = append(hs, u.Host)
+		}
+	}
+	return hs
+}
+
+// FileIDs returns the ids of this service's files that links in text point to.
+func (s *Service) FileIDs(text []byte) []string {
+	hosts := s.Hosts()
+	var ids []string
+	for _, m := range fileRef.FindAllSubmatch(text, -1) {
+		if slices.Contains(hosts, string(m[1])) && !slices.Contains(ids, string(m[2])) {
+			ids = append(ids, string(m[2]))
+		}
+	}
+	return ids
+}
+
+// Lookup returns the file a download link of this service points to.
+func (s *Service) Lookup(ctx context.Context, link string) (File, bool, error) {
+	ids := s.FileIDs([]byte(link))
+	if len(ids) != 1 {
+		return File{}, false, nil
+	}
+	return s.Meta.Get(ctx, ids[0])
+}
+
 // RequestSlot checks a request from owner (a bare JID) and returns a slot.
-func (s *Service) RequestSlot(ctx context.Context, owner, filename string, size int64, ctype string) (*Slot, error) {
+// label is the security label catalogue id the file is marked with ("" for none).
+func (s *Service) RequestSlot(ctx context.Context, owner, filename string, size int64, ctype, label string) (*Slot, error) {
 	ft := s.Config.Load().FileTransfer
 	if !ft.Enabled {
 		return nil, &SlotError{Condition: "not-allowed", Text: Disabled}
@@ -130,9 +202,12 @@ func (s *Service) RequestSlot(ctx context.Context, owner, filename string, size 
 	exp := time.Now().Add(time.Duration(ft.SlotTTL)).Unix()
 	path := "/upload/" + id + "/" + url.PathEscape(name)
 	q := url.Values{"u": {owner}, "s": {strconv.FormatInt(size, 10)}, "e": {strconv.FormatInt(exp, 10)},
-		"sig": {s.sign(id, name, owner, ctype, size, exp)}}
+		"sig": {s.sign(id, name, owner, ctype, label, size, exp)}}
 	if ctype != "" {
 		q.Set("t", ctype)
+	}
+	if label != "" {
+		q.Set("l", label)
 	}
 	base := s.BaseURL
 	if ft.PublicURL != "" { // hot: a changed public URL applies to new slots at once
@@ -182,10 +257,10 @@ func (s *Service) Handler() http.Handler {
 
 func (s *Service) put(w http.ResponseWriter, r *http.Request, id, name string) {
 	q := r.URL.Query()
-	owner, ctype := q.Get("u"), q.Get("t")
+	owner, ctype, label := q.Get("u"), q.Get("t"), q.Get("l")
 	size, err1 := strconv.ParseInt(q.Get("s"), 10, 64)
 	exp, err2 := strconv.ParseInt(q.Get("e"), 10, 64)
-	want := s.sign(id, name, owner, ctype, size, exp)
+	want := s.sign(id, name, owner, ctype, label, size, exp)
 	if err1 != nil || err2 != nil || !hmac.Equal([]byte(want), []byte(q.Get("sig"))) {
 		http.Error(w, "invalid upload slot", http.StatusForbidden)
 		return
@@ -255,7 +330,7 @@ func (s *Service) put(w http.ResponseWriter, r *http.Request, id, name string) {
 	if ctype == "" {
 		ctype = "application/octet-stream"
 	}
-	if err := s.Meta.Add(r.Context(), File{ID: id, Owner: owner, Name: name, Size: size, ContentType: ctype, Created: time.Now().UTC()}); err != nil {
+	if err := s.Meta.Add(r.Context(), File{ID: id, Owner: owner, Name: name, Size: size, ContentType: ctype, Created: time.Now().UTC(), Label: label}); err != nil {
 		os.RemoveAll(dir)
 		s.fail(w, err)
 		return
@@ -272,6 +347,11 @@ func (s *Service) get(w http.ResponseWriter, r *http.Request, id, name string) {
 	}
 	if !ok || f.Name != name {
 		http.NotFound(w, r)
+		return
+	}
+	if s.Protected != nil && s.Protected(f.Label) && !s.ticketValid(r, id) {
+		// A marked file: only users cleared for its marking get a ticket.
+		http.Error(w, "this file is marked; open it from a chat client signed in to this server", http.StatusForbidden)
 		return
 	}
 	var file io.ReadSeekCloser
