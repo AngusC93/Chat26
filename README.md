@@ -8,8 +8,6 @@ A low-latency XMPP server in Go, targeting [XEP-0479](https://xmpp.org/extension
 - Stanzas are forwarded without re-serialization: about 2 µs p50 and 30 µs p99 from receiving a stanza to queuing it
   (1,600 msg/s through the real binary, with configuration being changed during the run).
 
-Status: phases 1–4 of 7 are done (foundations; client connections, LDAP login, routing, roster; admin API and
-console; federation).
 See [docs/compliance.md](docs/compliance.md) for per-specification status.
 
 ## Container image

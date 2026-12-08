@@ -55,46 +55,23 @@ disabled does not affect server compliance.
 | Client state indication | XEP-0352 | ✓ | ✓ | done | While inactive, presence and chat-state-only messages are held (latest per sender, up to 500) and delivered ahead of the next stanza that matters, or on `<active/>`. Switch: `stream.csi` |
 | Third-party push | XEP-0357 | – | ✓ | done | Enable/disable with publish-options; registrations persist per account. A message with content (body, OMEMO, call proposal) for a session waiting to resume, or kept offline while no connected session holds the registration, triggers a summary notification from the bare JID with no sender or text, at most every 10 s per registration. An error from the app server disables the registration |
 
-## Beyond the suite (planned)
+## Beyond the suite
 
-- XEP-0388 SASL2 with XEP-0386 Bind2 (inline stream management, carbons, CSI) and XEP-0484 FAST: done. A
-  reconnect is TLS plus one round trip, including resumption. FAST offers HT-SHA-256-EXPR (tls-exporter) and
-  HT-SHA-256-NONE; tokens need a user-agent id, rotate past half their life (`stream.fast_token_ttl`), honour
-  `count` replay protection and `invalidate`, and never touch the directory. Only token IDs are stored; values
-  are an HMAC under a key derived from the bootstrap secrets key. Removing or disabling an account in the
-  directory revokes its tokens. Bind2 resources are `<tag>.<hash of user-agent id>`, so a reconnecting
-  client replaces its old session.
-- SCRAM-SHA-1/256/512 and their -PLUS variants (XEP-0440 advertises tls-exporter): done, only while
-  `ldap.scram_cache` is on and keys were derived at an earlier PLAIN login. Keys are dropped when the directory's
-  pwdChangedTime (or modifyTimestamp) changes, after `ldap.scram_cache_max_age`, and on removal. A client that
-  says it could bind but believes the server cannot (`y,,`) is refused. Not done: XEP-0474 SSDP.
-- XEP-0359 stanza IDs: done, on archived messages for users and rooms; forged IDs claiming this server, a user or a room are stripped. XEP-0421 occupant IDs are done: stable per room and user, and forged ones are stripped.
-- XEP-0050 ad-hoc commands with XEP-0133 announce, get-online-users-num, get-online-users-list and
-  end-user-session: done, for the accounts in `server.admins`, audited like console actions.
-- XEP-0377 spam reporting: done. Reports attached to a block (`urn:xmpp:reporting:1` and the older `:0`) are
-  stored with the reported messages copied from the reporter's archive, and handled on the console's
-  Moderation page.
-- XEP-0157 contact addresses: done, from `server.contacts`.
-- Federation (done, phase 4): XEP-0220 dialback (fallback for servers whose certificate does not verify, unless
-  `federation.require_valid_certs` lists them), XEP-0344 (a valid certificate skips the dialback callback),
-  XEP-0288 bidirectional streams (only with a verified peer), XEP-0199 ping across servers. Federation with
-  servers that only support TLS 1.2 fails by design; failures are counted per reason and shown in the console.
-- Not yet: XEP-0198 on server-to-server streams. Stanzas queued on a link that drops are bounced to their
-  senders (`remote-server-timeout`) rather than lost silently.
-- XEP-0077 in-band registration is **disabled**, because accounts come from LDAP.
-- Single sign-on for the web chat client: SASL OAUTHBEARER (RFC 7628), offered while `chat_client.sso` names an
-  OIDC provider. The token (an ID token, or a JWT access token) must be signed by that provider, unexpired, for an
-  accepted audience (`audiences`, default the client ID), and name a directory account in `username_claim`
-  (default `preferred_username`); bans apply. With SASL2 the client requests a FAST token, so reconnects never
-  return to the provider. Discovery follows XEP-0493 (0.1.1): a missing or rejected token is answered with RFC
-  7628's JSON challenge naming the provider's `openid-configuration` and scopes. Where XEP-0493 differs: clients
-  are pre-registered public clients (PKCE, no secret) listed in `/.well-known/xmpp-login.json` with a label and
-  client ID, rather than registering dynamically (RFC 7591); and `xmpp:client:normal` is not requested by
-  default, because providers that do not know it (Dex) reject it. XEP-0494 client access management is not done.
+| Feature | Spec | Status | Notes |
+|---|---|---|---|
+| SASL2, Bind2, FAST | XEP-0388, XEP-0386, XEP-0484 | done | Inline stream management, carbons and CSI; a reconnect is TLS plus one round trip, including resumption. FAST offers HT-SHA-256-EXPR (tls-exporter) and HT-SHA-256-NONE; tokens need a user-agent id, rotate past half their life (`stream.fast_token_ttl`), honour `count` and `invalidate`, and never touch the directory. Only token IDs are stored; values are an HMAC under a key derived from the bootstrap secrets key. Removing or disabling a directory account revokes its tokens. Bind2 resources are `<tag>.<hash of user-agent id>`, so a reconnecting client replaces its old session |
+| SCRAM and -PLUS | RFC 5802, RFC 7677, XEP-0440 | done | SHA-256 and SHA-512 (SHA-1 removed for FIPS), tls-exporter binding. Only while `ldap.scram_cache` is on, from keys derived at an earlier PLAIN login; dropped when the directory's pwdChangedTime (or modifyTimestamp) changes, after `ldap.scram_cache_max_age`, and on removal. `y,,` is refused |
+| Stanza and occupant IDs | XEP-0359, XEP-0421 | done | On archived messages for users and rooms; forged IDs claiming this server, a user or a room are stripped. Occupant IDs are stable per room and user |
+| Ad-hoc commands, admin | XEP-0050, XEP-0133 | done | Announce, get-online-users-num, get-online-users-list and end-user-session, for `server.admins`, audited like console actions |
+| Spam reporting | XEP-0377 | done | Reports on a block (`urn:xmpp:reporting:1` and `:0`) are stored with the reported messages from the reporter's archive and handled on the console's Moderation page |
+| Contact addresses | XEP-0157 | done | From `server.contacts` |
+| Federation | XEP-0220, XEP-0344, XEP-0288, XEP-0199 | done | Dialback as a fallback for peers whose certificate does not verify (unless `federation.require_valid_certs` lists them); a valid certificate skips the callback; bidirectional streams only with a verified peer. TLS 1.2-only servers fail by design, counted per reason in the console. Stanzas on a link that drops are bounced (`remote-server-timeout`) |
+| In-band registration | XEP-0077 | disabled | Accounts come from LDAP |
+| Single sign-on | RFC 7628, XEP-0493 | done | SASL OAUTHBEARER while `chat_client.sso` names an OIDC provider. The token must be signed by it, unexpired, for an accepted audience (`audiences`, default the client ID), and name a directory account in `username_claim` (default `preferred_username`); bans apply. With SASL2 the client gets a FAST token, so reconnects never return to the provider. A missing or rejected token gets RFC 7628's JSON challenge. Differences from XEP-0493 (0.1.1): clients are pre-registered public clients (PKCE) listed in `/.well-known/xmpp-login.json`, not registered dynamically, and `xmpp:client:normal` is not requested by default (Dex rejects it) |
 
-## Web chat client (`/chat/`, phases C1–C6)
+## Web chat client (`/chat/`)
 
-Target: XEP-0479 (2023) Core + IM + Web + Mobile, **Advanced Client**. Server support for it (phase C1): the client
+Target: XEP-0479 (2023) Core + IM + Web + Mobile, **Advanced Client**. Server support for it: the client
 is served at `/chat/` while `chat_client.enabled` is on, with a CSP whose `frame-ancestors` follow
 `web.frame_ancestors` live; `/.well-known/xmpp-login.json` lists the sign-in methods (single sign-on and/or the
 password, `chat_client.sso_only`) for clients on any origin; HTTP upload allows any origin (slot URLs are signed
@@ -122,13 +99,17 @@ cannot reach one directly, the optional relay carries the session (see [relay.md
 | Jingle file transfer | XEP-0234 + XEP-0261 | – | ✓ | done | Send to a contact's device or accept offers, over in-band bytestreams with a SHA-256 check (XEP-0300); offers only from contacts, up to 100 MB. When the server's file-transfer switch is off the client reports "disabled by the administrator" |
 | Client state indication | XEP-0352 | ✓ | ✓ | done | Follows page visibility (`visibilitychange`), on every account |
 | Push | XEP-0357 | – | ✓ | n/a | Only for platforms without background connections; a browser tab keeps its connection |
+| OMEMO | XEP-0384 v0.3 | – | – | wip | Built; release waits for the checks under Outstanding. See OMEMO below |
+| Multiple accounts | – | – | – | done | Accounts on any server, directly or through the relay ([relay.md](relay.md)) |
+| Message styling, colours | XEP-0393, XEP-0392 | – | – | done | Markup kept visible; XEP-0392 hue rendered in OKLCH for contrast on both themes |
+| Embeddable widget | – | – | – | done | `<xmpp-chat-widget>` (`web/projects/widget`): one conversation with sign-in (password or single sign-on popup) and OMEMO, served at `/chat/widget.js`, under 80 KiB gzipped. Inline mode needs the origin in `web.allowed_origins`; isolated mode frames `/chat/widget` (origin in `web.frame_ancestors`) and bridges over `postMessage`, checked by origin and window. Demo hosts in `web/examples`. `make packages` packs the libraries into `web/dist/packages` (private) |
+| Sign-out and device hygiene | XEP-0484 | – | – | done | Sign-out revokes the FAST token and leaves the OMEMO device list. When the server ends the session (`not-authorized`, `credentials-expired`, `account-disabled`, a ban or directory removal) the client stops retrying and says why |
+| Accessibility | WCAG 2.1 AA | – | – | done | No axe-core violations on sign-in, the conversation, the keys and add-account dialogs, or the widget, in both themes. Works by keyboard alone; new messages are announced |
+| End-to-end tests | – | – | – | done | `make e2e-chat` (Playwright, Chromium): encrypted chat with receipts, single sign-on then FAST, the file-transfer switch, a Prosody account through the relay, bans in the client and both widget modes, sign-out, and the widget's embedding and origin checks |
 
-Beyond the suite, done: SASL2/Bind2/FAST and OAUTHBEARER sign-in, multiple accounts on any server (directly or
-through the relay), message styling (XEP-0393, markup kept visible), consistent colours (XEP-0392 hue, rendered in
-OKLCH for contrast on both themes).
+### OMEMO
 
-**OMEMO (XEP-0384 v0.3, `eu.siacs.conversations.axolotl`): wip** (C4 built; release waits for the security
-review and the manual checks below).
+XEP-0384 v0.3 (`eu.siacs.conversations.axolotl`).
 
 - Our own implementation (`web/projects/omemo`, MIT) on `@noble/curves`/`@noble/hashes` and WebCrypto: X3DH,
   the double ratchet (at most 2000 skipped keys per message and per session, 5 receiving chains, 40 archived
@@ -161,67 +142,21 @@ Tests:
 - Interop with Syndace's python-omemo (OMEMO 0.3 backend) in a container (`make omemo-interop`), with sessions
   started from either side.
 
-OMEMO still to do: manual checks with Conversations, Gajim and Dino (send and receive both ways, files, history), and the
-security review. OMEMO 2 (`urn:xmpp:omemo:2`) is not done; the code keeps the crypto and the wire format apart for
-it.
+### Performance
 
-**Embedding (C5): done.**
+Budgets (p99, `web/e2e/chat/perf.spec.ts`; overridable with `PERF_<NAME>_P99_MS`), measured on the
+dev stack (WSL2, Chromium):
 
-- `<xmpp-chat-widget>` (`web/projects/widget`, Lit, built with esbuild) is one conversation with sign-in
-  (password or single sign-on in a popup), OMEMO and its trust prompts. xmppd serves it at `/chat/widget.js`
-  and it is packed as `@xmppd/chat-widget`. The build fails above 80 KiB gzipped (57 KiB now).
-- Inline mode runs in the host page (the origin must be in `web.allowed_origins`). Isolated mode frames
-  `/chat/widget` (the origin must be in `web.frame_ancestors`) and bridges attributes, methods and events over
-  `postMessage`, checked by origin and window on both sides. `/chat/widget` sends `Cross-Origin-Opener-Policy:
-  unsafe-none`, so the single sign-on popup keeps its opener, the iframe.
-- `make packages` builds and packs `@xmppd/chat` (Angular components, partial compilation), `@xmppd/chat-state`,
-  `@xmppd/xmpp`, `@xmppd/omemo`, `@xmppd/design-system` and the widget into `web/dist/packages`. All are private
-  until a licence is chosen.
-- Demo hosts in `web/examples` are a plain HTML page and a Vite + React app, served on another origin.
-- Checked in Chromium (Playwright) against the dev stack:
-  - inline and isolated sign-in, chat both ways, encrypted from the first message;
-  - single sign-on through Dex in a popup in both modes, then a reload signed in by FAST;
-  - an origin that isn't allowed: inline can't connect, isolated is refused by `frame-ancestors`;
-  - the React host: props, events, and switching conversations.
+| Measure | Budget | Measured p50 / p99 |
+|---|---|---|
+| Reconnect, cold (SCRAM, directory bind) | 250 ms | 20 / 25–46 ms |
+| Reconnect, FAST | 250 ms | 17 / 19–22 ms |
+| Reconnect, FAST + resume | 250 ms | 17 / 20 ms (one run 140 ms) |
+| Send-to-render, encrypted, steady state | 400 ms | 96–145 / 146–180 ms |
+| First message (OMEMO sessions set up) | 2000 ms | 242 ms with a few devices, ~530 ms with 25 |
 
-**Hardening (C6): done.**
-
-- Sign-out and device hygiene, in the shared libraries (full client and widget alike):
-  - sign-out revokes the FAST token on the server (XEP-0484 `invalidate`), and leaves the OMEMO device list
-    as above;
-  - when the server ends the session (`not-authorized`, `credentials-expired`, `account-disabled`, a ban or a
-    directory removal), the client stops retrying, goes back to sign-in and says why. A stale FAST token falls
-    back once to a stored password, if there is one.
-- End-to-end tests in Chromium against the dev stack (`make e2e-chat`, Playwright; 25 tests):
-  - two people chatting, encrypted, with receipts;
-  - single sign-on through Dex, then FAST on reload with no request to the identity provider;
-  - the file-transfer switch hiding and restoring the attach button;
-  - a second account on Prosody through the relay, and removing it;
-  - a ban ending the session, in the full client and in both widget modes;
-  - sign-out taking the device off the list;
-  - the embedding checks under C5.
-  A setup step empties the test accounts' OMEMO device lists first, since every fresh browser profile is a new
-  device.
-- Accessibility: axe-core (WCAG 2.1 A and AA rules) finds no violations on the sign-in page, the conversation,
-  the keys and add-account dialogs in both themes, or the widget in both themes. Fixed along the way: text
-  contrast in sent bubbles (3.4–3.9:1, now at least 4.5:1) and focusable scrolling message lists. The whole path
-  from sign-in to a sent message works by keyboard alone, and new messages are announced (a live region).
-- Performance budgets (p99, `web/e2e/chat/perf.spec.ts`; overridable with `PERF_<NAME>_P99_MS`), measured on the
-  dev stack (WSL2, Chromium):
-
-  | Measure | Budget | Measured p50 / p99 |
-  |---|---|---|
-  | Reconnect, cold (SCRAM, directory bind) | 250 ms | 20 / 25–46 ms |
-  | Reconnect, FAST | 250 ms | 17 / 19–22 ms |
-  | Reconnect, FAST + resume | 250 ms | 17 / 20 ms (one run 140 ms) |
-  | Send-to-render, encrypted, steady state | 400 ms | 96–145 / 146–180 ms |
-  | First message (OMEMO sessions set up) | 2000 ms | 242 ms with a few devices, ~530 ms with 25 |
-
-  Reconnects are timed with the client's own `Connection` in the page, the browser variant of
-  `xmpp-load -mode reconnect`. Send-to-render runs from Enter in one browser to the text painted in the other.
-- Server fix found by these tests: offline delivery keeps pace with the client. A backlog larger than the
-  outbound queue used to overflow it, so the session was closed as a slow client and the backlog stored again,
-  on every login.
+Reconnects are timed with the client's own `Connection` in the page, the browser variant of
+`xmpp-load -mode reconnect`. Send-to-render runs from Enter in one browser to the text painted in the other.
 
 ## Operations (not part of the suite)
 
@@ -239,3 +174,12 @@ it.
   the database directly, with the service's own credentials, and everything is audited with the local user.
 - Load: `xmpp-load` checks steady traffic for loss, duplication and reordering, and with `-mode reconnect`
   times cold, FAST and FAST-plus-resume logins.
+
+## Outstanding
+
+- OMEMO: manual checks with Conversations, Gajim and Dino (send and receive both ways, files, history), and the security review. OMEMO 2 (`urn:xmpp:omemo:2`); the code keeps the crypto and the wire format apart for it.
+- Web client Core row: still marked `wip`.
+- XEP-0198 on server-to-server streams.
+- XEP-0474 SSDP.
+- XEP-0494 client access management.
+- XEP-0215 STUN/TURN discovery (A/V Calling, out of scope).
