@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Chat26: secure messaging for Australian government</title>
-<meta name="description" content="Chat26 is a self-hosted XMPP messaging server, with web chat and an admin console, built for sensitive and classified Australian government information.">
+<title>Chat26: secure messaging, in development</title>
+<meta name="description" content="Chat26 is a self-hosted XMPP messaging server, with web chat and an admin console, designed against the Australian ISM and PSPF. In development: pilot partners wanted.">
 <style>
   /* Follows the Chat26 style guide (web/projects/design-system/README.md):
      8px spacing scale, slate neutrals, one azure accent, semibold headings. */
@@ -105,6 +105,11 @@
   .plans .featured { border: 2px solid var(--accent); padding: calc(var(--s6) - 1px); }
   .plans .featured .tag { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
 
+  .grid.two { grid-template-columns: repeat(2, 1fr); max-width: 800px; }
+  .checks { margin: var(--s4) 0 0; padding: 0; list-style: none; }
+  .checks li { padding-left: 28px; margin-bottom: var(--s3); position: relative; }
+  .checks li::before { content: ""; position: absolute; left: 0; top: 4px; width: 18px; height: 18px; border-radius: 50%; background: var(--accent-tint) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 8.5l2.5 2.5L12 5.5' fill='none' stroke='%230b5cad' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/12px no-repeat; }
+
   /* FAQ */
   .faq details { max-width: 800px; }
   details { border-bottom: 1px solid var(--line); }
@@ -140,7 +145,7 @@
   }
   @media (max-width: 600px) {
     .wrap { padding: 0 var(--s4); }
-    .grid { grid-template-columns: 1fr; }
+    .grid, .grid.two { grid-template-columns: 1fr; }
     .card { padding: var(--s5); }
     .plans .featured { padding: calc(var(--s5) - 1px); }
     .sec .card { flex-direction: column; gap: var(--s4); }
@@ -159,7 +164,8 @@
     <ul>
       <li><a href="#features">Features</a></li>
       <li><a href="#security">Security</a></li>
-      <li><a href="#plans">Plans</a></li>
+      <li><a href="#status">Status</a></li>
+      <li><a href="#pilot">Pilot</a></li>
       <li><a href="#faq">FAQ</a></li>
     </ul>
     <a class="btn primary small" href="#contact">Contact</a>
@@ -170,14 +176,14 @@
   <div class="hero">
     <div class="wrap">
       <div>
-        <div class="eyebrow">Built for the ISM and PSPF</div>
+        <div class="eyebrow">In development · Pilot partners wanted</div>
         <h1>Secure messaging <span>you host yourself</span></h1>
-        <p>A messaging server with web chat and an admin console, built for sensitive and classified
-          Australian government information. It runs in your environment, signs users in from your directory,
+        <p>A messaging server with web chat and an admin console, designed against
+          the Australian Government ISM and PSPF. It runs in your environment, signs users in from your directory,
           and keeps your data on your infrastructure.</p>
         <div class="actions">
-          <a class="btn primary" href="#contact">Talk to us</a>
-          <a class="btn ghost" href="#plans">See plans</a>
+          <a class="btn primary" href="#pilot">Join the pilot</a>
+          <a class="btn ghost" href="#status">Where it's up to</a>
         </div>
       </div>
       <div class="mock" aria-hidden="true">
@@ -196,7 +202,7 @@
     <div class="row">
       <div class="stat"><b>~2 µs</b><span>median routing time per message</span></div>
       <div class="stat"><b>TLS 1.3</b><span>only, with post-quantum key exchange</span></div>
-      <div class="stat"><b>FIPS 140-3</b><span>validated cryptographic module</span></div>
+      <div class="stat"><b>FIPS mode</b><span>using Go's FIPS 140-3 validated module</span></div>
       <div class="stat"><b>0 calls home</b><span>licences checked offline</span></div>
     </div>
   </div>
@@ -204,7 +210,7 @@
   <section id="features">
     <div class="wrap">
       <p class="kicker">Features</p>
-      <h2>Everything your agency needs to talk securely</h2>
+      <h2>What it does</h2>
       <p class="lead">One server, a browser client your staff can use straight away, and the tools your administrators need.</p>
       <div class="grid">
         <div class="card"><div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/><path d="M7 7h.01M7 17h.01"/></svg></div><h3>Messaging server</h3><p>A standards-based XMPP server targeting the 2023 compliance suites (Advanced) for core, IM, mobile and web. Change its configuration live, with no restart.</p></div>
@@ -221,10 +227,10 @@
     <div class="wrap">
       <p class="kicker">Security</p>
       <h2>Designed against the ISM and PSPF</h2>
-      <p class="lead">Built for the Australian Government Information Security Manual and the Protective Security Policy Framework. The full assessment is published with the source.</p>
+      <p class="lead">Designed against the Australian Government Information Security Manual and the Protective Security Policy Framework. The self-assessment is published with the source; it has not yet been independently assessed.</p>
       <div class="sec">
         <div class="card"><div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h10l6 6-8 10-8-8z"/><circle cx="9" cy="9" r="1.5"/></svg></div><div><h3>Security classifications</h3><p>Messages and files carry protective markings. Users only see and send what their clearance allows, and a file can't be shared in a message marked lower than the file.</p><div class="marks"><span class="mark o">OFFICIAL</span><span class="mark p">PROTECTED</span><span class="mark s">SECRET</span></div></div></div>
-        <div class="card"><div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></div><div><h3>Cryptography</h3><p>TLS 1.3 only, with hybrid post-quantum key exchange. Built on a FIPS 140-3 validated module, running in FIPS mode.</p></div></div>
+        <div class="card"><div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></div><div><h3>Cryptography</h3><p>TLS 1.3 only, with hybrid post-quantum key exchange. Runs in FIPS mode on Go's FIPS 140-3 validated cryptographic module.</p></div></div>
         <div class="card"><div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg></div><div><h3>Data at rest</h3><p>Messages, files, contact lists and other user data are encrypted by the application (AES-256-GCM), with key rotation.</p></div></div>
         <div class="card"><div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l8 3v6c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg></div><div><h3>Accounts and sessions</h3><p>MFA enforcement, account lockout, idle sign-out, a sign-in banner and configurable token lifetimes.</p></div></div>
         <div class="card"><div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 3h9l4 4v14H6z"/><path d="M9 11h7M9 15h7M9 7h3"/></svg></div><div><h3>Logging</h3><p>Failed sign-ins and admin changes are logged in UTC. The audit log is append-only and hash-chained, ready to forward to your SIEM.</p></div></div>
@@ -233,41 +239,67 @@
     </div>
   </section>
 
-  <section id="plans" class="plans">
+  <section id="status">
     <div class="wrap">
-      <p class="kicker">Plans</p>
-      <h2>Simple, per-user licensing</h2>
-      <p class="lead">Licensed per user, per year. Prices are in AUD and quoted to suit your organisation's size and needs.</p>
+      <p class="kicker">Status</p>
+      <h2>Where it's up to</h2>
+      <p class="lead">Chat26 is feature-complete and tested on every change, but it has not yet been independently assessed or run in production. Until it has, it is offered for evaluation and pilots at OFFICIAL, not for classified information.</p>
       <div class="grid">
         <div class="card">
-          <span class="tag">Try it</span>
-          <h3>Evaluation</h3>
+          <span class="tag">Done</span>
+          <h3>Built and tested</h3>
+          <ul class="checks">
+            <li>Unit, integration and browser tests on every change</li>
+            <li>Interoperability with other XMPP servers and OMEMO clients</li>
+            <li>Code, dependency and secret scanning, and dynamic testing</li>
+            <li>Self-assessment against the ISM, PSPF and OWASP ASVS</li>
+          </ul>
+        </div>
+        <div class="card">
+          <span class="tag">Next</span>
+          <h3>Pilot</h3>
+          <ul class="checks">
+            <li>A pilot at OFFICIAL with an early partner</li>
+            <li>Load testing at agency scale, with published results</li>
+          </ul>
+        </div>
+        <div class="card">
+          <span class="tag">Then</span>
+          <h3>Independent assessment</h3>
+          <ul class="checks">
+            <li>A third-party penetration test</li>
+            <li>An IRAP assessment</li>
+            <li>Licences for production use once assessed</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="pilot" class="plans">
+    <div class="wrap">
+      <p class="kicker">Pilot</p>
+      <h2>Try it now</h2>
+      <p class="lead">There is nothing to buy yet. You can evaluate it yourself, or help shape it as a pilot partner.</p>
+      <div class="grid two">
+        <div class="card">
+          <span class="tag">Evaluate</span>
+          <h3>Evaluation licence</h3>
           <div class="price">No charge</div>
           <ul>
             <li>The full product, for up to 10 users</li>
             <li>For trials and proofs of concept</li>
-            <li>No support or updates</li>
-          </ul>
-        </div>
-        <div class="card">
-          <span class="tag">Run it</span>
-          <h3>Licence</h3>
-          <div class="price">Contact us</div>
-          <ul>
-            <li>An annual licence for your number of users</li>
-            <li>A signed licence file, checked offline: nothing is sent to us</li>
-            <li>30 days' grace if you outgrow it or it expires</li>
+            <li>Not for classified or production use</li>
           </ul>
         </div>
         <div class="card featured">
-          <span class="tag">Recommended</span>
-          <h3>Licence + support</h3>
-          <div class="price">Contact us</div>
+          <span class="tag">Wanted</span>
+          <h3>Pilot partner</h3>
+          <div class="price">Get in touch</div>
           <ul>
-            <li>Everything in Licence</li>
-            <li>Security fixes and advisories</li>
-            <li>Updates and new releases</li>
-            <li>Help with deployment and upgrades</li>
+            <li>A pilot at OFFICIAL, sized to your team</li>
+            <li>Direct help with deployment and integration</li>
+            <li>Your feedback shapes the roadmap and the assessments</li>
           </ul>
         </div>
       </div>
@@ -278,6 +310,7 @@
     <div class="wrap faq">
       <p class="kicker">FAQ</p>
       <h2>Questions</h2>
+      <details><summary>Can we use it for classified information?</summary><p>Not yet. It is designed for it, but it needs an independent penetration test and an IRAP assessment first. Until then it is for evaluation and OFFICIAL pilots.</p></details>
       <details><summary>Where does it run?</summary><p>On your infrastructure: on premises or in your cloud tenancy. It ships as a small container image and needs PostgreSQL, an LDAP directory and, for single sign-on, an OpenID Connect provider.</p></details>
       <details><summary>Does it contact you?</summary><p>No. Licences are checked offline, and the server sends nothing to us.</p></details>
       <details><summary>Is it open source?</summary><p>No. The source is published so you can review it, but using it needs a licence agreement. Third-party components keep their own licences.</p></details>
@@ -288,8 +321,8 @@
 
   <div class="wrap" id="contact">
     <div class="cta">
-      <h2>Ready to see it in action?</h2>
-      <p>Get in touch through GitHub for pricing, a licence or a demonstration.</p>
+      <h2>Interested in a pilot?</h2>
+      <p>Get in touch through GitHub to evaluate it, join the pilot or see a demonstration.</p>
       <div class="actions">
         <a class="btn primary" href="https://github.com/AngusC93">Contact on GitHub</a>
         <a class="btn ghost" href="https://github.com/AngusC93/Chat26">View the source</a>
