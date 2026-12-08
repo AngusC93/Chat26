@@ -127,8 +127,6 @@ export class Connection {
   private unacked: XmlElement[] = [];
   private outbound = 0; // stanzas sent since SM was enabled
   private acked = 0;
-  /** Where the stream is open: o.url, or where the server redirected us. */
-  private url: string;
   private closeReason?: Error;
   private csiOffered = false;
   /** Whether the server offered client state indication (XEP-0352). */
@@ -140,9 +138,7 @@ export class Connection {
   private active = true;
   private resumedH?: number;
 
-  constructor(private readonly o: ConnectionOptions) {
-    this.url = o.url;
-  }
+  constructor(private readonly o: ConnectionOptions) {}
 
   /** Adds a listener; the returned function removes it. */
   on(ev: 'stanza', h: Handler<XmlElement>): () => void;
@@ -170,30 +166,12 @@ export class Connection {
 
   /** Connects, authenticates and binds (or resumes). */
   async connect(): Promise<void> {
-    // A server may send us elsewhere (RFC 7395 §3.6.1): follow it twice at most.
-    for (let hops = 0; ; hops++) {
-      try {
-        return await this.connectOnce();
-      } catch (e) {
-        if (!(e instanceof Redirect) || hops >= 2) throw e;
-        if (this.ws) {
-          this.ws.onclose = this.ws.onmessage = null;
-          this.ws.close();
-        }
-        this.status = 'connecting';
-        this.closeReason = undefined;
-        this.url = e.url;
-      }
-    }
-  }
-
-  private async connectOnce(): Promise<void> {
     const WS = this.o.WebSocket ?? globalThis.WebSocket;
-    const ws = new WS(this.url, 'xmpp');
+    const ws = new WS(this.o.url, 'xmpp');
     this.ws = ws;
     await new Promise<void>((resolve, reject) => {
       ws.onopen = () => resolve();
-      ws.onerror = () => reject(new Error(`cannot connect to ${this.url}`));
+      ws.onerror = () => reject(new Error(`cannot connect to ${this.o.url}`));
     });
     ws.onmessage = (ev) => this.receive(String(ev.data));
     ws.onclose = () => this.closed(new Error('connection closed'));
@@ -222,9 +200,12 @@ export class Connection {
     this.ws!.send(x('open', NS.framing, { to: this.o.domain, version: '1.0' }).toString());
     const open = await this.next((e) => e.ns === NS.framing);
     if (open.name !== 'open') {
-      const to = this.redirectTarget(open.attr('see-other-uri'));
-      if (to) throw new Redirect(to);
-      throw new Error('server closed the stream');
+      // A redirect (RFC 7395 §3.6.1) is not followed: the client only
+      // connects to the address it was configured with.
+      const to = open.attr('see-other-uri');
+      throw new Error(
+        to ? `the server asks to connect to ${to} instead` : 'server closed the stream',
+      );
     }
     return this.next((e) => e.name === 'features' && e.ns === NS.stream);
   }
@@ -480,14 +461,8 @@ export class Connection {
     }
     if (el.name === 'error' && el.ns === NS.stream) {
       const cond = el.elements()[0];
-      if (cond?.name === 'see-other-host') {
-        const to = this.redirectTarget(this.hostUrl(cond.text()));
-        if (to && this.waiting.length && this.status !== 'online') {
-          this.waiting.splice(0).forEach((x) => x.reject(new Redirect(to)));
-          return;
-        }
-      }
-      this.closed(new Error(`stream error: ${cond?.name ?? 'unknown'}`));
+      const where = cond?.name === 'see-other-host' ? ` (${cond.text()})` : '';
+      this.closed(new Error(`stream error: ${cond?.name ?? 'unknown'}${where}`));
       return;
     }
     if (el.name === 'close' && el.ns === NS.framing && this.status === 'online') {
@@ -657,31 +632,6 @@ export class Connection {
     return f.local === t.local && f.domain === t.domain && f.resource === t.resource;
   }
 
-  /** A redirect we will follow: wss, to the same domain or one under it. */
-  private redirectTarget(uri: string | undefined): string | undefined {
-    if (!uri || this.o.relayTicket) return undefined;
-    let u: URL;
-    try {
-      u = new URL(uri);
-    } catch {
-      return undefined;
-    }
-    const d = this.o.domain.toLowerCase();
-    const h = u.hostname.toLowerCase();
-    if (u.protocol !== 'wss:' || (h !== d && !h.endsWith('.' + d))) return undefined;
-    return u.toString();
-  }
-
-  /** see-other-host gives a host[:port]; keep our path. */
-  private hostUrl(host: string): string | undefined {
-    if (!host) return undefined;
-    try {
-      return new URL(new URL(this.url).pathname, `wss://${host}`).toString();
-    } catch {
-      return undefined;
-    }
-  }
-
   private closed(err: Error): void {
     if (this.status === 'closed') return;
     this.closeReason = err;
@@ -749,11 +699,4 @@ function concat(a: Uint8Array, b: Uint8Array): Uint8Array {
   out.set(a);
   out.set(b, a.length);
   return out;
-}
-
-/** The server sent us to another address (RFC 7395 §3.6.1). */
-class Redirect extends Error {
-  constructor(readonly url: string) {
-    super(`redirected to ${url}`);
-  }
 }

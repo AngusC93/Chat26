@@ -27,7 +27,6 @@ interface Internals {
   ws: unknown;
   jid: unknown;
   receive(data: string): void;
-  redirectTarget(uri: string | undefined): string | undefined;
 }
 
 function idOf(sent: string[]): string {
@@ -96,17 +95,5 @@ describe('stream end', () => {
     peer.receive(`<close xmlns='${NS.framing}'/>`);
     expect(parseXml(sent.at(-1)!).name).toBe('close');
     expect(c.status).toBe('closed');
-  });
-
-  it('follows redirects only to wss on our own domain', () => {
-    const { peer } = online();
-    expect(peer.redirectTarget('wss://chat2.example.com/xmpp')).toBe(
-      'wss://chat2.example.com/xmpp',
-    );
-    expect(peer.redirectTarget('wss://example.com:5443/xmpp')).toBe('wss://example.com:5443/xmpp');
-    expect(peer.redirectTarget('ws://chat2.example.com/xmpp')).toBeUndefined();
-    expect(peer.redirectTarget('wss://evil.example/xmpp')).toBeUndefined();
-    expect(peer.redirectTarget('wss://notexample.com/xmpp')).toBeUndefined();
-    expect(peer.redirectTarget('nonsense')).toBeUndefined();
   });
 });
