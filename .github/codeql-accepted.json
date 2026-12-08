@@ -1,0 +1,42 @@
+[
+  {
+    "rule": "go/disabled-certificate-check",
+    "path": "internal/s2s/out.go",
+    "reason": "Server-to-server TLS verifies the peer certificate after the handshake (certValidFor) per domain and policy, so dialback can be allowed for peers whose certificate does not verify."
+  },
+  {
+    "rule": "go/clear-text-logging",
+    "path": "internal/c2s/directory.go",
+    "reason": "Logs the account JID whose directory password changed, never the password."
+  },
+  {
+    "rule": "go/path-injection",
+    "path": "internal/auth/ldap.go",
+    "reason": "ldap.ca_file comes from the operator's configuration, not from users."
+  },
+  {
+    "rule": "go/path-injection",
+    "path": "internal/upload/upload.go",
+    "reason": "The file id is checked to be exactly 32 lowercase hex characters before any path is built (Handler), and the PUT is HMAC-signed."
+  },
+  {
+    "rule": "go/path-injection",
+    "path": "internal/upload/crypt.go",
+    "reason": "Called only with paths built from a checked 32-hex file id (upload.go)."
+  },
+  {
+    "rule": "go/weak-sensitive-data-hashing",
+    "path": "internal/c2s/moderation.go",
+    "reason": "SHA-256 of the public message of the day, to remember which version a user has seen."
+  },
+  {
+    "rule": "go/weak-sensitive-data-hashing",
+    "path": "internal/c2s/pep.go",
+    "reason": "SHA-1 avatar id, required by XEP-0084; not a security use."
+  },
+  {
+    "rule": "go/weak-sensitive-data-hashing",
+    "path": "internal/c2s/sasl2.go",
+    "reason": "SHA-256 of the client's agent id to derive a stable resource suffix; not a password."
+  }
+]

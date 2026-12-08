@@ -501,6 +501,15 @@ func (ss *session) activate() {
 	}
 	ss.srv.Metrics.Sessions.Inc()
 	ss.log.Info("session bound")
+	// A ban added while this session was binding found it absent from the
+	// table: check again now that it is routable.
+	if b := ss.srv.Bans; b != nil {
+		if b.IP(ss.ip) != nil {
+			ss.kick("policy-violation", "banned")
+		} else if ss.srv.banned(ss.local, ss.domain) != nil {
+			ss.kick("not-authorized", "banned")
+		}
+	}
 }
 
 func bindError(id, typ, cond string) []byte {

@@ -139,7 +139,7 @@ export class Omemo {
         const identity = generateKeyPair();
         d = {
           // Device ids are 31-bit, never 0.
-          id: 1 + (crypto.getRandomValues(new Uint32Array(1))[0]! % (2 ** 31 - 2)),
+          id: 1 + randomBelow(2 ** 31 - 1),
           identity,
           signedPreKey: this.makeSignedPreKey(identity, 1),
           nextPreKeyId: 1,
@@ -434,7 +434,7 @@ export class Omemo {
         });
         return undefined;
       }
-      const pk = b.preKeys[crypto.getRandomValues(new Uint32Array(1))[0]! % b.preKeys.length]!;
+      const pk = b.preKeys[randomBelow(b.preKeys.length)]!;
       record = {
         sessions: [
           initiate(this.local, {
@@ -573,5 +573,15 @@ export class Omemo {
 
   setPreference(peer: string, on: boolean): Promise<void> {
     return this.store.set(`pref/${bare(peer)}`, on);
+  }
+}
+
+/** A uniform random integer in [0, n), 0 < n <= 2^32, without modulo bias. */
+export function randomBelow(n: number): number {
+  const limit = 2 ** 32 - (2 ** 32 % n);
+  const buf = new Uint32Array(1);
+  for (;;) {
+    const v = crypto.getRandomValues(buf)[0]!;
+    if (v < limit) return v % n;
   }
 }

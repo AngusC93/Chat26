@@ -17,7 +17,9 @@ export async function encryptFile(plain: Bytes): Promise<{ ciphertext: Bytes; fr
 
 /** The link to share for an uploaded encrypted file. */
 export function aesgcmLink(httpsUrl: string, fragment: string): string {
-  return httpsUrl.replace(/^https:\/\//, 'aesgcm://').replace(/#.*$/, '') + '#' + fragment;
+  const hash = httpsUrl.indexOf('#');
+  const base = hash < 0 ? httpsUrl : httpsUrl.slice(0, hash);
+  return base.replace(/^https:\/\//, 'aesgcm://') + '#' + fragment;
 }
 
 /** Whether a message body is (only) an encrypted-file link. */

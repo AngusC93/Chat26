@@ -119,8 +119,9 @@ export function parseXml(src: string, outer: Record<string, string> = {}): XmlEl
       raw.push([m![1]!, unescape(m![2] ?? m![3] ?? '')]);
       pos += m![0].length;
     }
-    const sc = { ...scope };
-    const attrs: Record<string, string> = {};
+    // Prototype-less, so attribute names such as __proto__ are plain keys.
+    const sc: Record<string, string> = Object.assign(Object.create(null), scope);
+    const attrs: Record<string, string> = Object.create(null);
     for (const [k, v] of raw) {
       if (k === 'xmlns') sc[''] = v;
       else if (k.startsWith('xmlns:')) sc[k.slice(6)] = v;

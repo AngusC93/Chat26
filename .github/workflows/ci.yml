@@ -146,13 +146,17 @@ jobs:
           output: sarif
       - name: Fail on high or critical findings
         run: |
-          found=$(jq -r '
+          # .github/codeql-accepted.json lists reviewed false positives by
+          # rule and file, each with its reason.
+          found=$(jq -r --slurpfile ok .github/codeql-accepted.json '
             .runs[] | (.tool.driver.rules // []) as $rules
             | (reduce (.tool.extensions // [])[].rules[]? as $r ({}; .[$r.id] = $r)) as $ext
             | .results[]
             | (.rule.id // .ruleId) as $id
             | (([$rules[] | select(.id == $id)][0] // $ext[$id] // {}).properties["security-severity"] // "0" | tonumber) as $sev
             | select($sev >= 7.0)
+            | .locations[0].physicalLocation.artifactLocation.uri as $uri
+            | select([$ok[0][] | select(.rule == $id and .path == $uri)] | length == 0)
             | "\($sev) \($id) \(.locations[0].physicalLocation.artifactLocation.uri):\(.locations[0].physicalLocation.region.startLine)"
           ' sarif/*.sarif)
           if [ -n "$found" ]; then

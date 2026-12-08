@@ -2,7 +2,7 @@
 // embed the chat the way another site would. Dev only.
 //   node examples/serve.mjs [port]    (default 5450; the dev server allows it)
 import { createServer } from 'node:https';
-import { readFile, stat } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -31,9 +31,16 @@ createServer(
     let file = normalize(join(root, ...rest));
     if (!file.startsWith(root)) return void res.writeHead(403).end();
     try {
-      if ((await stat(file)).isDirectory()) file = join(file, 'index.html');
+      let body;
+      try {
+        body = await readFile(file);
+      } catch (e) {
+        if (e.code !== 'EISDIR') throw e;
+        file = join(file, 'index.html');
+        body = await readFile(file);
+      }
       res.writeHead(200, { 'Content-Type': types[extname(file)] ?? 'application/octet-stream' });
-      res.end(await readFile(file));
+      res.end(body);
     } catch {
       res.writeHead(404).end('not found');
     }
