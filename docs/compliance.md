@@ -4,7 +4,7 @@ Target: **XMPP Compliance Suites 2023 (XEP-0479 v0.1.0)**, at the **Advanced Ser
 Core, Web, IM and Mobile categories. The A/V Calling category is out of scope, but its only
 server requirement, XEP-0215 (STUN/TURN discovery), is done (see Beyond the suite).
 
-Status key: `todo` · `wip` · `done` (meaning a test or compliance-tester result proves it).
+Status key: `wip` · `done` (meaning a test or compliance-tester result proves it).
 
 For FIPS 140-3 and the Australian ISM (SECRET), see [security-compliance.md](security-compliance.md).
 
@@ -40,7 +40,7 @@ For FIPS 140-3 and the Australian ISM (SECRET), see [security-compliance.md](sec
 | Advanced group chat | XEP-0048, XEP-0313 (MUC), XEP-0402 (+`#compat`), XEP-0410 | – | ✓ | done | XEP-0410 self-ping done (answered by the room, with `#self-ping-optimization`). XEP-0402 `#compat` done: the `urn:xmpp:bookmarks:1` node is the source of truth, Private XML Storage `storage:bookmarks` reads are built from it and writes are synced into it with notifications; `<extensions/>` survive a legacy edit and legacy `<url/>` bookmarks are kept. Legacy bookmarks in PEP (`#compat-pep`) are not offered. Room archives (XEP-0313): groupchat messages with content get a stanza-id by the room and are archived; anyone who could join (occupants, members, everyone in open rooms; never outcasts) can query, with `with` matching occupant JIDs |
 | Private data via PubSub | XEP-0223 | – | ✓ | done | Whitelist access with publish-options |
 | Private XML storage | XEP-0049 | – | ✓ | done | Any non-reserved namespace; `storage:bookmarks` is synchronised with XEP-0402 bookmarks |
-| Stream management | XEP-0198 | – | ✓ | done | Acks and resumption over TCP and WebSocket (and across them). A dropped connection parks the session, which stays available while it waits (`stream.sm_resume_timeout`, or the client's shorter `max`); resuming replaces a connection the server still thinks is live. Unanswered ack requests (60 s) count as a dropped connection. When the window passes or the stream is closed, unacknowledged messages go to offline storage and requests are answered with `service-unavailable`. Kicks and directory disables revoke resumption. Resumption also works inline in SASL2 |
+| Stream management | XEP-0198 | – | ✓ | done | Acks and resumption over TCP and WebSocket (and across them). A dropped connection parks the session, which stays available while it waits (`stream.sm_resume_timeout`, or the client's shorter `max`); resuming replaces a connection the server still thinks is live. Unanswered ack requests (60 s) count as a dropped connection. When the window passes or the stream is closed, unacknowledged messages go to offline storage and requests are answered with `service-unavailable`. Kicks and directory disables revoke resumption. Resumption also works inline in SASL2. Server-to-server links use acks only (see Federation) |
 | History storage / retrieval | XEP-0313 | – | ✓ | done | `urn:xmpp:mam:2` and `#extended` (before-id/after-id/ids, flip-page, metadata), RSM paging, preferences (default from `mam.default_policy`), XEP-0334 hints. Messages are stamped before delivery and written in batches (`mam.flush_interval`/`flush_batch`); queries flush first. Retention purge hourly (`mam.retention`); removed users purged when `ldap.archive_on_removal` is purge |
 | File upload | XEP-0363 | ✓ | ✓ | done | `upload.<domain>`; HMAC-signed, expiring slot URLs; size and quota limits. **Exception:** while `file_transfer.enabled = false` the server is knowingly not IM-compliant |
 
@@ -147,7 +147,7 @@ Tests:
 - Integration on the dev server (`make chat-it`).
 - OMEMO 2 sessions both ways, out of order, with replays and bad signatures; payload tampering.
 - Interop with Syndace's python-omemo (twomemo and oldmemo) in a container (`make omemo-interop`), with sessions
-  started from either side, in OMEMO 2. The dev bot does SCE itself, since slixmpp-omemo does not yet.
+  started from either side, in OMEMO 2, including the SCE envelope.
 
 ### Performance
 

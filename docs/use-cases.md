@@ -99,7 +99,8 @@ Use a separate browser profile or incognito window for each user.
 | A31 | Alice sends an encrypted file. | Bob can open it. The upload holds ciphertext. | it |
 | A32 | Alice, Bob and Carol use an encrypted members-only room. | All members read all messages. | it |
 | A33 | Alice distrusts one of Bob's devices. | Nothing is encrypted to that device. | it |
-| A34 | Alice chats encrypted with Conversations, Gajim or Dino. | Both directions decrypt. | manual (listed as still to do in the docs) |
+| A34 | Alice chats encrypted with Conversations, Gajim or Dino. | Both directions decrypt. | manual |
+| A42 | Alice chats encrypted with a client that has OMEMO 2 (python-omemo). | Messages go as OMEMO 2 both ways; the SCE envelope's sender is checked. | it (`make omemo-interop`), unit |
 
 ### Multiple accounts and federation
 
@@ -117,6 +118,13 @@ Use a separate browser profile or incognito window for each user.
 | A39 | Use sign-in, conversation, dialogs and sending with the keyboard only. | Everything is reachable. Focus is visible. | e2e |
 | A40 | Check sign-in, conversation, keys dialog and add-account dialog in both themes, with a screen reader. | No axe-core WCAG 2.1 A/AA violations. New messages are announced. | e2e (axe), GAP (screen reader) |
 | A41 | Bob switches theme and reloads. | The choice persists. | GAP |
+
+### Signed-in apps and connections
+
+| ID | Steps | Expected | Coverage |
+|---|---|---|---|
+| A43 | Alice opens Signed-in apps and signs out an old browser. | It is listed with its software and device; afterwards its session ends and its saved sign-in no longer works. A password app gets a hint to change the password. | go, unit |
+| A44 | The server answers with a redirect to another host (`see-other-host`). | The client does not follow it; it stops and shows the address. | unit |
 
 ---
 
@@ -179,6 +187,8 @@ Use a separate browser profile or incognito window for each user.
 | C20 | Change federation settings. Fetch `/metrics`. | Changes apply. `xmppd_relay_*` metrics appear. | GAP |
 | C21 | Run `xmppd config export`, then `import`. Run break-glass `admin rollback` (enabled). | Config round-trips. Rollback works. | go |
 | C22 | Connect through the relay to a private, loopback or link-local address. Exceed `max_per_user`. | Refused unless a range allows it. | go |
+| C23 | Add a TURN server under Call relays (STUN/TURN). A user's app asks for services (XEP-0215). | STUN and TURN are listed; TURN credentials expire after the set lifetime. | go |
+| C24 | Stop the remote server while messages to it are unacknowledged, then start it. | Unacknowledged messages are sent once more over the new link, then bounced if it fails again. | go (acks), GAP (drop and resend) |
 
 ---
 

@@ -5,7 +5,7 @@ A low-latency XMPP server in Go, targeting [XEP-0479](https://xmpp.org/extension
 
 - TLS 1.3 only. STARTTLS, Direct TLS (XEP-0368) and WebSocket (RFC 7395).
 - Accounts come from LDAP. Configuration is versioned in PostgreSQL and changed live from the admin console.
-- Stanzas are forwarded without re-serialization: about 2 µs p50 and 30 µs p99 from receiving a stanza to queuing it
+- Stanzas are forwarded without re-serialisation: about 2 µs p50 and 30 µs p99 from receiving a stanza to queuing it
   (1,600 msg/s through the real binary, with configuration being changed during the run).
 
 See [docs/compliance.md](docs/compliance.md) for per-specification status.
@@ -34,7 +34,7 @@ Notes:
 
 ## Development
 
-Requires Go 1.27+, Node 24 (for the admin UI) and Docker.
+Requires Go 1.27+, Node 24 (for the web UIs; TypeScript stays on 6.0, which Angular 22.3 needs) and Docker.
 
 ```sh
 make dev-init   # dev certs; Postgres, OpenLDAP and Dex containers; load deploy/dev/runtime.json

@@ -1,59 +1,40 @@
 # Web
 
-This project was generated using [Angular CLI](https://github.com/angular/angular-cli) version 22.3.0.
+The browser side of xmppd: the admin console, the chat client and the embeddable widget, with the libraries
+they share. Angular 22.3 with TypeScript 6.0 (Angular does not support 6.1 or later yet).
 
-## Development server
+## Projects
 
-To start a local development server, run:
+| Project | What it is |
+|---|---|
+| `admin` | The admin console, served by the server |
+| `chat` | The web chat client, served at `/chat/` |
+| `widget` | `<xmpp-chat-widget>`, one conversation for embedding in other sites (`projects/widget/build.mjs`) |
+| `xmpp` | Protocol library: connection, SASL2/SCRAM/FAST, stream management, IM, OMEMO wire formats |
+| `omemo` | OMEMO cryptography: X3DH, the double ratchet, XEdDSA, OMEMO 0.3 and OMEMO 2 |
+| `chat-state` | Accounts, conversations and the OMEMO engine, independent of the UI |
+| `chat-ui` | The chat client's Angular components |
+| `design-system` | Shared styles and components |
 
-```bash
-ng serve
+## Build and test
+
+From this directory, after `npm ci`:
+
+```sh
+npx ng build admin && npx ng build chat   # the apps
+node projects/widget/build.mjs             # the widget bundle
+npx ng test design-system --watch=false    # Angular unit tests (also: admin)
+npx vitest run                             # library unit tests
 ```
 
-Once the server is running, open your browser and navigate to `http://localhost:4200/`. The application will automatically reload whenever you modify any of the source files.
+From the repository root, against the dev stack (`make dev-init`, `make dev-run`):
 
-## Code scaffolding
-
-Angular CLI includes powerful code scaffolding tools. To generate a new component, run:
-
-```bash
-ng generate component component-name
+```sh
+make chat-it         # protocol integration tests
+make e2e-chat        # chat client and widget end-to-end tests (Playwright)
+make omemo-interop   # OMEMO interop with python-omemo
+make packages        # the libraries packed into dist/packages (private)
 ```
 
-For a complete list of available schematics (such as `components`, `directives`, or `pipes`), run:
-
-```bash
-ng generate --help
-```
-
-## Building
-
-To build the project run:
-
-```bash
-ng build
-```
-
-This will compile your project and store the build artifacts in the `dist/` directory. By default, the production build optimizes your application for performance and speed.
-
-## Running unit tests
-
-To execute unit tests with the [Vitest](https://vitest.dev/) test runner, use the following command:
-
-```bash
-ng test
-```
-
-## Running end-to-end tests
-
-For end-to-end (e2e) testing, run:
-
-```bash
-ng e2e
-```
-
-Angular CLI does not come with an end-to-end testing framework by default. You can choose one that suits your needs.
-
-## Additional Resources
-
-For more information on using the Angular CLI, including detailed command references, visit the [Angular CLI Overview and Command Reference](https://angular.dev/tools/cli) page.
+See [docs/compliance.md](../docs/compliance.md) for what the client implements, and
+[docs/use-cases.md](../docs/use-cases.md) for what is tested.
