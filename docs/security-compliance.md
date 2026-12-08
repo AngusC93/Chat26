@@ -32,8 +32,8 @@ This is a technical assessment of the code and its default configuration. It is 
 | Session and account controls | **Met when configured.** Account lockout (ISM-1403), idle sign-out in the web client and widget (ISM-0428), a sign-in banner (ISM-0408), and a configurable token lifetime. |
 | Event logging | **Mostly met.** Failed logins and audit entries logged, UTC times, forwarded to Elasticsearch by Fluent Bit. The `audit_log` table is append-only and hash-chained (ISM-1815). |
 | Web application controls | **Met.** Cookies, CSP, HSTS and `X-Frame-Options`. |
-| Software development and supply chain | **Mostly met in the pipeline.** CI with SCA, SAST, DAST, secret scanning, SBOM and CBOM, and signed images; base images pinned by digest. Needs the pipeline to run and a disclosure policy (§4.5). |
-| Data at rest | **Met for users' data.** Messages, private data, PEP, pending requests, the SCRAM cache and uploaded files are encrypted by the application (AES-256-GCM). Room configuration, rosters, metadata and logs rely on the platform. |
+| Software development and supply chain | **Mostly met in the pipeline.** CI with SCA, SAST, DAST, secret scanning, SBOM and CBOM, and signed images; base images pinned by digest. Disclosure policy in `SECURITY.md` (§4.5). |
+| Data at rest | **Met for users' data.** Messages, private data, PEP, pending requests, the SCRAM cache, rosters, and uploaded files with their names and types are encrypted by the application (AES-256-GCM). Room configuration, other metadata and logs rely on the platform. |
 
 **Three findings that decide whether this can run at SECRET**
 
@@ -60,15 +60,7 @@ This is a technical assessment of the code and its default configuration. It is 
 
 `GODEBUG=fips140=on go test ./...`: **everything passes.** In `on` mode non-approved algorithms still work, so this shows that the approved parts run on the validated module and nothing is broken by it.
 
-**After the changes (6 December 2026):** with `GOFIPS140=v1.0.0`, `fips140=on` passes everything; `fips140=only` fails only `TestCapsVer` (c2s) and `TestFederatedPEP` (s2s), both on SHA-1 as an XMPP protocol identifier (item 5 below). The secrets-sealing failures are fixed. The table below is the original result.
-
-`GODEBUG=fips140=only go test ./...` (non-approved algorithms refused): five tests fail in three packages. Each panic stops the rest of its package, so more would appear after these are fixed.
-
-| Failure | Where | Cause |
-|---|---|---|
-| `TestCapsVer` panics | `internal/c2s/caps.go:197` | SHA-1 for XEP-0115 entity capabilities |
-| `TestFederatedPEP` panics | `internal/xmpptest/client.go:439` (test client; the server uses the same hash in `caps.go`) | SHA-1 |
-| `TestSealer`, `TestLoadBootstrap`, `TestSealSecrets` fail | `internal/config/types.go:82` | `cipher.NewGCM` with caller-supplied nonces. `only` mode requires `NewGCMWithRandomNonce`. |
+`GODEBUG=fips140=only go test ./...` (non-approved algorithms refused): only `TestCapsVer` (c2s) and `TestFederatedPEP` (s2s) fail, both on SHA-1 as an XMPP protocol identifier (§3.5).
 
 ### 3.3 Cryptography inventory (server)
 
@@ -103,21 +95,12 @@ This is a technical assessment of the code and its default configuration. It is 
 | Randomness | `crypto.getRandomValues` | | depends on the browser |
 | Relay | no TLS in the browser. The server terminates TLS 1.3 and sees the relayed stream in the clear. | `internal/relay/dial.go:242` | server side |
 
-### 3.5 Remediation plan
+### 3.5 Standing exceptions
 
-In order. Items 1 to 3 give a server that runs in `fips140=on` mode on the validated module.
-
-Items 1, 2, 3 and 6 are done (6 December 2026), and 7 on 7 December 2026; 4 and 5 are deployment and documentation.
-
-1. **Build on the validated module.** Set `GOFIPS140=v1.26.0` (or the version you are certified for) in the `Dockerfile` and the `Makefile`, and add `//go:debug fips140=on` to `cmd/xmppd`. Record the module and certificate number in the release notes.
-2. **Secrets sealing.** `config/types.go:82`: switch to `cipher.NewGCMWithRandomNonce` and derive keys with `crypto/hkdf` using SHA-384. This changes the stored format, so re-seal existing values on the next config write.
-3. **SCRAM.** Remove SHA-1 from `scramHashes` (`scram.go:38`). Check the error from `pbkdf2.Key` (`scram.go:89`; it is ignored now). Raise the iteration count above 4,096 and make it configurable.
-4. **Component handshake.** XEP-0114 requires SHA-1. At SECRET, disable the `components` listener.
-5. **Protocol-identifier SHA-1** (caps, avatar, PEP). Not a security use, so it stays. Run in `on` mode, not `only`, and say so in this document. Moving to `only` would need the protocol to change.
-6. **Database.** Use `sslmode=verify-full` and set a TLS 1.3 minimum in code (`helpers.go:45-55`). Today pgx's own defaults apply.
-7. **Clients.** Done: the `xmppd-chat` secrets store (FAST tokens, secondary-account passwords) is sealed like the OMEMO store, with AES-256-GCM under a non-extractable WebCrypto key and the record name as associated data (`secrets.ts`). Values stored unsealed by earlier versions are re-sealed when first read. OMEMO is refused at SECRET with `chat_client.refuse_omemo` (§4.1). Browser FIPS status can only be claimed for browsers run in a validated mode.
-
-Not done and not planned here: validating the Go build in a particular environment (operational environment testing is a CMVP matter for the module vendor), and the browser crypto.
+- **Component handshake.** XEP-0114 requires SHA-1. At SECRET, disable the `components` listener.
+- **Protocol-identifier SHA-1** (caps, avatar, PEP). Not a security use, so it stays. Run in `on` mode, not `only`; moving to `only` would need the protocol to change.
+- **Browser crypto** is not validated. Browser FIPS status can only be claimed for browsers run in a validated mode. OMEMO is refused at SECRET with `chat_client.refuse_omemo` (§4.1).
+- **Environment validation** of the Go build (operational environment testing) is a CMVP matter for the module vendor.
 
 ## 4. ISM assessment (SECRET)
 
@@ -261,34 +244,19 @@ These do not break a control by themselves. They mean data leaves, or can enter 
 | Access limited to users with the clearance | **Met when configured** | Clearances come from directory groups (`security_labels.clearance_groups`). Senders can't use markings above their clearance; messages are refused to recipients without it, including offline delivery, archive results, carbons and group chat history (`router.Check`, `TestSecurityLabels`, `TestSecurityLabelsOfflineAndRooms`). Federation is capped by `federation_max`. |
 | Marked attachments | **Met when configured** | The upload request carries the message's marking; the uploader must be cleared for it, and it is signed into the slot and stored with the file (`uploads.label`). Downloading a marked file needs a ticket valid for five minutes, given over XMPP only to signed-in users cleared for the marking (`urn:xmppd:upload:auth:0`); without one the server answers 403. A message can't share a file marked higher than itself (`TestMarkedAttachments`, `TestDownloadTickets`). `security_labels.public_downloads` turns tickets off for clients that can't fetch them. |
 
-## 6. Remediation roadmap
+## 6. Outstanding
 
-Done on 6 December 2026: FIPS build and mode, approved TLS curves, sealing, SCRAM, server-side password refusal and MFA claim checks, failed-login logging, UTC logs, Postgres TLS, `X-Frame-Options`, the CI pipeline, digest-pinned images, `security.txt`, and the SECRET settings in `deploy/secret/`. They are struck through below.
+Everything else is recorded as met in the tables above.
 
-**P1: blocks use at SECRET**
+**Deployment at SECRET**
 - Turn off federation, relay, push, components and third-party widget origins (§5).
-- ~~Disable OMEMO~~ (`chat_client.refuse_omemo`), or specify an approved profile (§2, finding 2).
-- ~~Enable FIPS mode and the validated module (§3.5, items 1 to 3), which also fixes the cipher and curve findings (ISM-1369, 1761, 1763).~~
-- ~~Enforce MFA: a server-side `sso_only` and an `amr` or `acr` check (ISM-0974, 1173).~~
-- ~~Session lock in the clients, a logon banner (ISM-0428, 0408). A shorter FAST lifetime~~ (configurable).
-- ~~Forward logs to a central facility over approved TLS (ISM-1405, 1984).~~ ~~Protect the audit table itself (ISM-1815).~~ ~~Log failed chat logins (ISM-1911).~~
+- Turn on `chat_client.refuse_omemo` (§2, finding 2).
+- Penetration test before deployment and every six months (ISM-2118, 2209; `docs/pentest-plan.md`).
 
-**P2**
-- ~~Postgres over TLS with `verify-full` (ISM-1781).~~
-- ~~Application-level encryption for uploads, the archive and the SCRAM cache (ISM-1080)~~ (`xmppd data seal` after upgrading). HACE media remains a platform matter.
-- ~~Per-account lockout (ISM-1403). End FAST tokens on password change (ISM-2049). IdP logout from chat (ISM-2067).~~ ~~Audit reads (ISM-1910, 2015).~~
-- ~~`X-Frame-Options` (ISM-1424).~~
-- ~~A CI pipeline with `govulncheck`, `npm audit`, SAST, DAST, secret scanning, an SBOM and CBOM, digest-pinned base images, and signed images (ISM-0402, 1797, 2027, 2030, 1730, 2083).~~
-- ~~Seal the browser secrets store (§3.5, item 7).~~
-
-**P3**
-- ~~Post-quantum transition plan (ISM-2073, 1917)~~ (`docs/pqc-transition.md`).
-- ~~An ASVS review (ISM-0971)~~ (`docs/asvs-review.md`).
-- ~~Key management and rotation procedures (ISM-0507).~~ Secrets key: `docs/key-rotation.md`.
-- ~~`security.txt` (ISM-1717) and a disclosure policy (ISM-1755)~~ (`SECURITY.md`).
-- ~~Marked attachments~~ and ~~sealing rosters and upload metadata (ISM-1080)~~.
-- ~~UTC timestamps, data retention settings (ISM-0988).~~
-- ~~Check the December 2026 controls~~ (§4.5, §4.6). Repository settings: branch protection with independent review on `main` (ISM-2222, 2210; deferred, to be set up later), a tag ruleset and a release environment with required reviewers (2212, 2224), no bypass (2214). Pipeline: ~~a 24-hour dependency cooldown and a pinned `govulncheck` (2230, 2220), a daily scheduled scan (2202)~~, ~~an egress allow-list (2218)~~, ~~Rekor monitoring (2223)~~.
+**Repository settings (deferred by choice)**
+- Branch protection with independent review on `main` (ISM-2222, 2210).
+- A tag ruleset and a release environment with required reviewers (ISM-2212, 2224).
+- No bypass of those rules (ISM-2214).
 
 ## 7. Unverified
 
