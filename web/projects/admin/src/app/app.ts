@@ -138,11 +138,15 @@ type Theme = 'system' | 'light' | 'dark';
       flex-direction: column;
       align-items: center;
       gap: var(--ds-space-2);
-      padding: var(--ds-space-3) 0;
+      padding: 0 0 var(--ds-space-3);
       background: var(--ds-page);
+      border-right: 1px solid var(--ds-border);
+      box-sizing: border-box;
     }
+    /* Same height as the header, so the logo lines up with the product name. */
     .brand {
-      margin: var(--ds-space-2) 0 var(--ds-space-5);
+      height: 64px;
+      margin-bottom: var(--ds-space-3);
       display: grid;
       place-items: center;
     }
@@ -189,11 +193,16 @@ type Theme = 'system' | 'light' | 'dark';
       display: flex;
       align-items: center;
       gap: var(--ds-space-2);
-      padding: var(--ds-space-4) var(--ds-page-pad) var(--ds-space-3);
+      height: 64px;
+      box-sizing: border-box;
+      padding: 0 var(--ds-page-pad);
       position: sticky;
       top: 0;
       z-index: 5;
-      background: var(--ds-page);
+      /* A clear edge for content scrolling underneath. */
+      background: color-mix(in srgb, var(--ds-page) 88%, transparent);
+      backdrop-filter: blur(8px);
+      border-bottom: 1px solid var(--ds-border);
     }
     .title {
       flex: 1;
@@ -256,7 +265,7 @@ type Theme = 'system' | 'light' | 'dark';
       display: flex;
       gap: var(--ds-space-4);
       align-items: flex-start;
-      margin: var(--ds-space-2) var(--ds-page-pad) 0;
+      margin: var(--ds-space-5) var(--ds-page-pad) 0;
       padding: var(--ds-space-3) var(--ds-space-4);
       border-radius: 12px;
       background: color-mix(in srgb, var(--ds-warning) 16%, var(--mat-sys-surface));
@@ -296,10 +305,29 @@ type Theme = 'system' | 'light' | 'dark';
         height: auto;
         width: 100%;
         flex-direction: row;
-        justify-content: space-around;
+        justify-content: flex-start;
+        gap: 0;
         z-index: 6;
         border-top: 1px solid var(--ds-border);
-        padding: 6px 0;
+        border-right: 0;
+        padding: 6px var(--ds-space-1) max(6px, env(safe-area-inset-bottom));
+        /* Nine sections don't fit a phone's width: scroll rather than clip labels. */
+        overflow-x: auto;
+        scrollbar-width: none;
+        scroll-snap-type: x proximity;
+        background: color-mix(in srgb, var(--ds-page) 94%, transparent);
+        backdrop-filter: blur(8px);
+      }
+      .rail .item {
+        flex: none;
+        width: 76px;
+        scroll-snap-align: start;
+      }
+      .rail .item span:last-child {
+        max-width: 72px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
       }
       .brand {
         display: none;
@@ -358,6 +386,13 @@ export class App {
         e instanceof NavigationError
       )
         this.navigating.set(false);
+      // On a phone the section bar scrolls: keep the current section in view.
+      if (e instanceof NavigationEnd)
+        requestAnimationFrame(() =>
+          document
+            .querySelector('.rail .item.active')
+            ?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' }),
+        );
     });
   }
 

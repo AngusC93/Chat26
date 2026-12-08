@@ -3,7 +3,8 @@
 The look and layout rules for the admin console, the web chat client and the
 widget. The tokens and helpers live in [`styles/_ds.scss`](styles/_ds.scss);
 the widget repeats the colour tokens in `projects/widget/src/styles.css`
-because it renders in its own shadow root.
+because it renders in its own shadow root, and the products site
+(`site/index.html`) follows the same scale and palette in plain CSS.
 
 ## Principles
 
