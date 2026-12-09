@@ -19,6 +19,17 @@ Open `https://<server>:8443/` and sign in with your organisation's single sign-o
 Choose **Settings** on the left, then a section. Changes apply as soon as you save, unless a field says it needs a
 restart. Every save is a new version: **history** shows who changed what, and lets you go back to an earlier version.
 
+### LDAP directory
+
+Accounts and groups come from the directory set in **Settings → LDAP**. The server reads every user and group at
+start, then again every sync interval (the **Directory** page shows the last sync and has **Sync now**).
+
+The bind account must be allowed to read every user. The server pages its searches, but directories also cap the
+total: OpenLDAP returns at most 500 entries unless the bind account has a higher limit, and the sync then fails with
+"Size Limit Exceeded". In OpenLDAP give the bind account
+`limits dn.exact="cn=readonly,dc=example,dc=com" size=unlimited` (with your bind DN); in Active Directory paged
+searches are not capped this way.
+
 ### Web chat client
 
 | Setting | What it does |

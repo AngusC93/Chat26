@@ -31,15 +31,20 @@ type mamPrefs struct {
 	Always, Never []string
 }
 
+// rosterMemo is one user's contact list, for archive decisions. Loading the
+// whole list in one query, rather than asking about each pair, keeps the
+// database off a message's path after the first message a user sends or
+// receives (a load test of 5,000 users messaging at random spent most of
+// each message's time on per-pair lookups).
 type rosterMemo struct {
-	in bool
-	at time.Time
+	contacts map[string]struct{}
+	at       time.Time
 }
 
 type mamCache struct {
 	prefs  sync.Map // bare JID -> *mamPrefs
 	mu     sync.Mutex
-	roster map[[2]string]rosterMemo
+	roster map[string]rosterMemo // owner bare JID -> contact list
 }
 
 func newMAMWriter(srv *Server) *mam.Writer {
@@ -202,27 +207,39 @@ func (p *mamPrefs) element(def string) *xmlstream.Element {
 }
 
 func (srv *Server) inRoster(user, contact jid.JID) bool {
-	k := [2]string{user.String(), contact.String()}
+	owner := user.String()
 	c := &srv.mamCache
 	c.mu.Lock()
-	if m, ok := c.roster[k]; ok && time.Since(m.at) < rosterTTL {
+	m, ok := c.roster[owner]
+	c.mu.Unlock()
+	if !ok || time.Since(m.at) >= rosterTTL {
+		ctx, cancel := context.WithTimeout(context.Background(), storeTimeout)
+		items, err := srv.Roster.Get(ctx, owner)
+		cancel()
+		if err != nil {
+			return false
+		}
+		m = rosterMemo{contacts: make(map[string]struct{}, len(items)), at: time.Now()}
+		for _, it := range items {
+			m.contacts[it.JID] = struct{}{}
+		}
+		c.mu.Lock()
+		if c.roster == nil || len(c.roster) > maxCacheUsers {
+			c.roster = map[string]rosterMemo{}
+		}
+		c.roster[owner] = m
 		c.mu.Unlock()
-		return m.in
 	}
-	c.mu.Unlock()
-	ctx, cancel := context.WithTimeout(context.Background(), storeTimeout)
-	_, in, err := srv.Roster.Item(ctx, user.String(), contact.String())
-	cancel()
-	if err != nil {
-		return false
-	}
-	c.mu.Lock()
-	if c.roster == nil || len(c.roster) > maxCacheUsers {
-		c.roster = map[[2]string]rosterMemo{}
-	}
-	c.roster[k] = rosterMemo{in, time.Now()}
-	c.mu.Unlock()
+	_, in := m.contacts[contact.String()]
 	return in
+}
+
+// forgetRoster drops owner's cached contact list after it changes.
+func (srv *Server) forgetRoster(owner jid.JID) {
+	c := &srv.mamCache
+	c.mu.Lock()
+	delete(c.roster, owner.String())
+	c.mu.Unlock()
 }
 
 // mamIQ handles archive queries and preferences for the account owner.

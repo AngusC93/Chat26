@@ -189,3 +189,26 @@ func TestRoomArchive(t *testing.T) {
 		t.Fatalf("with filter: %+v", rs)
 	}
 }
+
+// With the default "roster" policy, a message is archived only for a contact,
+// and adding someone takes effect at once, not after the cached contact
+// list expires.
+func TestArchiveFollowsRoster(t *testing.T) {
+	e := newEnv(t)
+	alice := e.connect(t, e.opts("alice", "alice-pw", "phone"))
+	bob := e.connect(t, e.opts("bob", "bob-pw", "pc"))
+	online(t, alice)
+	online(t, bob)
+
+	alice.Send("<message type='chat' to='bob@example.com'><body>before</body></message>")
+	if m := expect(t, bob, "before", bodyIs("before")); stanzaID(m, "bob@example.com") != "" {
+		t.Fatal("archived for bob, who has no contact alice")
+	}
+	if r, _ := bob.IQ("set", "", "r1", "<query xmlns='jabber:iq:roster'><item jid='alice@example.com'/></query>"); r.Attr("type") != "result" {
+		t.Fatalf("roster set: %s", r)
+	}
+	alice.Send("<message type='chat' to='bob@example.com'><body>after</body></message>")
+	if m := expect(t, bob, "after", bodyIs("after")); stanzaID(m, "bob@example.com") == "" {
+		t.Fatal("not archived for bob after adding alice")
+	}
+}

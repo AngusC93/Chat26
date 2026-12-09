@@ -6,7 +6,9 @@ A low-latency XMPP server in Go, targeting [XEP-0479](https://xmpp.org/extension
 - TLS 1.3 only. STARTTLS, Direct TLS (XEP-0368) and WebSocket (RFC 7395).
 - Accounts come from LDAP. Configuration is versioned in PostgreSQL and changed live from the admin console.
 - Stanzas are forwarded without re-serialisation: about 2 µs p50 and 30 µs p99 from receiving a stanza to queuing it
-  (1,600 msg/s through the real binary, with configuration being changed during the run).
+  (1,600 msg/s through the real binary, with configuration being changed during the run). With 5,000 users
+  signed in and 1,000 msg/s through the archive, end-to-end delivery is 0.3 ms p50 and 1.6 ms p99, with nothing
+  lost ([docs/load-test.md](docs/load-test.md)).
 
 See [docs/compliance.md](docs/compliance.md) for per-specification status.
 

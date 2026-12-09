@@ -359,6 +359,7 @@ func (srv *Server) rosterIQ(st *stanza.Stanza, q *xmlstream.Element) {
 
 // rosterPush sends the changed item to every resource that requested the roster.
 func (srv *Server) rosterPush(owner jid.JID, it roster.Item) {
+	srv.forgetRoster(owner)
 	for _, r := range srv.Router.Table.Resources(owner) {
 		sess, ok := r.(*session)
 		if !ok || !sess.rosterRequested.Load() {

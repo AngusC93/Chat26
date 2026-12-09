@@ -11,6 +11,13 @@
 // that resumes a dropped session.
 //
 //	go run ./cmd/xmpp-load -ca deploy/dev/certs/ca.crt -mode reconnect -n 50
+//
+// With -mode users it models an organisation instead: -users separate
+// accounts (named -prefix00000, -prefix00001, ... with password -password)
+// sign in at -ramp per second, then each sends a message to a random
+// colleague on average every -interval (docs/load-test.md).
+//
+//	go run ./cmd/xmpp-load -ca deploy/dev/certs/ca.crt -mode users -users 5000 -interval 60s -duration 10m
 package main
 
 import (
@@ -42,6 +49,11 @@ func main() {
 	mode := flag.String("mode", "traffic", "traffic, or reconnect to time logins")
 	n := flag.Int("n", 30, "reconnect: logins of each kind")
 	coldInterval := flag.Duration("cold-interval", 1100*time.Millisecond, "reconnect: pause between password logins (they are rate-limited per address)")
+	nUsers := flag.Int("users", 1000, "users: accounts to sign in")
+	prefix := flag.String("prefix", "lt", "users: account name prefix (prefix00000, prefix00001, ...)")
+	usersPW := flag.String("password", "lt-pw", "users: password of every account")
+	ramp := flag.Float64("ramp", 50, "users: sign-ins per second")
+	interval := flag.Duration("interval", time.Minute, "users: average time between one user's messages")
 	flag.Parse()
 
 	var roots *x509.CertPool
@@ -56,6 +68,11 @@ func main() {
 	split := func(s string) (string, string) { u, p, _ := strings.Cut(s, ":"); return u, p }
 	ua, pa := split(*a)
 	ub, pb := split(*b)
+	if *mode == "users" {
+		usersBench(usersOpts{addr: *addr, domain: *domain, roots: roots, prefix: *prefix, password: *usersPW,
+			n: *nUsers, ramp: *ramp, interval: *interval, duration: *duration})
+		return
+	}
 	if *mode == "reconnect" {
 		reconnectBench(xmpptest.Options{Addr: *addr, Domain: *domain, RootCAs: roots, User: ua, Password: pa, Resource: "load-cold",
 			Timeout: time.Minute}, *n, *coldInterval)
