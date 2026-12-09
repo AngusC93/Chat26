@@ -209,7 +209,15 @@ func (m *Manager) Status() Status {
 			}
 		}
 	}
-	if since, over := m.overSinceLocked(cap, now); over {
+	if !licensed {
+		// No grace in evaluation: sign-ins past the cap are refused at once.
+		if len(m.seats) >= cap {
+			st.State = Limited
+			st.Problems = append(st.Problems, fmt.Sprintf("%d accounts have signed in; evaluation covers %d, and further accounts are refused.", len(m.seats), cap))
+		} else if st.Users > cap {
+			st.Warnings = append(st.Warnings, fmt.Sprintf("The directory has %d accounts; evaluation covers %d.", st.Users, cap))
+		}
+	} else if since, over := m.overSinceLocked(cap, now); over {
 		if st.State == Valid {
 			st.State = InGrace
 		}
@@ -242,9 +250,13 @@ func (m *Manager) Allow(ctx context.Context, account string) (bool, string) {
 		rank = len(m.seats)
 	}
 	if rank >= cap {
+		// Evaluation has no grace: an account past the cap is refused at once.
 		since, _ := m.overSinceLocked(cap, now)
-		if !now.Before(since.Add(Grace)) {
+		if !licensed || !now.Before(since.Add(Grace)) {
 			m.mu.Unlock()
+			if !licensed {
+				return false, fmt.Sprintf("This server is running without a valid licence, which covers %d users. Contact your administrator.", EvaluationUsers)
+			}
 			return false, "This server's licence does not cover this account. Contact your administrator."
 		}
 	}

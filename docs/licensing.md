@@ -57,7 +57,7 @@ is larger.
 | State | When | Effect |
 |---|---|---|
 | valid | licence in date, seats within the cap | none |
-| evaluation | no licence file, or it does not verify | up to 10 users, then as over the cap |
+| evaluation | no licence file, or it does not verify | up to 10 users; sign-ins for an 11th account onwards refused at once, with no grace |
 | grace | expired, or more accounts have signed in than the cap | nothing refused for 30 days; banner and log warnings |
 | limited | 30 days after expiry | every new sign-in refused |
 | limited | 30 days after the cap was first passed | sign-ins refused for accounts past the cap |
