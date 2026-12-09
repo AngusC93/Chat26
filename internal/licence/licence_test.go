@@ -168,16 +168,20 @@ func TestEvaluation(t *testing.T) {
 	if st := m.Status(); st.State != Evaluation || st.MaxUsers != EvaluationUsers {
 		t.Fatalf("evaluation: %+v", st)
 	}
-	for i := range EvaluationUsers + 1 {
+	for i := range EvaluationUsers {
 		if !allow(t, m, string(rune('a'+i))+"@x") {
 			t.Fatalf("user %d refused", i)
 		}
 	}
-	c.add(Grace)
-	if allow(t, m, "zz@x") || !allow(t, m, "a@x") {
-		t.Fatal("evaluation after grace")
+	// No grace in evaluation: the next account is refused at once, and
+	// accounts with a seat still sign in.
+	if ok, why := m.Allow(context.Background(), "zz@x"); ok || !strings.Contains(why, "without a valid licence") {
+		t.Fatalf("evaluation over cap: %v %q", ok, why)
 	}
-	if st := m.Status(); st.State != Limited {
+	if !allow(t, m, "a@x") {
+		t.Fatal("seated account refused")
+	}
+	if st := m.Status(); st.State != Limited || st.Seats != EvaluationUsers || st.GraceEnd != nil {
 		t.Fatalf("evaluation over cap: %+v", st)
 	}
 }
