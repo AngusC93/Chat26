@@ -9,6 +9,9 @@ import { XmlElement, x } from './xml';
 
 export const NS_IM = {
   mam: 'urn:xmpp:mam:2',
+  /** Older archive versions (XEP-0313 0.5 and 0.3), e.g. Isode M-Link. */
+  mam1: 'urn:xmpp:mam:1',
+  mam0: 'urn:xmpp:mam:0',
   rsm: 'http://jabber.org/protocol/rsm',
   forward: 'urn:xmpp:forward:0',
   delay: 'urn:xmpp:delay',
@@ -58,22 +61,82 @@ export interface ArchivePage {
   first?: string;
 }
 
+const MAM_VERSIONS = [NS_IM.mam, NS_IM.mam1, NS_IM.mam0];
+
+/** The newest archive version among disco#info features, if any. */
+export function mamNamespace(features: string[]): string | undefined {
+  return MAM_VERSIONS.find((ns) => features.includes(ns));
+}
+
+const archiveVersions = new WeakMap<Connection, Map<string, string>>();
+
+/**
+ * The archive version to use for archive (a room, or the account's own bare
+ * JID), from its disco#info. Defaults to mam:2 when disco says nothing
+ * useful, so an archive that does not advertise itself is still tried.
+ */
+export async function archiveNamespace(c: Connection, archive: string): Promise<string> {
+  let known = archiveVersions.get(c);
+  if (!known) archiveVersions.set(c, (known = new Map()));
+  const hit = known.get(archive);
+  if (hit) return hit;
+  let ns: string = NS_IM.mam;
+  try {
+    const r = await c.iq(x('iq', NS.client, { type: 'get', to: archive }, x('query', NS.disco)));
+    const features =
+      r
+        .child('query', NS.disco)
+        ?.elements()
+        .filter((e) => e.name === 'feature')
+        .map((e) => e.attr('var') ?? '') ?? [];
+    ns = mamNamespace(features) ?? NS_IM.mam;
+    known.set(archive, ns);
+  } catch {
+    /* not cached: ask again next time */
+  }
+  return ns;
+}
+
+/** Records an archive's version from features already fetched (e.g. when joining a room). */
+export function rememberArchive(c: Connection, archive: string, features: string[]): void {
+  const ns = mamNamespace(features);
+  if (!ns) return;
+  let known = archiveVersions.get(c);
+  if (!known) archiveVersions.set(c, (known = new Map()));
+  known.set(archive, ns);
+}
+
 /**
  * Fetches a page of the archive, newest last. With no `before`, the latest
  * page. `archive` is a room's address for group chat history.
+ *
+ * Speaks mam:2, or mam:1 and mam:0 for servers that only have those. Before
+ * mam:2 the closing <fin/> came in a separate message rather than in the
+ * iq result, so both are accepted.
  */
 export async function queryArchive(
   c: Connection,
   opts: { with?: string; before?: string; max?: number; archive?: string } = {},
 ): Promise<ArchivePage> {
+  const owner = opts.archive ?? c.address.split('/')[0];
+  const ns = await archiveNamespace(c, owner);
   const queryid = `q${Math.random().toString(36).slice(2)}`;
   const got: ArchivedMessage[] = [];
+  let finMessage: XmlElement | undefined;
+  let finArrived: (() => void) | undefined;
   const off = c.on('stanza', (s) => {
-    const r = s.name === 'message' ? s.child('result', NS_IM.mam) : undefined;
-    if (!r || r.attr('queryid') !== queryid) return;
+    if (s.name !== 'message') return;
     // Only the archive we asked may answer; anyone else could inject history.
     const from = s.attr('from');
-    if (from && from !== (opts.archive ?? c.address.split('/')[0])) return;
+    if (from && from !== owner) return;
+    const fin = s.child('fin', ns);
+    if (fin && fin.attr('queryid') === queryid) {
+      finMessage = fin;
+      finArrived?.();
+      return;
+    }
+    const r = s.child('result', ns);
+    if (!r || r.attr('queryid') !== queryid) return;
     const fwd = r.child('forwarded', NS_IM.forward);
     const msg = fwd?.child('message', NS.client);
     if (msg)
@@ -86,20 +149,20 @@ export async function queryArchive(
   const field = (v: string, val: string, type?: string) =>
     x('field', NS_IM.data, { var: v, type }, x('value', NS_IM.data, {}, val));
   try {
-    const fin = await c.iq(
+    const res = await c.iq(
       x(
         'iq',
         NS.client,
         { type: 'set', to: opts.archive },
         x(
           'query',
-          NS_IM.mam,
+          ns,
           { queryid },
           x(
             'x',
             NS_IM.data,
             { type: 'submit' },
-            field('FORM_TYPE', NS_IM.mam, 'hidden'),
+            field('FORM_TYPE', ns, 'hidden'),
             opts.with && field('with', opts.with),
           ),
           x(
@@ -112,7 +175,16 @@ export async function queryArchive(
         ),
       ),
     );
-    const f = fin.child('fin', NS_IM.mam);
+    let f = res.child('fin', ns);
+    if (!f && ns !== NS_IM.mam) {
+      // Older versions: the fin message follows the (empty) iq result.
+      if (!finMessage)
+        await new Promise<void>((resolve) => {
+          finArrived = resolve;
+          setTimeout(resolve, 10_000);
+        });
+      f = finMessage;
+    }
     return {
       messages: got,
       complete: f?.attr('complete') === 'true',

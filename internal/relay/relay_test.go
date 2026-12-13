@@ -13,6 +13,7 @@ import (
 
 	"xmppd/internal/config"
 	"xmppd/internal/s2s"
+	"xmppd/internal/xmlstream"
 )
 
 func service(t *testing.T, rc config.RelayConfig) *Service {
@@ -214,8 +215,32 @@ func TestConnectChecksEveryAddress(t *testing.T) {
 }
 
 func TestFraming(t *testing.T) {
-	if got := string(streamHeader("exa'mple.org", "")); got != `<?xml version='1.0'?><stream:stream xmlns='jabber:client' xmlns:stream='http://etherx.jabber.org/streams' to='exa&apos;mple.org' version='1.0' xml:lang='en'>` {
+	if got := string(streamHeader("exa'mple.org", "", "")); got != `<?xml version='1.0'?><stream:stream xmlns='jabber:client' xmlns:stream='http://etherx.jabber.org/streams' to='exa&apos;mple.org' version='1.0' xml:lang='en'>` {
 		t.Errorf("header %s", got)
+	}
+	if got := string(streamHeader("example.org", "pat@example.org", "de")); got != `<?xml version='1.0'?><stream:stream xmlns='jabber:client' xmlns:stream='http://etherx.jabber.org/streams' to='example.org' from='pat@example.org' version='1.0' xml:lang='de'>` {
+		t.Errorf("header with from %s", got)
+	}
+	// Only a bare JID of an account at the destination is passed on.
+	for from, want := range map[string]string{
+		"pat@Example.org":       "pat@example.org",
+		"pat@example.org/web":   "",
+		"example.org":           "",
+		"pat@other.example":     "",
+		"":                      "",
+		"pat@example.org' x='y": "",
+	} {
+		open := `<open xmlns='urn:ietf:params:xml:ns:xmpp-framing' to='example.org'/>`
+		if from != "" {
+			open = `<open xmlns='urn:ietf:params:xml:ns:xmpp-framing' to='example.org' from='` + strings.ReplaceAll(from, "'", "&apos;") + `'/>`
+		}
+		tok, err := xmlstream.NewDecoder(strings.NewReader(open), xmlstream.ModeFramed, xmlstream.DefaultLimits).Next()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := streamFrom(tok, "example.org"); got != want {
+			t.Errorf("streamFrom(%q) = %q, want %q", from, got, want)
+		}
 	}
 	if got := Dest(Dest{Domain: "example.org", Host: "::1", Port: 5223}).String(); got != "example.org via [::1]:5223 (TLS)" {
 		t.Errorf("dest %s", got)

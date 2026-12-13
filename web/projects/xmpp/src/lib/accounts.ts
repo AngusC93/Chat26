@@ -54,8 +54,10 @@ export class MemoryStore implements SecretStore {
 
 /** XEP-0156: the WebSocket endpoint advertised by host (JSON, then XRD). */
 export async function hostMeta(host: string, fetchFn = fetch): Promise<string | undefined> {
+  // A host that drops packets must not hold up sign-in.
+  const signal = AbortSignal.timeout(5000);
   try {
-    const r = await fetchFn(`https://${host}/.well-known/host-meta.json`);
+    const r = await fetchFn(`https://${host}/.well-known/host-meta.json`, { signal });
     if (r.ok) {
       const j = (await r.json()) as { links?: { rel: string; href: string }[] };
       const l = j.links?.find(
@@ -67,7 +69,7 @@ export async function hostMeta(host: string, fetchFn = fetch): Promise<string | 
     /* unreachable, or not trusted */
   }
   try {
-    const r = await fetchFn(`https://${host}/.well-known/host-meta`);
+    const r = await fetchFn(`https://${host}/.well-known/host-meta`, { signal });
     if (r.ok) {
       const xrd = parseXml(await r.text());
       const l = xrd
@@ -146,24 +148,63 @@ export function splitServer(server: string): { host: string; port?: number } {
   return { host: host!, port: port ? Number(port) : undefined };
 }
 
+/** The host in what the user typed as the server: a host, host:port or wss:// URL. */
+export function serverHost(server: string): string {
+  if (isWebSocketUrl(server)) {
+    try {
+      return new URL(server).hostname.replace(/^\[(.*)\]$/, '$1');
+    } catch {
+      return server;
+    }
+  }
+  return splitServer(server).host;
+}
+
 export function isIP(host: string): boolean {
   return /^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.includes(':');
+}
+
+/**
+ * Where servers listen for WebSocket by default, for servers that do not
+ * advertise it (XEP-0156): xmppd and Prosody, ejabberd, Openfire.
+ */
+const DEFAULT_WS: { port?: number; path: string }[] = [
+  { path: '/xmpp-websocket' },
+  { port: 5281, path: '/xmpp-websocket' },
+  { port: 5443, path: '/ws' },
+  { port: 7443, path: '/ws/' },
+];
+
+/** Whether the "server" field holds a WebSocket URL rather than a host. */
+export function isWebSocketUrl(server?: string): boolean {
+  return /^wss:\/\//i.test(server ?? '');
 }
 
 /** WebSocket URLs to try for an account, best first. */
 export async function directCandidates(cfg: AccountConfig, fetchFn = fetch): Promise<string[]> {
   const out: string[] = [];
   const add = (u?: string) => u && !out.includes(u) && out.push(u);
+  const bracket = (h: string) => (h.includes(':') ? `[${h}]` : h);
+  // A URL typed by the user is used as it is.
+  if (isWebSocketUrl(cfg.server)) add(cfg.server);
   add(await hostMeta(cfg.domain, fetchFn));
-  if (cfg.server) {
-    const { host, port } = splitServer(cfg.server);
-    const hp = port
-      ? `${host.includes(':') ? `[${host}]` : host}:${port}`
-      : host.includes(':')
-        ? `[${host}]`
-        : host;
+  const server = cfg.server && !isWebSocketUrl(cfg.server) ? cfg.server : undefined;
+  if (server) {
+    const { host, port } = splitServer(server);
+    const hp = port ? `${bracket(host)}:${port}` : bracket(host);
     add(await hostMeta(hp, fetchFn));
-    add(`wss://${hp}/xmpp-websocket`);
+    if (port) {
+      // The user named the port: try the usual paths on it.
+      for (const d of DEFAULT_WS) if (!d.port || d.port === port) add(`wss://${hp}${d.path}`);
+      for (const d of DEFAULT_WS) add(`wss://${hp}${d.path}`);
+      return out;
+    }
+  }
+  // Otherwise each server's default port and path, on the host named or the domain.
+  const host = server ? splitServer(server).host : cfg.domain;
+  for (const d of DEFAULT_WS) {
+    const hp = d.port ? `${bracket(host)}:${d.port}` : bracket(host);
+    add(`wss://${hp}${d.path}`);
   }
   return out;
 }
@@ -242,7 +283,9 @@ export class AccountManager {
       }
     }
     if (!errors.some((e) => /not-authorized/.test(e)) && (await this.relayAvailable())) {
-      const { host, port } = splitServer(cfg.server || cfg.domain);
+      const { host, port } = splitServer(
+        cfg.server && !isWebSocketUrl(cfg.server) ? cfg.server : cfg.domain,
+      );
       config.route = {
         kind: 'relay',
         host,
@@ -314,18 +357,27 @@ export class AccountManager {
         fast: fast ? (JSON.parse(fast) as FastToken) : undefined,
         password,
       };
+      // Messages the server had not acknowledged: resent unless the server
+      // says (on resumption) that it has them.
+      const pending = old.pending();
       try {
         await this.connect(
           st,
           creds,
-          old.sm ? { resume: old.sm, resumePending: old.pending() } : undefined,
+          old.sm?.id
+            ? { resume: old.sm, resumePending: pending, resumeAcked: old.ackedCount }
+            : // Acknowledgements without resumption: a new session, and the
+              // messages the server never acknowledged are sent again.
+              pending.length
+              ? { resumePending: pending }
+              : undefined,
         );
       } catch {
-        if (old.sm) {
-          // The session expired on the server: start a fresh one.
+        if (old.sm?.id) {
+          // Resumption broke the sign-in: start a fresh session.
           old.sm = undefined;
           try {
-            await this.connect(st, creds);
+            await this.connect(st, creds, { resumePending: pending });
             return;
           } catch {
             /* retry below */

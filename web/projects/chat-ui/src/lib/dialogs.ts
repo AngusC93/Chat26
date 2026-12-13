@@ -8,7 +8,7 @@ import { MatInputModule } from '@angular/material/input';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatSlideToggleModule } from '@angular/material/slide-toggle';
 import { AccountSession, DeviceInfo, formatFingerprint, Trust } from '@xmppd/chat-state';
-import { bare, isIP, Profile, publishAvatar, splitServer } from '@xmppd/xmpp';
+import { bare, isIP, Profile, publishAvatar, serverHost } from '@xmppd/xmpp';
 import { Avatar } from './avatar';
 import { ChatService } from './chat.service';
 import { describeError } from './errors';
@@ -42,7 +42,7 @@ const COMMON = [
             name="server"
             [(ngModel)]="server"
             required
-            placeholder="chat.example.com or 192.0.2.10:5222"
+            placeholder="chat.example.com, 192.0.2.10:5222 or wss://…"
             autocapitalize="none"
             spellcheck="false"
           />
@@ -125,15 +125,13 @@ export class AddAccountDialog {
   protected readonly error = signal('');
 
   protected needsDomain(): boolean {
-    return (
-      !!this.server && isIP(splitServer(this.server.trim()).host) && !this.username.includes('@')
-    );
+    return !!this.server && isIP(serverHost(this.server.trim())) && !this.username.includes('@');
   }
 
   protected async submit(): Promise<void> {
     const server = this.server.trim();
     let [username, userDomain] = this.username.trim().toLowerCase().split('@');
-    const domain = (this.domain.trim() || userDomain || splitServer(server).host).toLowerCase();
+    const domain = (this.domain.trim() || userDomain || serverHost(server)).toLowerCase();
     this.busy.set(true);
     this.error.set('');
     try {
