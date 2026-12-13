@@ -15,6 +15,7 @@ import {
   LabelCatalogue,
   labelElement,
   SecurityLabel,
+  StanzaError,
 } from '@xmppd/xmpp';
 import { aesgcmLink, encryptFile } from '@xmppd/omemo';
 import { State } from './store';
@@ -391,7 +392,7 @@ export class Conversation {
     this.unread.set(0);
   }
 
-  /** Loads the previous page from the archive (lazy history). */
+  /** Loads the previous page from the archive (lazy history). Never throws. */
   async loadOlder(pageSize = 30): Promise<void> {
     const c = this.conn();
     if (!c || this.complete.value || this.loading.value) return;
@@ -428,6 +429,11 @@ export class Conversation {
       this.messages.set([...fresh, ...shown]);
       this.oldest = page.first ?? this.oldest;
       if (page.complete || page.messages.length === 0) this.complete.set(true);
+    } catch (e) {
+      // The server (or room) keeps no archive (e.g. Openfire without its
+      // Monitoring plugin): there is no history to page through, so stop
+      // asking. Other failures (offline, timeout) can be retried later.
+      if (e instanceof StanzaError) this.complete.set(true);
     } finally {
       this.loading.set(false);
     }

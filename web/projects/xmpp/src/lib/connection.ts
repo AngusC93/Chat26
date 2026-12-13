@@ -42,9 +42,17 @@ export interface FastToken {
 
 /** Stream management state that survives a dropped connection. */
 export interface SmState {
+  /**
+   * The session id for resumption; empty when the server offers
+   * acknowledgements only (no resumption, e.g. Isode M-Link).
+   */
   id: string;
   /** Stanzas received (the h we report). */
   inbound: number;
+  /** Our stanzas the server has acknowledged (its last h). */
+  acked?: number;
+  /** The session's full JID, needed to resume without SASL2. */
+  jid?: string;
 }
 
 export interface ConnectionOptions {
@@ -56,7 +64,10 @@ export interface ConnectionOptions {
   /** A stable per-device id (UUID) for SASL2 and FAST. */
   agentId: string;
   software?: string;
-  /** Bind2 tag: the client's name, used for the resource. */
+  /**
+   * Bind2 tag: the client's name, used for the resource. Without Bind2 the
+   * resource is the tag plus a random suffix, so two sessions never collide.
+   */
   tag?: string;
   relayTicket?: string;
   /**
@@ -64,11 +75,17 @@ export interface ConnectionOptions {
    * invalidate): the server deletes it and the connection is closed at once.
    */
   invalidateFast?: boolean;
-  /** Resume this session instead of binding a new one. */
+  /**
+   * Resume this session instead of binding a new one. If the server cannot,
+   * a new session is bound and the pending messages are sent again.
+   */
   resume?: SmState;
-  /** With resume: stanzas the old connection had not had acknowledged. */
+  /**
+   * With resume: stanzas the old connection had not had acknowledged.
+   * Without resume: messages among them are sent again on the new session.
+   */
   resumePending?: XmlElement[];
-  /** With resume: the old connection's last acknowledged count. */
+  /** With resume: the old connection's last acknowledged count (default resume.acked). */
   resumeAcked?: number;
   timeoutMs?: number;
   /** Extra disco#info features, e.g. 'urn:xmppd:chat:settings:0+notify'. */
@@ -137,6 +154,9 @@ export class Connection {
   userClosed = false;
   private active = true;
   private resumedH?: number;
+  /** Resumption was asked for and refused; the server's h, if it said. */
+  private resumeFailed?: { h?: number };
+  private bound = false;
 
   constructor(private readonly o: ConnectionOptions) {}
 
@@ -170,8 +190,20 @@ export class Connection {
     const ws = new WS(this.o.url, 'xmpp');
     this.ws = ws;
     await new Promise<void>((resolve, reject) => {
-      ws.onopen = () => resolve();
-      ws.onerror = () => reject(new Error(`cannot connect to ${this.o.url}`));
+      // A host that drops packets would otherwise hang until the OS gives up.
+      const t = setTimeout(() => {
+        ws.onopen = ws.onerror = null;
+        ws.close();
+        reject(new Error(`cannot connect to ${this.o.url}: timed out`));
+      }, this.timeout);
+      ws.onopen = () => {
+        clearTimeout(t);
+        resolve();
+      };
+      ws.onerror = () => {
+        clearTimeout(t);
+        reject(new Error(`cannot connect to ${this.o.url}`));
+      };
     });
     ws.onmessage = (ev) => this.receive(String(ev.data));
     ws.onclose = () => this.closed(new Error('connection closed'));
@@ -187,8 +219,14 @@ export class Connection {
     this.channelBindings = cb ? cb.elements().map((e) => e.attr('type') ?? '') : undefined;
     // As a stream feature, or among Bind2's inline features (SASL2).
     this.csiOffered = features.toString().includes(NS.csi);
-    if (features.child('authentication', NS.sasl2)) {
-      await this.sasl2(features.child('authentication', NS.sasl2)!);
+    const sasl2 = features.child('authentication', NS.sasl2);
+    if (sasl2) {
+      await this.sasl2(sasl2);
+      // SASL2 without Bind2: bind as RFC 6120 has it, with no stream restart.
+      if (!this.bound) {
+        const inline = sasl2.child('inline', NS.sasl2);
+        await this.bindSession(!!inline?.child('sm', NS.sm));
+      }
     } else {
       features = await this.legacy(features);
       this.csiOffered ||= !!features.child('csi', NS.csi);
@@ -196,10 +234,20 @@ export class Connection {
     this.features = features;
     this.setStatus('online');
     if (this.resumedH !== undefined) this.replay(this.resumedH);
+    else if (this.resumeFailed || (!this.o.resume && this.o.resumePending))
+      this.resendAfterFailedResume(this.resumeFailed?.h);
   }
 
   private async open(): Promise<XmlElement> {
-    this.ws!.send(x('open', NS.framing, { to: this.o.domain, version: '1.0' }).toString());
+    // from: the account, once the stream is encrypted (RFC 6120 §4.7.1).
+    // Some servers offer FAST only when they know whose tokens to look up.
+    this.ws!.send(
+      x('open', NS.framing, {
+        to: this.o.domain,
+        from: `${this.o.username}@${this.o.domain}`,
+        version: '1.0',
+      }).toString(),
+    );
     const open = await this.next((e) => e.ns === NS.framing);
     if (open.name !== 'open') {
       // A redirect (RFC 7395 §3.6.1) is not followed: the client only
@@ -224,6 +272,14 @@ export class Connection {
     ).map((e) => e.text());
     const { mech, initial, scram } = await this.pickMechanism(offered, fastOffered);
     this.mechanism = mech;
+    const inline = auth.child('inline', NS.sasl2);
+    const bind2 = inline?.child('bind', NS.bind2);
+    const smInline = !!inline?.child('sm', NS.sm);
+    const bind2Features = (bind2?.child('inline', NS.bind2)?.elements() ?? []).map((f) =>
+      f.attr('var'),
+    );
+    // Some servers list no inline features yet act on them: then ask anyway.
+    const bind2Offers = (ns: string) => !bind2Features.length || bind2Features.includes(ns);
     const c = this.o.credentials;
     const usingFast = mech === c.fast?.mechanism;
     if (this.o.invalidateFast && !usingFast) throw new Error('the server does not offer FAST');
@@ -247,16 +303,20 @@ export class Connection {
         !this.o.invalidateFast &&
         fastOffered.includes(FAST_MECH) &&
         x('request-token', NS.fast, { mechanism: FAST_MECH }),
-      this.o.resume
-        ? x('resume', NS.sm, { previd: this.o.resume.id, h: this.o.resume.inbound })
-        : x(
-            'bind',
-            NS.bind2,
-            {},
-            x('tag', NS.bind2, {}, this.o.tag ?? 'web'),
-            x('enable', NS.sm, { resume: 'true' }),
-            x('enable', NS.carbons),
-          ),
+      // Resume, and bind too: if resumption fails, the server binds a new
+      // session instead (XEP-0198 §SASL2 integration).
+      this.o.resume?.id &&
+        smInline &&
+        x('resume', NS.sm, { previd: this.o.resume.id, h: this.o.resume.inbound }),
+      bind2 &&
+        x(
+          'bind',
+          NS.bind2,
+          {},
+          x('tag', NS.bind2, {}, this.o.tag ?? 'web'),
+          bind2Offers(NS.sm) && x('enable', NS.sm, { resume: 'true' }),
+          bind2Offers(NS.carbons) && x('enable', NS.carbons),
+        ),
     );
     if (usingFast) c.fast!.count++;
     this.ws!.send(el.toString());
@@ -283,12 +343,16 @@ export class Connection {
         });
       const resumed = r.child('resumed', NS.sm);
       if (resumed && this.o.resume) {
-        this.resumed = true;
-        this.sm = this.o.resume;
-        this.resumedH = Number(resumed.attr('h'));
-      } else {
-        const enabled = r.child('bound', NS.bind2)?.child('enabled', NS.sm);
-        if (enabled?.attr('id')) this.sm = { id: enabled.attr('id')!, inbound: 0 };
+        this.resumeFrom(Number(resumed.attr('h')));
+        this.bound = true;
+        return;
+      }
+      if (this.o.resume) this.resumeFailed = { h: optNumber(r.child('failed', NS.sm)?.attr('h')) };
+      const bound = r.child('bound', NS.bind2);
+      if (bound) {
+        this.bound = true;
+        const enabled = bound.child('enabled', NS.sm);
+        if (enabled) this.sm = smState(enabled, this.address);
       }
       return;
     }
@@ -353,26 +417,63 @@ export class Connection {
       break;
     }
     const after = await this.open();
+    const sm = !!after.child('sm', NS.sm);
+    // Stream resumption (XEP-0198 §5) instead of binding, when we can.
+    if (sm && this.o.resume?.id && this.o.resume.jid) {
+      this.ws!.send(
+        x('resume', NS.sm, { previd: this.o.resume.id, h: this.o.resume.inbound }).toString(),
+      );
+      const r = await this.next(
+        (e) => e.ns === NS.sm && (e.name === 'resumed' || e.name === 'failed'),
+      );
+      if (r.name === 'resumed') {
+        this.jid = parseJid(this.o.resume.jid);
+        this.resumeFrom(Number(r.attr('h')));
+        return after;
+      }
+      this.resumeFailed = { h: optNumber(r.attr('h')) };
+    } else if (this.o.resume) {
+      this.resumeFailed = {};
+    }
+    await this.bindSession(sm);
+    return after;
+  }
+
+  /**
+   * Binds a resource (RFC 6120 §7), enables carbons, then stream management.
+   * Carbons go first so that SM counts start from the same point on both
+   * sides. The resource gets a random suffix: a fixed one would make two
+   * sessions of the account replace each other over and over.
+   */
+  private async bindSession(sm: boolean): Promise<void> {
+    const resource = `${this.o.tag ?? 'web'}-${randomSuffix()}`;
     const bound = await this.iq(
       x(
         'iq',
         NS.client,
         { type: 'set' },
-        x('bind', NS.bind, {}, x('resource', NS.bind, {}, this.o.tag ?? 'web')),
+        x('bind', NS.bind, {}, x('resource', NS.bind, {}, resource)),
       ),
     );
     this.jid = parseJid(bound.child('bind', NS.bind)!.child('jid', NS.bind)!.text());
-    if (after.child('sm', NS.sm)) {
+    this.bound = true;
+    await this.iq(x('iq', NS.client, { type: 'set' }, x('enable', NS.carbons))).catch(
+      () => undefined,
+    );
+    if (sm) {
       this.ws!.send(x('enable', NS.sm, { resume: 'true' }).toString());
       const en = await this.next(
         (e) => e.ns === NS.sm && (e.name === 'enabled' || e.name === 'failed'),
       );
-      if (en.name === 'enabled' && en.attr('id')) this.sm = { id: en.attr('id')!, inbound: 0 };
+      if (en.name === 'enabled') this.sm = smState(en, this.address);
     }
-    await this.iq(x('iq', NS.client, { type: 'set' }, x('enable', NS.carbons))).catch(
-      () => undefined,
-    );
-    return after;
+  }
+
+  /** The server resumed the session and has our stanzas up to h. */
+  private resumeFrom(h: number): void {
+    this.resumed = true;
+    this.sm = this.o.resume;
+    this.resumedH = h;
   }
 
   // --- sending and receiving ---
@@ -414,9 +515,15 @@ export class Connection {
   /** Ends the session (it cannot be resumed). */
   close(): void {
     this.userClosed = true;
+    const sm = this.sm;
     this.sm = undefined;
     try {
-      if (this.socketOpen()) this.ws!.send(x('close', NS.framing).toString());
+      if (this.socketOpen()) {
+        // Acknowledge what we got first: some servers (M-Link) bounce
+        // unacknowledged stanzas back to their senders when a stream ends.
+        if (sm) this.ws!.send(x('a', NS.sm, { h: sm.inbound }).toString());
+        this.ws!.send(x('close', NS.framing).toString());
+      }
       this.ws?.close();
     } catch {
       /* already closed */
@@ -446,12 +553,14 @@ export class Connection {
       this.closed(e as Error);
       return;
     }
-    if (el.ns === NS.sm && this.status === 'online') {
-      if (el.name === 'r') this.ws!.send(x('a', NS.sm, { h: this.sm?.inbound ?? 0 }).toString());
-      else if (el.name === 'a') this.ack(Number(el.attr('h')));
+    // Once SM is on, every stanza counts, also before we report "online"
+    // (a resumed session's resent stanzas arrive straight away).
+    if (el.ns === NS.sm && this.sm && (el.name === 'r' || el.name === 'a')) {
+      if (el.name === 'r') this.ws!.send(x('a', NS.sm, { h: this.sm.inbound }).toString());
+      else this.ack(Number(el.attr('h')));
       return;
     }
-    if (el.ns === NS.client && this.sm && this.status === 'online') this.sm.inbound++;
+    if (el.ns === NS.client && this.sm) this.sm.inbound++;
     if (
       el.ns === NS.client &&
       el.name === 'iq' &&
@@ -592,14 +701,34 @@ export class Connection {
     const n = h - this.acked;
     if (n > 0) this.unacked.splice(0, n);
     this.acked = h;
+    if (this.sm) this.sm.acked = h;
+  }
+
+  /** How many of our stanzas the server has acknowledged on this session. */
+  get ackedCount(): number {
+    return this.acked;
   }
 
   /** After resumption: drop what the server already has, resend the rest. */
   private replay(h: number): void {
     const prev = this.o.resumePending ?? [];
-    const skip = Math.max(0, h - (this.o.resumeAcked ?? 0));
+    const skip = Math.max(0, h - (this.o.resumeAcked ?? this.o.resume?.acked ?? 0));
     this.acked = h;
+    if (this.sm) this.sm.acked = h;
     for (const s of prev.slice(skip)) this.send(s);
+  }
+
+  /**
+   * Resumption failed and this is a new session: send the old session's
+   * unacknowledged messages again (only messages; old IQs and presence
+   * belong to the old session). h, when the server gave it, says how many
+   * it had received, so those are skipped.
+   */
+  private resendAfterFailedResume(h?: number): void {
+    const prev = this.o.resumePending ?? [];
+    const skip =
+      h === undefined ? 0 : Math.max(0, h - (this.o.resumeAcked ?? this.o.resume?.acked ?? 0));
+    for (const s of prev.slice(skip)) if (s.name === 'message') this.send(s);
   }
 
   private next(pred: (e: XmlElement) => boolean): Promise<XmlElement> {
@@ -696,6 +825,28 @@ function saslError(f: XmlElement): AuthError {
       .find((e) => e.name === 'text')
       ?.text() ?? '',
   );
+}
+
+function optNumber(v: string | undefined): number | undefined {
+  return v === undefined || v === '' || !Number.isFinite(Number(v)) ? undefined : Number(v);
+}
+
+/**
+ * Stream management state from <enabled/>. Without an id (or resume="true")
+ * the server acknowledges stanzas but cannot resume the session: we still
+ * count, answer <r/> and keep unacknowledged messages to send again on the
+ * next session.
+ */
+function smState(enabled: XmlElement, jid: string): SmState {
+  const resumable = !!enabled.attr('id') && ['true', '1'].includes(enabled.attr('resume') ?? '');
+  return { id: resumable ? enabled.attr('id')! : '', inbound: 0, acked: 0, jid };
+}
+
+function randomSuffix(): string {
+  const b = crypto.getRandomValues(new Uint8Array(6));
+  return Array.from(b, (n) => n.toString(36).padStart(2, '0'))
+    .join('')
+    .slice(0, 8);
 }
 
 function decode(b64: string): string {

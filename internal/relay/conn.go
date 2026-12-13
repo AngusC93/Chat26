@@ -14,6 +14,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"xmppd/internal/jid"
 	"xmppd/internal/xmlstream"
 )
 
@@ -199,7 +200,7 @@ func (c *conn) run(ctx context.Context, secure bool, lim xmlstream.Limits) {
 		return
 	}
 	lang := first.AttrString("xml:lang")
-	header, err := c.negotiate(down, secure, lang)
+	header, err := c.negotiate(down, secure, lang, streamFrom(first, c.dest.Domain))
 	stop()
 	if err != nil {
 		c.s.log().Info("relay stream negotiation failed", "id", c.id, "err", err)
@@ -216,9 +217,15 @@ func (c *conn) run(ctx context.Context, secure bool, lim xmlstream.Limits) {
 }
 
 // negotiate opens the destination's stream and, without Direct TLS, runs
-// STARTTLS. It returns the stream header the client will see.
-func (c *conn) negotiate(down *xmlstream.Decoder, secure bool, lang string) (*xmlstream.Token, error) {
-	if err := c.writeTCP(streamHeader(c.dest.Domain, lang)); err != nil {
+// STARTTLS. It returns the stream header the client will see. from (the
+// client's bare JID, or empty) is sent only once the stream is encrypted
+// (RFC 6120 §4.7.1).
+func (c *conn) negotiate(down *xmlstream.Decoder, secure bool, lang, from string) (*xmlstream.Token, error) {
+	first := ""
+	if secure {
+		first = from
+	}
+	if err := c.writeTCP(streamHeader(c.dest.Domain, first, lang)); err != nil {
 		return nil, err
 	}
 	tok, err := down.Next()
@@ -258,7 +265,7 @@ func (c *conn) negotiate(down *xmlstream.Decoder, secure bool, lang string) (*xm
 	if err := down.Reset(tc); err != nil {
 		return nil, err
 	}
-	if err := c.writeTCP(streamHeader(c.dest.Domain, lang)); err != nil {
+	if err := c.writeTCP(streamHeader(c.dest.Domain, from, lang)); err != nil {
 		return nil, err
 	}
 	tok, err = down.Next()
@@ -286,7 +293,7 @@ func (c *conn) pumpUp(up *xmlstream.Decoder, lang string) {
 			if l := tok.AttrString("xml:lang"); l != "" {
 				lang = l
 			}
-			if c.writeTCP(streamHeader(c.dest.Domain, lang)) != nil {
+			if c.writeTCP(streamHeader(c.dest.Domain, streamFrom(tok, c.dest.Domain), lang)) != nil {
 				return
 			}
 		case tok.NS == xmlstream.NSFraming && tok.Local == "close":
@@ -406,16 +413,35 @@ func (c *conn) writeTCP(b []byte) error {
 	return nil
 }
 
-// streamHeader opens the client stream to domain (RFC 6120 §4.2).
-func streamHeader(domain, lang string) []byte {
+// streamHeader opens the client stream to domain (RFC 6120 §4.2), from the
+// account's bare JID when known (some servers offer FAST only then, XEP-0484).
+func streamHeader(domain, from, lang string) []byte {
 	if lang == "" {
 		lang = "en"
 	}
 	b := []byte("<?xml version='1.0'?><stream:stream xmlns='jabber:client' xmlns:stream='" + xmlstream.NSStream + "' to='")
 	b = xmlstream.EscapeAttr(b, domain)
+	if from != "" {
+		b = append(b, "' from='"...)
+		b = xmlstream.EscapeAttr(b, from)
+	}
 	b = append(b, "' version='1.0' xml:lang='"...)
 	b = xmlstream.EscapeAttr(b, lang)
 	return append(b, "'>"...)
+}
+
+// streamFrom is the from of the client's <open/> when it is a bare JID of an
+// account at domain, the only from the relay passes on; otherwise empty.
+func streamFrom(open *xmlstream.Token, domain string) string {
+	j, err := jid.Parse(open.AttrString("from"))
+	if err != nil || !j.IsBare() || j.Local() == "" {
+		return ""
+	}
+	d, err := jid.Parse(domain)
+	if err != nil || j.Domain() != d.Domain() {
+		return ""
+	}
+	return j.String()
 }
 
 // openFrame turns the destination's stream header into an RFC 7395 <open/>.

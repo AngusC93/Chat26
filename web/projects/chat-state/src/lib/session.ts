@@ -49,6 +49,9 @@ import {
   parseDevicesEvent,
   roomAllowsOmemo,
   roomFeatures,
+  mamNamespace,
+  rememberArchive,
+  NS_IM,
   roomMembers,
 } from '@xmppd/xmpp';
 import { Conversation, ConversationCrypto } from './conversation';
@@ -74,6 +77,9 @@ export interface Room {
   /** Members-only and non-anonymous: OMEMO can be used. */
   omemo?: boolean;
 }
+
+/** Messages of room history to ask for on joining a room that has no archive. */
+const ROOM_JOIN_HISTORY = 50;
 
 /**
  * Everything the UI shows for one account: contacts, presence, pending
@@ -388,8 +394,14 @@ export class AccountSession {
       name: opts.name,
       problem: undefined,
     });
+    // A room without an archive (or a server whose archive we cannot use)
+    // gives no history through MAM: ask for recent history on joining
+    // instead. A room that does not exist yet has nothing to give.
+    const before = await roomFeatures(c, jid).catch(() => undefined);
+    if (before) rememberArchive(c, jid, before);
+    const history = before && !mamNamespace(before) ? ROOM_JOIN_HISTORY : 0;
     try {
-      await joinRoom(c, jid, nick);
+      await joinRoom(c, jid, nick, history);
     } catch (e) {
       this.patchRoom(jid, { problem: (e as Error).message });
       throw e;
@@ -399,7 +411,7 @@ export class AccountSession {
     conv.nick = nick;
     // Whether the room allows OMEMO decides the default: sends wait for it.
     conv.decideEncryption(
-      roomFeatures(c, jid).then((f) => {
+      (before ? Promise.resolve(before) : roomFeatures(c, jid)).then((f) => {
         this.patchRoom(jid, { omemo: roomAllowsOmemo(f) });
         return this.defaultEncryption(conv);
       }),
@@ -747,7 +759,8 @@ export class AccountSession {
       const room = this.rooms.value.find((r) => r.jid === m.peer);
       if (!room) return;
       m.outgoing = m.from === `${room.jid}/${room.nick}`;
-      this.open(m.peer, 'room').receive(m);
+      // Delayed room messages are the history sent on joining: not unread.
+      this.open(m.peer, 'room').receive(m, { archived: !!s.child('delay', NS_IM.delay) });
       return;
     }
     if (m.wantsReceipt && !m.outgoing && m.id && m.body !== undefined && !m.carbon) {

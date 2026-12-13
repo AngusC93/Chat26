@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { StanzaError, x } from '@xmppd/xmpp';
 import type { ChatMessage, Connection, XmlElement } from '@xmppd/xmpp';
 import { Conversation } from './conversation';
 
@@ -25,6 +26,42 @@ const msg = (p: Partial<ChatMessage>): ChatMessage => ({
 });
 
 describe('Conversation', () => {
+  it('stops paging history when the server keeps no archive, but retries after other errors', async () => {
+    let fail: Error = new Error('iq c1 timed out');
+    let asked = 0;
+    const c = {
+      status: 'online',
+      address: 'me@x/r',
+      on: () => () => undefined,
+      iq: async (iq: XmlElement) => {
+        // Only archive queries count; the disco for the archive's version fails too.
+        if (iq.child('query', 'http://jabber.org/protocol/disco#info')) throw fail;
+        asked++;
+        throw fail;
+      },
+    } as unknown as Connection;
+    const conv = new Conversation('them@x', 'chat', () => c);
+    await conv.loadOlder();
+    expect(conv.complete.value).toBe(false);
+    fail = new StanzaError(
+      x(
+        'iq',
+        'jabber:client',
+        { type: 'error' },
+        x(
+          'error',
+          'jabber:client',
+          { type: 'cancel' },
+          x('service-unavailable', 'urn:ietf:params:xml:ns:xmpp-stanzas'),
+        ),
+      ),
+    );
+    await conv.loadOlder();
+    expect(conv.complete.value).toBe(true);
+    await conv.loadOlder();
+    expect(asked).toBe(2);
+  });
+
   it('shows sent messages at once and marks them delivered on a receipt', () => {
     const { c, sent } = fakeConn();
     const conv = new Conversation('them@x', 'chat', () => c);
